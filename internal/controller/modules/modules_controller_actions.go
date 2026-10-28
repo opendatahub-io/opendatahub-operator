@@ -789,11 +789,11 @@ func evaluateModulesStatus(ctx context.Context, rr *odhtype.ReconciliationReques
 		}
 	}
 
-	err := forEach(func(handler ModuleHandler, _ bool) error {
+	err := forEach(func(handler ModuleHandler, registryEnabled bool) error {
 		name := handler.GetName()
 		condType := readyConditionTypeFor(handler)
 		submodules := submoduleConditionsFor(handler)
-		enabled := isEnabled(handler)
+		enabled := registryEnabled && isEnabled(handler)
 
 		if !enabled {
 			eval.perModule = append(eval.perModule, perModuleResult{

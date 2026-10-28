@@ -27,6 +27,9 @@ func TestPlatformModulesMatchBuiltInHandlers(t *testing.T) {
 		assert.True(t, builtInNames[name], "Platform CR module %q has no built-in handler", name)
 	}
 
+	assert.False(t, builtInNames["synthetice2e"],
+		"private synthetic module must not be part of the default production inventory")
+
 	for _, name := range builtIn {
 		assert.True(t, platformModules[name],
 			"built-in handler %q has no matching Platform CR spec.modules field", name)

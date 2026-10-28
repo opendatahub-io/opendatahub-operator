@@ -88,6 +88,7 @@ import (
 	dscictrl "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/dscinitialization"
 	mr "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/synthetice2e"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/auth"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/certconfigmapgenerator"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
@@ -214,8 +215,24 @@ func registerServices() {
 	}
 }
 
+func moduleRegistrations(enableSyntheticE2E bool) []modulebuiltin.ModuleRegistration {
+	registrations := modulebuiltin.Registrations()
+	if enableSyntheticE2E {
+		registrations = append(registrations, modulebuiltin.ModuleRegistration{
+			Handler:      synthetice2e.NewHandler(),
+			Runlevel:     dag.RL(20),
+			ConfigSource: mr.ConfigFromPlatform,
+		})
+	}
+	return registrations
+}
+
+func moduleSuppressionNames() []string {
+	return append(modulebuiltin.Names(), synthetice2e.ModuleName)
+}
+
 func registerModules() {
-	for _, registration := range modulebuiltin.Registrations() {
+	for _, registration := range moduleRegistrations(flags.IsSyntheticE2EModuleEnabled()) {
 		name := registration.Handler.GetName()
 		opts := []mr.RegistrationOption{
 			mr.WithRunlevel(registration.Runlevel),
@@ -244,7 +261,7 @@ func main() { //nolint:funlen,maintidx,gocyclo
 		fmt.Printf("Error registering service suppression flags: %s", err.Error())
 		os.Exit(1)
 	}
-	if err := flags.RegisterModuleSuppressionFlags(modulebuiltin.Names()); err != nil {
+	if err := flags.RegisterModuleSuppressionFlags(moduleSuppressionNames()); err != nil {
 		fmt.Printf("Error registering module suppression flags: %s", err.Error())
 		os.Exit(1)
 	}
