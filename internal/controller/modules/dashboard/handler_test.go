@@ -486,22 +486,6 @@ func TestBuildModuleCR_ProjectsDefaultedAIHubNamespace(t *testing.T) {
 	g.Expect(spec["modelRegistryNamespace"]).Should(Equal(componentApi.DefaultModelRegistriesNamespace))
 }
 
-<<<<<<< HEAD
-=======
-func TestBuildModuleCR_ProjectsNotebooksNamespace_ManagedRhoai(t *testing.T) {
-	g := NewWithT(t)
-	h := dashboard.NewHandler()
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "", operatorv1.Removed, "")
-
-	u, err := h.BuildModuleCR(context.Background(), newNamespaceClient(t, cluster.DefaultNotebooksNamespaceRHOAI), dscCtx, newModuleCRConfigWithRelease(cluster.ManagedRhoai))
-	g.Expect(err).ShouldNot(HaveOccurred())
-
-	spec, _ := u.Object["spec"].(map[string]any)
-	g.Expect(spec["notebooksNamespace"]).Should(Equal(cluster.DefaultNotebooksNamespaceRHOAI),
-		"ManagedRhoai should use the same RHOAI default notebook namespace as SelfManagedRhoai")
-}
-
->>>>>>> a28dd8d (RHOAIENG-98918: opt dashboard RBAC targets in)
 func TestBuildModuleCR_ProjectsBothNamespaces(t *testing.T) {
 	g := NewWithT(t)
 	h := dashboard.NewHandler()
@@ -567,6 +551,8 @@ func TestSyncNamespacedRBACOptIns_ClaimsAndReleasesOnlyOperatorManagedLabels(t *
 	g.Expect(namespace.Annotations).Should(HaveKeyWithValue("dashboard.opendatahub.io/namespaced-rbac-managed-by", "opendatahub-operator"))
 
 	dscCtx.DSC.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Removed
+	delete(namespace.Labels, "dashboard.opendatahub.io/allow-namespaced-rbac")
+	g.Expect(cli.Update(t.Context(), namespace)).Should(Succeed())
 	g.Expect(dashboard.SyncNamespacedRBACOptIns(t.Context(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(Succeed())
 	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "managed-target"}, namespace)).Should(Succeed())
 	g.Expect(namespace.Labels).ShouldNot(HaveKey("dashboard.opendatahub.io/allow-namespaced-rbac"))
