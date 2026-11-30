@@ -568,7 +568,7 @@ func getControllerDeploymentNameByPlatform(platform common.Platform) string {
 
 func getDashboardRouteNameByPlatform(platform common.Platform) string {
 	switch platform {
-	case cluster.SelfManagedRhoai, cluster.ManagedRhoai:
+	case cluster.SelfManagedRhoai:
 		return dashboardRouteNameRHOAI
 	case cluster.OpenDataHub:
 		return dashboardRouteNameODH
