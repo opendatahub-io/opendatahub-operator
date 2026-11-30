@@ -208,7 +208,6 @@ componentCharts:
 # Local directories symlinked into opt/manifests/ during development.
 # In container builds, these are COPYed directly in the Dockerfile.
 platformManifests:
-  osd-configs: config/osd-configs
   hardwareprofiles: config/hardwareprofiles
   connectionAPI: config/connectionAPI
   segment: config/segment
