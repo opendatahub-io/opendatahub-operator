@@ -102,6 +102,10 @@ const (
 	// baselineKeyOAuthGrantMethod holds the OAuthClient's grantMethod, so the
 	// PostUpgrade phase can detect a registration change during the upgrade.
 	baselineKeyOAuthGrantMethod = "oauthclient.grantMethod"
+	// baselineKeyOAuthOIDCAbsent marks a BYOIDC capture: no platform
+	// OAuthClient existed before the upgrade. It is the only license for
+	// the PostUpgrade OAuthClient test to skip on a missing OAuthClient.
+	baselineKeyOAuthOIDCAbsent = "oauthclient.oidcAbsent"
 	// baselineKeyPrefixCredsSecret prefixes per-key credentials-Secret digests.
 	baselineKeyPrefixCredsSecret = "credssecret."
 	// baselineKeyPrefixAuthProxyArgs prefixes per-flag kube-auth-proxy arg digests.
@@ -249,11 +253,13 @@ func marshalOptionalJSON[T any](value *T) (string, error) {
 
 // gatewayConfigBaselineEntries renders the auth-relevant GatewayConfig spec
 // fields as baseline entries: the OIDC provider configuration, session cookie
-// lifetimes, auth-proxy timeout and capacity, provider certificate
-// verification, service-account token validation and its TokenReview tuning.
-// Non-auth fields (domain, certificate, ingress exposure, additional
-// ingresses) are deliberately not captured. The deprecated authTimeout field
-// is not captured either; it is an alias of authProxyTimeout.
+// lifetimes, the effective auth-proxy timeout and capacity, provider
+// certificate verification, service-account token validation and its
+// TokenReview tuning. Non-auth fields (domain, certificate, ingress
+// exposure, additional ingresses) are deliberately not captured. The
+// deprecated authTimeout field is captured only through the effective
+// timeout: it shadows authProxyTimeout, and recording the resolved value
+// keeps a same-duration legacy-to-modern migration comparable.
 func gatewayConfigBaselineEntries(config *serviceApi.GatewayConfig) (map[string]string, error) {
 	oidc, err := marshalOptionalJSON(config.Spec.OIDC)
 	if err != nil {
@@ -268,7 +274,7 @@ func gatewayConfigBaselineEntries(config *serviceApi.GatewayConfig) (map[string]
 		baselineKeyPrefixGatewayConfig + "oidc":                      oidc,
 		baselineKeyPrefixGatewayConfig + "cookieExpire":              config.Spec.Cookie.Expire.Duration.String(),
 		baselineKeyPrefixGatewayConfig + "cookieRefresh":             config.Spec.Cookie.Refresh.Duration.String(),
-		baselineKeyPrefixGatewayConfig + "authProxyTimeout":          config.Spec.AuthProxyTimeout.Duration.String(),
+		baselineKeyPrefixGatewayConfig + "authProxyTimeout":          effectiveAuthProxyTimeout(config),
 		baselineKeyPrefixGatewayConfig + "authProxyMaxReplicas":      formatOptionalInt32(config.Spec.AuthProxyMaxReplicas),
 		baselineKeyPrefixGatewayConfig + "providerCASecretName":      config.Spec.ProviderCASecretName,
 		baselineKeyPrefixGatewayConfig + "verifyProviderCertificate": formatOptionalBool(config.Spec.VerifyProviderCertificate),
@@ -313,13 +319,17 @@ func oauthClientBaselineEntries(oauthClient *oauthv1.OAuthClient) map[string]str
 }
 
 // credentialsSecretBaselineEntries renders the credentials Secret's values as
-// per-key SHA-256 digests. The caller must ensure the secret was fetched and
-// carries the expected keys; only digests are returned, never values.
+// per-key SHA-256 digests, plus its full sorted key-name set (names only,
+// never values) so the PostUpgrade key-set comparison checks against what
+// was captured rather than a hardcoded list. The caller must ensure the
+// secret was fetched and carries the expected keys; only digests and key
+// names are returned, never values.
 func credentialsSecretBaselineEntries(credentialsSecret *corev1.Secret) map[string]string {
-	entries := make(map[string]string, len(upgradeCredentialsSecretKeys))
+	entries := make(map[string]string, len(upgradeCredentialsSecretKeys)+1)
 	for _, key := range upgradeCredentialsSecretKeys {
 		entries[baselineKeyPrefixCredsSecret+key+"Digest"] = sha256Hex(string(credentialsSecret.Data[key]))
 	}
+	entries[baselineKeyPrefixCredsSecret+"keyNames"] = strings.Join(secretKeyNames(credentialsSecret.Data), ",")
 	return entries
 }
 
@@ -369,6 +379,10 @@ func gatewayConfigReady(config *serviceApi.GatewayConfig) bool {
 func gatewayAcceptedAndProgrammed(defaultGateway *gwapiv1.Gateway) bool {
 	accepted, programmed := false, false
 	for _, condition := range defaultGateway.Status.Conditions {
+		if condition.ObservedGeneration != defaultGateway.Generation {
+			// Stale conditions from an older generation must not read as ready.
+			continue
+		}
 		switch condition.Type {
 		case string(gwapiv1.GatewayConditionAccepted):
 			accepted = condition.Status == metav1.ConditionTrue
@@ -403,6 +417,11 @@ func deploymentRolledOut(deployment *appsv1.Deployment) bool {
 	desired := int32(1)
 	if deployment.Spec.Replicas != nil {
 		desired = *deployment.Spec.Replicas
+	}
+	if desired <= 0 {
+		// A zero-scaled Deployment reports Available at minimum
+		// availability zero: no proxy is serving.
+		return false
 	}
 	return deployment.Status.ObservedGeneration == deployment.Generation &&
 		deployment.Status.UpdatedReplicas == desired &&
@@ -456,20 +475,20 @@ func TestPreUpgradeGatewayConfigExists(t *testing.T) {
 	ctx := tc.Context()
 
 	g := NewWithT(t)
+	// Capture the object that passed readiness: a second read could pick up
+	// settings the readiness check never verified.
+	var captured *serviceApi.GatewayConfig
 	g.Eventually(func(g Gomega) {
 		gatewayConfig := &serviceApi.GatewayConfig{}
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{Name: upgradeGatewayConfigName}, gatewayConfig)).To(Succeed(),
 			"GatewayConfig %s should exist before the upgrade", upgradeGatewayConfigName)
 		g.Expect(gatewayConfigReady(gatewayConfig)).To(BeTrue(),
 			"GatewayConfig %s should be Ready before the upgrade", upgradeGatewayConfigName)
+		captured = gatewayConfig
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
 
-	// Capture from a fresh read after readiness settled.
-	gatewayConfig := &serviceApi.GatewayConfig{}
-	require.NoError(t, tc.Client().Get(ctx, types.NamespacedName{Name: upgradeGatewayConfigName}, gatewayConfig),
-		"GatewayConfig %s should still exist after the readiness check", upgradeGatewayConfigName)
-
-	entries, err := gatewayConfigBaselineEntries(gatewayConfig)
+	require.NotNil(t, captured)
+	entries, err := gatewayConfigBaselineEntries(captured)
 	require.NoError(t, err)
 	recordPlatformAuthBaseline(t, entries)
 }
@@ -486,18 +505,28 @@ func TestPreUpgradeDefaultGatewayExists(t *testing.T) {
 	require.NoError(t, err)
 	ctx := tc.Context()
 
-	defaultGateway := &gwapiv1.Gateway{}
 	gatewayKey := types.NamespacedName{Name: upgradeDefaultGatewayName, Namespace: upgradeAuthNamespace}
-	require.NoError(t, tc.Client().Get(ctx, gatewayKey, defaultGateway),
-		"Gateway %s/%s should exist before the upgrade", upgradeAuthNamespace, upgradeDefaultGatewayName)
-	require.NotEmpty(t, defaultGateway.UID,
+	g := NewWithT(t)
+	// Capture the object that passed readiness, consistent with the other
+	// PreUpgrade tests: readiness conditions can lag a spec change, so a
+	// single-shot read could observe a stale generation and hard-fail.
+	var captured *gwapiv1.Gateway
+	g.Eventually(func(g Gomega) {
+		defaultGateway := &gwapiv1.Gateway{}
+		g.Expect(tc.Client().Get(ctx, gatewayKey, defaultGateway)).To(Succeed(),
+			"Gateway %s/%s should exist before the upgrade", upgradeAuthNamespace, upgradeDefaultGatewayName)
+		g.Expect(gatewayAcceptedAndProgrammed(defaultGateway)).To(BeTrue(),
+			"Gateway %s/%s should be Accepted and Programmed before the upgrade", upgradeAuthNamespace, upgradeDefaultGatewayName)
+		captured = defaultGateway
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
+
+	require.NotNil(t, captured)
+	require.NotEmpty(t, captured.UID,
 		"Gateway %s/%s should have a UID before the upgrade", upgradeAuthNamespace, upgradeDefaultGatewayName)
-	require.True(t, gatewayAcceptedAndProgrammed(defaultGateway),
-		"Gateway %s/%s should be Accepted and Programmed before the upgrade", upgradeAuthNamespace, upgradeDefaultGatewayName)
 
 	recordPlatformAuthBaseline(t, map[string]string{
-		baselineKeyGatewayIdentity: gatewayIdentity(defaultGateway),
-		baselineKeyGatewayUID:      string(defaultGateway.UID),
+		baselineKeyGatewayIdentity: gatewayIdentity(captured),
+		baselineKeyGatewayUID:      string(captured.UID),
 	})
 }
 
@@ -518,9 +547,11 @@ func TestPreUpgradeOAuthClientExists(t *testing.T) {
 	oauthClient := &oauthv1.OAuthClient{}
 	err = tc.Client().Get(ctx, types.NamespacedName{Name: upgradeOAuthClientName}, oauthClient)
 	if k8serr.IsNotFound(err) && clusterAuthUsesOIDC(t, ctx, tc.Client()) {
-		// Record the legitimate absence so the final test's completeness
-		// guard does not demand oauthclient.* entries from a cluster that
-		// has no OAuthClient to read.
+		// Record the legitimate absence in the baseline: the PostUpgrade
+		// OAuthClient test skips on a missing OAuthClient only when this
+		// marker is present — a registration that existed before the
+		// upgrade and vanished is a failure, not a skip.
+		recordPlatformAuthBaseline(t, map[string]string{baselineKeyOAuthOIDCAbsent: "true"})
 		platformAuthOIDCSkipped = true
 		t.Skipf(
 			"OAuthClient %s not found and kube-auth-proxy runs --provider=oidc: "+
@@ -601,6 +632,9 @@ func TestPreUpgradeKubeAuthProxyAvailable(t *testing.T) {
 
 	deploymentKey := types.NamespacedName{Name: upgradeAuthProxyName, Namespace: upgradeAuthNamespace}
 	g := NewWithT(t)
+	// Capture the object that passed readiness: a second read could pick up
+	// a newer template revision whose pods were never verified.
+	var captured *appsv1.Deployment
 	g.Eventually(func(g Gomega) {
 		deployment := &appsv1.Deployment{}
 		g.Expect(tc.Client().Get(ctx, deploymentKey, deployment)).To(Succeed(),
@@ -611,21 +645,21 @@ func TestPreUpgradeKubeAuthProxyAvailable(t *testing.T) {
 		if deployment.Spec.Replicas != nil {
 			desiredReplicas = *deployment.Spec.Replicas
 		}
+		g.Expect(desiredReplicas).To(BeNumerically(">", 0),
+			"Deployment %s/%s must not be scaled to zero before the upgrade", upgradeAuthNamespace, upgradeAuthProxyName)
 		g.Expect(deployment.Status.ReadyReplicas).To(Equal(desiredReplicas),
 			"Deployment %s/%s should have all %d replicas ready before the upgrade",
 			upgradeAuthNamespace, upgradeAuthProxyName, desiredReplicas)
+		captured = deployment
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
 
-	// Capture from a fresh read after readiness settled.
-	deployment := &appsv1.Deployment{}
-	require.NoError(t, tc.Client().Get(ctx, deploymentKey, deployment),
-		"Deployment %s/%s should still exist after the readiness check", upgradeAuthNamespace, upgradeAuthProxyName)
-	require.NotEmpty(t, deployment.UID,
+	require.NotNil(t, captured)
+	require.NotEmpty(t, captured.UID,
 		"Deployment %s/%s should have a UID before the upgrade", upgradeAuthNamespace, upgradeAuthProxyName)
 
 	// argDigestEntries refuses secret-like args; a live cluster legitimately
 	// carrying one must fail here rather than leak into the baseline.
-	entries, err := kubeAuthProxyBaselineEntries(deployment)
+	entries, err := kubeAuthProxyBaselineEntries(captured)
 	require.NoError(t, err,
 		"should capture kube-auth-proxy baseline entries; secret-like args are refused outright")
 	recordPlatformAuthBaseline(t, entries)
@@ -764,6 +798,120 @@ func TestDeploymentRolledOut(t *testing.T) {
 		d.Status.Replicas = 3
 		require.True(t, deploymentRolledOut(d))
 	})
+
+	t.Run("zero-scaled deployment is not rolled out", func(t *testing.T) {
+		replicas := int32(0)
+		d := deployment(2, 2, 0, 0, 0)
+		d.Spec.Replicas = &replicas
+		require.False(t, deploymentRolledOut(d),
+			"a zero-scaled proxy reports Available at minimum availability zero and must not read as serving")
+	})
+}
+
+// TestGatewayAcceptedAndProgrammed pins the Gateway readiness predicate:
+// Accepted and Programmed must both be True and observe the Gateway's
+// current generation, so conditions left over from an older generation
+// cannot read as ready. No cluster access.
+func TestGatewayAcceptedAndProgrammed(t *testing.T) {
+	gateway := func(generation, acceptedObserved, programmedObserved int64) *gwapiv1.Gateway {
+		return &gwapiv1.Gateway{
+			ObjectMeta: metav1.ObjectMeta{Generation: generation},
+			Status: gwapiv1.GatewayStatus{
+				Conditions: []metav1.Condition{
+					{
+						Type:               string(gwapiv1.GatewayConditionAccepted),
+						Status:             metav1.ConditionTrue,
+						ObservedGeneration: acceptedObserved,
+					},
+					{
+						Type:               string(gwapiv1.GatewayConditionProgrammed),
+						Status:             metav1.ConditionTrue,
+						ObservedGeneration: programmedObserved,
+					},
+				},
+			},
+		}
+	}
+
+	require.True(t, gatewayAcceptedAndProgrammed(gateway(3, 3, 3)),
+		"current-generation True conditions must read as ready")
+	require.False(t, gatewayAcceptedAndProgrammed(gateway(4, 3, 4)),
+		"an Accepted condition from an older generation must not read as ready")
+	require.False(t, gatewayAcceptedAndProgrammed(gateway(4, 4, 3)),
+		"a Programmed condition from an older generation must not read as ready")
+}
+
+// TestEffectiveAuthProxyTimeout pins the timeout resolution the gateway
+// controller applies: the deprecated authTimeout field takes precedence over
+// authProxyTimeout, and the default is 5s. Recording the effective value
+// keeps a legacy-to-modern migration with the same duration comparable,
+// while dropping a larger legacy timeout registers as the change it is.
+func TestEffectiveAuthProxyTimeout(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *serviceApi.GatewayConfig
+		want   string
+	}{
+		{
+			name: "deprecated field wins over the modern field",
+			config: &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+				AuthTimeout:      "20s",
+				AuthProxyTimeout: metav1.Duration{Duration: 5 * time.Second},
+			}},
+			want: "20s",
+		},
+		{
+			name: "modern field alone",
+			config: &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+				AuthProxyTimeout: metav1.Duration{Duration: 10 * time.Second},
+			}},
+			want: "10s",
+		},
+		{
+			name:   "neither field set falls back to the default",
+			config: &serviceApi.GatewayConfig{},
+			want:   "5s",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, effectiveAuthProxyTimeout(tt.config))
+		})
+	}
+}
+
+// TestGatewayConfigBaselineEntriesEffectiveTimeout pins that the baseline
+// records the effective timeout: with a legacy authTimeout of 20s shadowing
+// a modern authProxyTimeout of 5s, the entry must hold 20s, so removing the
+// legacy field during an upgrade cannot silently shorten the timeout.
+func TestGatewayConfigBaselineEntriesEffectiveTimeout(t *testing.T) {
+	config := &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+		AuthTimeout:      "20s",
+		AuthProxyTimeout: metav1.Duration{Duration: 5 * time.Second},
+	}}
+	entries, err := gatewayConfigBaselineEntries(config)
+	require.NoError(t, err)
+	require.Equal(t, "20s", entries[baselineKeyPrefixGatewayConfig+"authProxyTimeout"],
+		"the baseline must record the effective timeout, not the shadowed modern field")
+}
+
+// TestCredentialsSecretBaselineEntriesKeyNames pins that the baseline
+// captures the Secret's full sorted key-name set, so a key added or dropped
+// by the upgrade compares against what was actually captured — not a
+// hardcoded key list that would false-fail on an extra key or miss a
+// dropped one.
+func TestCredentialsSecretBaselineEntriesKeyNames(t *testing.T) {
+	secret := &corev1.Secret{Data: map[string][]byte{
+		gateway.EnvClientID:     []byte("id"),
+		gateway.EnvClientSecret: []byte("secret"),
+		gateway.EnvCookieSecret: []byte("cookie"),
+		"extra-key":             []byte("extra"),
+	}}
+	entries := credentialsSecretBaselineEntries(secret)
+	require.Equal(t,
+		strings.Join(secretKeyNames(secret.Data), ","),
+		entries[baselineKeyPrefixCredsSecret+"keyNames"])
 }
 
 // PostUpgrade phase: the seven preservation tests. Each loads the baseline
@@ -1069,10 +1217,18 @@ func TestPostUpgradeGatewayConfigSettingsPreserved(t *testing.T) {
 			baselineEntries[key] = value
 		}
 	}
-	require.NotEmpty(t, baselineEntries,
-		"baseline ConfigMap %s/%s carries no %s* entries: the PreUpgrade capture is incomplete; "+
-			"re-run the full PreUpgrade phase before the PostUpgrade phase",
-		upgradeBaselineNamespace, upgradeBaselineCMName, baselineKeyPrefixGatewayConfig)
+	// A partially restored baseline must not silently narrow the subset
+	// comparison: require every schema key this suite version writes, so a
+	// lost entry (e.g. gatewayconfig.cookieExpire) fails here instead of
+	// never being compared.
+	schemaEntries, err := gatewayConfigBaselineEntries(&serviceApi.GatewayConfig{})
+	require.NoError(t, err, "should derive the GatewayConfig baseline schema keys")
+	for key := range schemaEntries {
+		require.Contains(t, baselineEntries, key,
+			"baseline ConfigMap %s/%s is missing %s: the PreUpgrade capture or the baseline "+
+				"restore is incomplete; re-run the full PreUpgrade phase before the PostUpgrade phase",
+			upgradeBaselineNamespace, upgradeBaselineCMName, key)
+	}
 
 	requireSettingsEntriesPreserved(t, "GatewayConfig "+upgradeGatewayConfigName, baselineEntries, currentEntries)
 }
@@ -1119,13 +1275,21 @@ func TestPostUpgradeOAuthClientRegistrationPreserved(t *testing.T) {
 
 	oauthClient := &oauthv1.OAuthClient{}
 	err = tc.Client().Get(ctx, types.NamespacedName{Name: upgradeOAuthClientName}, oauthClient)
-	if k8serr.IsNotFound(err) && clusterAuthUsesOIDC(t, ctx, tc.Client()) {
+	if k8serr.IsNotFound(err) {
+		// The skip is licensed only by a recorded absence: an OAuthClient
+		// that existed before the upgrade and is now gone is a regression.
+		_, absentAtCapture := baseline[baselineKeyOAuthOIDCAbsent]
+		require.True(t, absentAtCapture,
+			"OAuthClient %s is missing after the upgrade but the baseline carries its registration: "+
+				"the upgrade removed the platform OAuthClient", upgradeOAuthClientName)
+		require.True(t, clusterAuthUsesOIDC(t, ctx, tc.Client()),
+			"OAuthClient %s is missing after the upgrade and kube-auth-proxy no longer runs "+
+				"--provider=oidc: the auth stack changed provider mode", upgradeOAuthClientName)
 		t.Skipf(
 			"OAuthClient %s not found and kube-auth-proxy runs --provider=oidc: "+
 				"this cluster authenticates via an external OIDC provider instead of the "+
-				"integrated OpenShift OAuth server, so there is no platform OAuthClient to "+
-				"compare after the upgrade (expected skip on BYOIDC clusters, matching the "+
-				"PreUpgrade phase's skip)",
+				"integrated OpenShift OAuth server, and the PreUpgrade phase recorded the "+
+				"absence (expected skip on BYOIDC clusters)",
 			upgradeOAuthClientName,
 		)
 	}
@@ -1168,15 +1332,19 @@ func TestPostUpgradeCredentialsSecretKeysPreserved(t *testing.T) {
 	// never reach a failure message (CWE-532).
 	currentKeys := secretKeyNames(credentialsSecret.Data)
 
-	baselineKeys := make([]string, 0, len(upgradeCredentialsSecretKeys))
+	// The three required keys must still be captured, and the key set
+	// compares against the names the PreUpgrade phase recorded — so a key
+	// added or dropped by the upgrade registers instead of comparing
+	// against a hardcoded list that would false-fail on an extra key or
+	// miss a dropped one.
 	for _, key := range upgradeCredentialsSecretKeys {
 		requireBaselineEntry(t, baseline, baselineKeyPrefixCredsSecret+key+"Digest")
-		baselineKeys = append(baselineKeys, key)
 	}
+	capturedKeyNames := requireBaselineEntry(t, baseline, baselineKeyPrefixCredsSecret+"keyNames")
 
-	require.Equal(t, baselineKeys, currentKeys,
-		"credentials Secret %s/%s key set changed after the upgrade: current keys %v, baseline keys %v",
-		upgradeAuthNamespace, upgradeCredentialsSecretName, currentKeys, baselineKeys)
+	require.Equal(t, strings.Split(capturedKeyNames, ","), currentKeys,
+		"credentials Secret %s/%s key set changed after the upgrade: current keys %v, captured keys %v",
+		upgradeAuthNamespace, upgradeCredentialsSecretName, currentKeys, capturedKeyNames)
 }
 
 // TestPostUpgradeCookieSecretNotRotated verifies that the credentials

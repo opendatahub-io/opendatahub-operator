@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 )
 
 // transportTLSArgs is the set of transport-level TLS argument flags whose
@@ -75,15 +77,35 @@ func normalizedArg(arg string) (string, bool) {
 	return flag, true
 }
 
+// bareFlagMarker replaces the value of a flag occurrence that carries no "="
+// separator, so a bare flag never digests identically to an explicit empty
+// assignment. The NUL prefix cannot start a real flag value.
+const bareFlagMarker = "\x00bare"
+
+// effectiveAuthProxyTimeout resolves the auth timeout the gateway controller
+// applies: the deprecated authTimeout string wins over authProxyTimeout,
+// with 5s as the default — mirroring getGatewayAuthProxyTimeout in
+// internal/controller/services/gateway.
+func effectiveAuthProxyTimeout(config *serviceApi.GatewayConfig) string {
+	if config.Spec.AuthTimeout != "" {
+		return config.Spec.AuthTimeout
+	}
+	if config.Spec.AuthProxyTimeout.Duration != 0 {
+		return config.Spec.AuthProxyTimeout.Duration.String()
+	}
+	return "5s"
+}
+
 // argDigestEntries maps each non-transport container arg to a SHA-256 digest
 // of its value, keyed by normalized flag name. A flag occurring more than
 // once digests the sorted multiset of its values joined with a NUL
 // separator, so dropping or adding one occurrence of a multi-value flag —
 // e.g. --skip-auth-route, whose values carve auth-bypass paths — changes
 // the entry, while occurrence order alone does not. A flag occurring once
-// digests its value alone, keeping baselines recorded by earlier suite
-// versions comparable. Values are hashed, never stored or logged in clear
-// text, so an arg that evolves to carry credentials cannot leak through the
+// digests its value alone, and a bare flag digests bareFlagMarker so it
+// stays distinct from an explicit empty assignment. Values are hashed,
+// never stored or logged in clear text, so an arg that evolves to carry
+// credentials cannot leak through the
 // baseline ConfigMap or failure messages. It returns an error if any arg
 // starts with a secret-like flag (--cookie-secret, --client-secret):
 // secret-bearing args are refused, not fingerprinted. The error names the
@@ -107,7 +129,10 @@ func argDigestEntries(args []string) (map[string]string, error) {
 		if !ok {
 			continue
 		}
-		flag, value, _ := strings.Cut(normalized, "=")
+		flag, value, hasValue := strings.Cut(normalized, "=")
+		if !hasValue {
+			value = bareFlagMarker
+		}
 		valuesByFlag[flag] = append(valuesByFlag[flag], value)
 	}
 
@@ -290,8 +315,15 @@ func TestArgDigestEntriesDigests(t *testing.T) {
 			},
 		},
 		{
-			name: "bare flag digests the empty value",
+			name: "bare flag digests the bare marker",
 			args: []string{"--pass-user-headers"},
+			want: map[string]string{
+				"--pass-user-headers": "242895e20d05999776fb875a476375c8f1eeb5cb7f905f7b95908f6b8b2ad6bf",
+			},
+		},
+		{
+			name: "explicit empty assignment digests the empty value",
+			args: []string{"--pass-user-headers="},
 			want: map[string]string{
 				"--pass-user-headers": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 			},
@@ -354,6 +386,19 @@ func TestArgDigestEntriesRepeatedFlags(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "f741b64673dd2d1ea4fc98e2417ecd59556bfa00f0b3c2b88b1257768765e3b5",
 		single["--cookie-name"])
+}
+
+// TestArgDigestEntriesBareFlagDistinctFromEmptyAssignment pins that a bare
+// flag and the same flag with an explicit empty assignment digest
+// differently: collapsing both to the empty value would hide a change to a
+// non-exempt argument across the upgrade.
+func TestArgDigestEntriesBareFlagDistinctFromEmptyAssignment(t *testing.T) {
+	bare, err := argDigestEntries([]string{"--pass-user-headers"})
+	require.NoError(t, err)
+	emptyAssigned, err := argDigestEntries([]string{"--pass-user-headers="})
+	require.NoError(t, err)
+	require.NotEqual(t, bare["--pass-user-headers"], emptyAssigned["--pass-user-headers"],
+		"a bare flag and an explicit empty assignment must not digest identically")
 }
 
 // TestSecretDataDigests verifies per-key digests of a Secret's data values
