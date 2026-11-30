@@ -8,12 +8,15 @@ import (
 	"strings"
 	"time"
 
+	engineTypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -461,6 +464,27 @@ func moduleOperatorAlreadyDeployed(ctx context.Context, cli client.Client, handl
 	return true, nil
 }
 
+// omitRequiredAPIResources drops rendered objects for APIs the module declared
+// as prerequisites. Used when an existing Deployment is refreshed while those
+// CRDs are absent: applying Issuer/Certificate would make deploy return an
+// error (even with ContinueOnError), so updateModuleStatus and GC would not run.
+func omitRequiredAPIResources(apis []monitor.RequiredAPI) engineTypes.PostRenderer {
+	drop := make(map[schema.GroupVersionKind]struct{}, len(apis))
+	for _, api := range apis {
+		drop[api.GVK] = struct{}{}
+	}
+	return func(_ context.Context, objects []unstructured.Unstructured) ([]unstructured.Unstructured, error) {
+		kept := make([]unstructured.Unstructured, 0, len(objects))
+		for i := range objects {
+			if _, skip := drop[objects[i].GroupVersionKind()]; skip {
+				continue
+			}
+			kept = append(kept, objects[i])
+		}
+		return kept, nil
+	}
+}
+
 // provisionModules iterates over the unified DAG batches (which contain
 // both components and modules) but only provisions entries of KindModule.
 // Readiness gating uses a CompositeChecker that spans both registries, so
@@ -514,6 +538,7 @@ func provisionModules(ctx context.Context, rr *odhtype.ReconciliationRequest) er
 				if prereqErr != nil {
 					return fmt.Errorf("checking prerequisites for module %s: %w", name, prereqErr)
 				}
+				refreshWithoutPrerequisites := false
 				if !prereqMet {
 					deployed, deployedErr := moduleOperatorAlreadyDeployed(ctx, rr.Client, handler, platformCtx.ApplicationsNamespace)
 					if deployedErr != nil {
@@ -524,7 +549,12 @@ func provisionModules(ctx context.Context, rr *odhtype.ReconciliationRequest) er
 							"module", name, "reason", prereqReason)
 						continue
 					}
-					log.Info("prerequisites not met, refreshing existing module manifests",
+					// Keep the Deployment in the render so its GC annotations are
+					// refreshed, but drop the prerequisite APIs. Deploy returns the
+					// first resource error even with ContinueOnError, which would
+					// skip updateModuleStatus.
+					refreshWithoutPrerequisites = true
+					log.Info("prerequisites not met, refreshing existing module manifests without prerequisite APIs",
 						"module", name, "reason", prereqReason)
 				}
 
@@ -532,6 +562,14 @@ func provisionModules(ctx context.Context, rr *odhtype.ReconciliationRequest) er
 					"runlevel", entry.GetRunlevel())
 
 				operatorManifests := handler.GetOperatorManifests(platformCtx)
+				if refreshWithoutPrerequisites {
+					if provider, ok := handler.(ModulePrerequisite); ok {
+						omit := omitRequiredAPIResources(provider.GetRequiredAPIs())
+						for i := range operatorManifests.HelmCharts {
+							operatorManifests.HelmCharts[i].PostRenderers = append(operatorManifests.HelmCharts[i].PostRenderers, omit)
+						}
+					}
+				}
 
 				appendModuleEnvInjection(
 					rr,

@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
@@ -31,9 +32,17 @@ type prereqModuleStub struct {
 	provisioningModuleStub
 
 	requiredAPIs []monitor.RequiredAPI
+	helmCharts   []types.HelmChartInfo
 }
 
 func (s prereqModuleStub) GetRequiredAPIs() []monitor.RequiredAPI { return s.requiredAPIs }
+
+func (s prereqModuleStub) GetOperatorManifests(platform *PlatformContext) OperatorManifests {
+	if s.helmCharts != nil {
+		return OperatorManifests{HelmCharts: s.helmCharts}
+	}
+	return s.provisioningModuleStub.GetOperatorManifests(platform)
+}
 
 // establishedCRD returns a CRD object that CheckRequiredAPIs treats as usable:
 // it serves v1 and reports Established=True.
@@ -117,6 +126,7 @@ func TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing(t *testi
 	handler := prereqModuleStub{
 		provisioningModuleStub: provisioningModuleStub{moduleName: testProvisioningModuleName, enabled: true},
 		requiredAPIs:           certManagerRequiredAPIs(),
+		helmCharts:             []types.HelmChartInfo{{}},
 	}
 	DefaultRegistry().Add(handler, WithRunlevel(dag.RL(20)))
 	provision.Add(handler.GetName(), provision.KindModule, dag.RL(20))
@@ -146,8 +156,26 @@ func TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing(t *testi
 		t.Fatalf("provision modules: %v", err)
 	}
 
-	if len(rr.Manifests) != 1 {
-		t.Fatalf("expected existing module to stay rendered when prerequisite missing, got %d manifests", len(rr.Manifests))
+	if len(rr.HelmCharts) != 1 || len(rr.HelmCharts[0].PostRenderers) != 1 {
+		t.Fatalf("expected the existing chart to drop prerequisite APIs, got %#v", rr.HelmCharts)
+	}
+
+	issuer := unstructured.Unstructured{}
+	issuer.SetGroupVersionKind(gvk.CertManagerIssuer)
+	issuer.SetName("odh-observability-selfsigned")
+	certificate := unstructured.Unstructured{}
+	certificate.SetGroupVersionKind(gvk.CertManagerCertificate)
+	certificate.SetName("odh-observability-webhook-cert")
+	deployment := unstructured.Unstructured{}
+	deployment.SetGroupVersionKind(gvk.Deployment)
+	deployment.SetName(handler.GetDeploymentName())
+
+	kept, err := rr.HelmCharts[0].PostRenderers[0](context.Background(), []unstructured.Unstructured{issuer, deployment, certificate})
+	if err != nil {
+		t.Fatalf("post-renderer: %v", err)
+	}
+	if len(kept) != 1 || kept[0].GetKind() != gvk.Deployment.Kind {
+		t.Fatalf("expected only the Deployment to remain, got %#v", kept)
 	}
 }
 

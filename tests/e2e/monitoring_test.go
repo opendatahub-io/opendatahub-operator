@@ -17,6 +17,7 @@ import (
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -553,6 +554,25 @@ func (tc *MonitoringTestCtx) certManagerPrerequisitePresent(t *testing.T) bool {
 func (tc *MonitoringTestCtx) ValidateMonitoringBlockedWithoutCertManager(t *testing.T) {
 	t.Helper()
 
+	dsci := tc.FetchDSCInitialization()
+	require.NotNil(t, dsci)
+	previous := dsci.Spec.Monitoring.ManagementState
+	t.Cleanup(func() {
+		tc.updateMonitoringConfig(withManagementState(previous))
+	})
+
+	// A Deployment that predates this test is kept on purpose while cert-manager
+	// is absent. Only an initial install must stay without one.
+	existing := &appsv1.Deployment{}
+	getErr := tc.Client().Get(t.Context(), types.NamespacedName{
+		Namespace: tc.AppsNamespace,
+		Name:      ObservabilityDeploymentName,
+	}, existing)
+	preexisting := getErr == nil
+	if getErr != nil && !k8serr.IsNotFound(getErr) {
+		require.NoError(t, getErr)
+	}
+
 	tc.updateMonitoringConfig(withManagementState(operatorv1.Managed))
 
 	tc.EnsureResourceExists(
@@ -564,6 +584,9 @@ func (tc *MonitoringTestCtx) ValidateMonitoringBlockedWithoutCertManager(t *test
 		)),
 		WithCustomErrorMsg("DSCI should report MonitoringReady=False/DependenciesNotReady when cert-manager CRDs are absent"),
 	)
+	if preexisting {
+		return
+	}
 	tc.EnsureResourceGone(
 		WithMinimalObject(gvk.Deployment, types.NamespacedName{
 			Namespace: tc.AppsNamespace,
