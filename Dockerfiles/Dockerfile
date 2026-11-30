@@ -27,8 +27,12 @@ RUN if [ "${USE_LOCAL}" != "true" ]; then \
         manifest-tools download --config manifests-config.yaml --manifests-dir /opt/manifests --charts-dir /opt/charts ${OVERWRITE_MANIFESTS}; \
     fi
 
-# Clean up unwanted directories and files from manifests
-RUN rm -rf /opt/manifests/*/e2e /opt/manifests/*/scorecard /opt/manifests/*/test /opt/manifests/*/samples /opt/manifests/*/example-* \
+# Clean up unwanted directories and files from manifests, and drop dangling
+# top-level symlinks left in the staged manifests (e.g. a stale
+# opt/manifests/osd-configs after config/osd-configs was removed) so USE_LOCAL
+# builds do not ship broken entries
+RUN find /opt/manifests -maxdepth 1 -xtype l -delete \
+    && rm -rf /opt/manifests/*/e2e /opt/manifests/*/scorecard /opt/manifests/*/test /opt/manifests/*/samples /opt/manifests/*/example-* \
     && find /opt/manifests -name "README.md" -delete
 
 # Copy hardwareprofiles removing any possibly pre-existing symlinks
