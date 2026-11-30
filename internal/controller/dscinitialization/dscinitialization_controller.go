@@ -249,19 +249,10 @@ func (r *DSCInitializationReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return r.provisioningErrorWithGPUPrerequisite(ctx, instance, err)
 	}
 
-	// Finish reconciling
-	monitoringConditions, err := r.GetMonitoringReadyCondition(ctx, instance)
-	if err != nil {
-		log.Error(err, "failed to check monitoring prerequisites")
-		return ctrl.Result{}, err
-	}
-	_, err = status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
-		status.SetCompleteCondition(&saved.Status.Conditions, status.ReconcileCompleted, status.ReconcileCompletedMessage)
-		for _, c := range monitoringConditions {
-			status.SetCondition(&saved.Status.Conditions, c.Type, c.ReadyReason, c.ReadyMessage, c.ReadyStatus)
-		}
-		saved.Status.Phase = status.PhaseReady
-	})
+	// Finish reconciling. recordReady writes MonitoringReady and the GPU
+	// Operator prerequisite together, and returns the GPU status so a transient
+	// ClusterPolicy read can requeue.
+	gpuStatus, err := r.recordReady(ctx, instance)
 	if err != nil {
 		log.Error(err, "failed to update status after reconciliation")
 		r.Recorder.Eventf(instance, nil, corev1.EventTypeWarning, "DSCInitializationReconcileError", "Reconcile",
@@ -617,9 +608,12 @@ func (r *DSCInitializationReconciler) recordOperatorResourceFailure(ctx context.
 // The ClusterPolicy read stays outside the conflict retry. The returned status
 // is the one written, so the caller can requeue a transient read.
 func (r *DSCInitializationReconciler) recordReady(ctx context.Context, instance *dsciv2.DSCInitialization) (metav1.ConditionStatus, error) {
-	monitoringConditions := r.GetMonitoringReadyCondition(ctx)
+	monitoringConditions, err := r.GetMonitoringReadyCondition(ctx, instance)
+	if err != nil {
+		return "", fmt.Errorf("checking monitoring prerequisites: %w", err)
+	}
 	gpuStatus, gpuReason, gpuMessage := status.GPUOperatorPrerequisite(ctx, r.Client)
-	_, err := status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
+	_, err = status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
 		status.SetCompleteCondition(&saved.Status.Conditions, status.ReconcileCompleted, status.ReconcileCompletedMessage)
 		for _, c := range monitoringConditions {
 			status.SetCondition(&saved.Status.Conditions, c.Type, c.ReadyReason, c.ReadyMessage, c.ReadyStatus)
