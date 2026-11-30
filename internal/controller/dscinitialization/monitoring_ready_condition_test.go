@@ -102,7 +102,60 @@ func TestGetMonitoringReadyCondition_CertManagerMissing(t *testing.T) {
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionFalse))
 	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
-	g.Expect(ready.ReadyMessage).To(ContainSubstring("cert-manager"))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("not installed"))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("CRD not found"))
+}
+
+// TestGetMonitoringReadyCondition_CertManagerNotEstablished verifies a CRD that
+// exists but is not yet Established is reported as not ready, without the
+// install-the-operator guidance used for a confirmed absence.
+func TestGetMonitoringReadyCondition_CertManagerNotEstablished(t *testing.T) {
+	g := NewWithT(t)
+
+	issuer := establishedCertManagerCRD(gvk.CertManagerIssuerCRDName)
+	issuer.Status.Conditions = nil
+	certificate := establishedCertManagerCRD(gvk.CertManagerCertificateCRDName)
+	certificate.Status.Conditions = nil
+	cli, err := fakeclient.New(fakeclient.WithObjects(issuer, certificate))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	r := &DSCInitializationReconciler{Client: cli}
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	ready := findCond(conds, status.ConditionMonitoringReady)
+	g.Expect(ready).NotTo(BeNil())
+	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionUnknown))
+	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("not ready"))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("not established"))
+	g.Expect(ready.ReadyMessage).NotTo(ContainSubstring("not installed"))
+}
+
+// TestGetMonitoringReadyCondition_CertManagerVersionUnserved verifies CRDs that
+// do not serve the required version get upgrade guidance instead of the
+// install-the-operator message.
+func TestGetMonitoringReadyCondition_CertManagerVersionUnserved(t *testing.T) {
+	g := NewWithT(t)
+
+	issuer := establishedCertManagerCRD(gvk.CertManagerIssuerCRDName)
+	issuer.Spec.Versions[0].Served = false
+	certificate := establishedCertManagerCRD(gvk.CertManagerCertificateCRDName)
+	certificate.Spec.Versions[0].Served = false
+	cli, err := fakeclient.New(fakeclient.WithObjects(issuer, certificate))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	r := &DSCInitializationReconciler{Client: cli}
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	ready := findCond(conds, status.ConditionMonitoringReady)
+	g.Expect(ready).NotTo(BeNil())
+	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionFalse))
+	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("does not serve version"))
+	g.Expect(ready.ReadyMessage).To(ContainSubstring("Upgrade cert-manager"))
+	g.Expect(ready.ReadyMessage).NotTo(ContainSubstring("not installed"))
 }
 
 // TestGetMonitoringReadyCondition_CertManagerPresentNoConditions verifies that

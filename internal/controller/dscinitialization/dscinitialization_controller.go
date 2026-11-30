@@ -20,6 +20,7 @@ package dscinitialization
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -343,6 +344,9 @@ func (r *DSCInitializationReconciler) SetupWithManager(ctx context.Context, mgr 
 				// so DependenciesNotReady is set and cleared without waiting for a resync.
 				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerIssuerCRDName),
 				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
+				// Recompute the GPU Operator prerequisite when its CRD is installed or
+				// removed, including when the condition is already True or False.
+				rp.CreatedOrUpdatedOrDeletedNamed(gvk.GPUOperatorClusterPolicyCRDName),
 			)),
 		).
 		Build(r)
@@ -431,11 +435,17 @@ func (r *DSCInitializationReconciler) watchMonitoringResource(ctx context.Contex
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: dsci.Name}}}
 }
 
-// certManagerCRDNotReadyMessage explains the missing cert-manager prerequisite
-// and the two documented remediations.
+// certManagerCRDNotReadyMessage is the remediation when cert-manager CRDs are
+// confirmed absent. Other CheckRequiredAPIs outcomes must not use it.
 const certManagerCRDNotReadyMessage = "cert-manager is required by the monitoring stack but its CRDs " +
 	"(issuers.cert-manager.io, certificates.cert-manager.io) are not installed. Install the cert-manager " +
 	"Operator for Red Hat OpenShift, or set spec.monitoring.managementState to Removed."
+
+// certManagerAPIUnservedMessage is the remediation when the CRDs exist but do
+// not serve the version the monitoring chart requires.
+const certManagerAPIUnservedMessage = "cert-manager CRDs are installed but do not serve the API version required " +
+	"by the monitoring stack. Upgrade cert-manager so issuers.cert-manager.io and certificates.cert-manager.io " +
+	"serve v1, or set spec.monitoring.managementState to Removed."
 
 // certManagerRequiredAPIs are the cert-manager APIs the monitoring module
 // declares. The DSCI condition uses the handler's list so the two cannot drift.
@@ -443,14 +453,32 @@ func certManagerRequiredAPIs() []monitor.RequiredAPI {
 	return monitoringmodule.NewHandler().GetRequiredAPIs()
 }
 
-// certManagerDependencyMissing reports whether the cert-manager CRDs required by
-// the odh-observability chart are unavailable (absent or not yet established).
-func certManagerDependencyMissing(ctx context.Context, cli client.Client) (bool, error) {
-	result, err := monitor.CheckRequiredAPIs(ctx, cli, certManagerRequiredAPIs())
-	if err != nil {
-		return false, err
+// certManagerPrerequisiteCondition maps a non-True CheckRequiredAPIs result onto
+// MonitoringReady. Installation guidance is used only when a CRD is confirmed
+// absent. An unserved version gets upgrade guidance. Unknown (for example a CRD
+// that is not yet Established) says the APIs are not ready and keeps the check
+// diagnostic.
+func certManagerPrerequisiteCondition(result monitor.CheckResult) DSCInitializationCondition {
+	condStatus := metav1.ConditionFalse
+	msg := "cert-manager APIs required by the monitoring stack are unavailable"
+	switch {
+	case result.ConditionStatus() == metav1.ConditionUnknown:
+		condStatus = metav1.ConditionUnknown
+		msg = "cert-manager APIs required by the monitoring stack are not ready"
+	case strings.Contains(result.Message, "CRD not found"):
+		msg = certManagerCRDNotReadyMessage
+	case strings.Contains(result.Message, "does not serve version"):
+		msg = certManagerAPIUnservedMessage
 	}
-	return result.ConditionStatus() != metav1.ConditionTrue, nil
+	if result.Message != "" {
+		msg += ": " + result.Message
+	}
+	return DSCInitializationCondition{
+		Type:         status.ConditionMonitoringReady,
+		ReadyReason:  status.DependenciesNotReadyReason,
+		ReadyMessage: msg,
+		ReadyStatus:  condStatus,
+	}
 }
 
 func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Context, instance *dsciv2.DSCInitialization) ([]DSCInitializationCondition, error) {
@@ -464,11 +492,12 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 	// spec rather than the CR's existence so it reports correctly on a clean
 	// cluster. Report the missing prerequisite explicitly and actionably.
 	if instance != nil && instance.Spec.Monitoring.ManagementState == operatorv1.Managed {
-		if missing, depErr := certManagerDependencyMissing(ctx, r.Client); depErr != nil {
+		prereq, depErr := monitor.CheckRequiredAPIs(ctx, r.Client, certManagerRequiredAPIs())
+		if depErr != nil {
 			return nil, fmt.Errorf("checking cert-manager prerequisite: %w", depErr)
-		} else if missing {
-			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.DependenciesNotReadyReason,
-				certManagerCRDNotReadyMessage, metav1.ConditionFalse}}, nil
+		}
+		if prereq.ConditionStatus() != metav1.ConditionTrue {
+			return []DSCInitializationCondition{certManagerPrerequisiteCondition(prereq)}, nil
 		}
 	}
 
