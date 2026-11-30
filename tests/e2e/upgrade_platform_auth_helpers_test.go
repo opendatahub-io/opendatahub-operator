@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,6 +89,11 @@ const bareFlagMarker = "\x00bare"
 // internal/controller/services/gateway.
 func effectiveAuthProxyTimeout(config *serviceApi.GatewayConfig) string {
 	if config.Spec.AuthTimeout != "" {
+		// Normalize through time.Duration.String() so a legacy "60s" and a
+		// migrated authProxyTimeout of 1m capture the same effective timeout.
+		if d, err := time.ParseDuration(config.Spec.AuthTimeout); err == nil {
+			return d.String()
+		}
 		return config.Spec.AuthTimeout
 	}
 	if config.Spec.AuthProxyTimeout.Duration != 0 {

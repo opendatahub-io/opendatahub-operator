@@ -843,9 +843,11 @@ func TestGatewayAcceptedAndProgrammed(t *testing.T) {
 
 // TestEffectiveAuthProxyTimeout pins the timeout resolution the gateway
 // controller applies: the deprecated authTimeout field takes precedence over
-// authProxyTimeout, and the default is 5s. Recording the effective value
-// keeps a legacy-to-modern migration with the same duration comparable,
-// while dropping a larger legacy timeout registers as the change it is.
+// authProxyTimeout, and the default is 5s. The resolved value is normalized
+// through time.Duration.String() so a legacy "60s" and a migrated
+// authProxyTimeout of 1m capture the same effective timeout, while dropping
+// a larger legacy timeout registers as the change it is. A legacy value that
+// does not parse as a duration is captured verbatim.
 func TestEffectiveAuthProxyTimeout(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -859,6 +861,27 @@ func TestEffectiveAuthProxyTimeout(t *testing.T) {
 				AuthProxyTimeout: metav1.Duration{Duration: 5 * time.Second},
 			}},
 			want: "20s",
+		},
+		{
+			name: "legacy value normalizes to the modern representation",
+			config: &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+				AuthTimeout: "60s",
+			}},
+			want: "1m0s",
+		},
+		{
+			name: "modern equivalent of the normalized legacy value",
+			config: &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+				AuthProxyTimeout: metav1.Duration{Duration: time.Minute},
+			}},
+			want: "1m0s",
+		},
+		{
+			name: "unparseable legacy value is captured verbatim",
+			config: &serviceApi.GatewayConfig{Spec: serviceApi.GatewayConfigSpec{
+				AuthTimeout: "not-a-duration",
+			}},
+			want: "not-a-duration",
 		},
 		{
 			name: "modern field alone",

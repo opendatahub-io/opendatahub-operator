@@ -128,8 +128,10 @@ to the OLM subscription and runs the full suite, including cluster-mutating
 machinery that would corrupt the very state the baseline captures. The
 upgrade phases never modify the installed product, but `PreUpgrade` does write
 its baseline: it creates the `upgrade-platform-auth` namespace and ConfigMap if
-missing, so the identity running it needs permission to create them. Proceed
-with the upgrade only after the PreUpgrade capture succeeds. The `-run`
+missing, so the identity running it needs permission to create them. On a
+rerun, `PreUpgrade` updates the existing ConfigMap, so the identity also needs
+permission to update it. Proceed with the upgrade only after the PreUpgrade
+capture succeeds. The `-run`
 filter keeps the binary to the phase's tests only. Run both phases with the
 same version of the test suite (same e2e image or same checkout) so the
 baseline schema and the comparison code cannot skew.
