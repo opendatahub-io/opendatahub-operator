@@ -7,6 +7,7 @@ import (
 
 	semver "github.com/blang/semver/v4"
 	ofversion "github.com/operator-framework/api/pkg/lib/version"
+	appsv1 "k8s.io/api/apps/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -103,6 +104,50 @@ func TestProvisionModulesSkipsModuleWhenPrerequisiteMissing(t *testing.T) {
 	}
 	if mei := types.GetModuleEnvInjection(rr); mei != nil && len(mei.PerModuleImages) != 0 {
 		t.Fatalf("expected no module env injection when prerequisite missing, got %#v", mei)
+	}
+}
+
+// TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing verifies
+// that a module whose operator Deployment is already running is still rendered
+// when its prerequisite disappears. GC deletes owned objects whose annotations
+// were not refreshed, so skipping here would uninstall a running stack.
+func TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing(t *testing.T) {
+	withTestRegistry(t)
+
+	handler := prereqModuleStub{
+		provisioningModuleStub: provisioningModuleStub{moduleName: testProvisioningModuleName, enabled: true},
+		requiredAPIs:           certManagerRequiredAPIs(),
+	}
+	DefaultRegistry().Add(handler, WithRunlevel(dag.RL(20)))
+	provision.Add(handler.GetName(), provision.KindModule, dag.RL(20))
+
+	dsc := &dscApi.DataScienceCluster{ObjectMeta: metav1.ObjectMeta{Name: testDSCName, UID: "uid-1"}}
+	dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: testDSCIName}}
+	dsci.Spec.ApplicationsNamespace = testApplicationsNamespace
+
+	deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+		Name:      handler.GetDeploymentName(),
+		Namespace: testApplicationsNamespace,
+	}}
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(dsc, dsci, deploy))
+	if err != nil {
+		t.Fatalf("create fake client: %v", err)
+	}
+
+	rr := &types.ReconciliationRequest{
+		Client:     cli,
+		Instance:   dsc,
+		Release:    common.Release{Name: common.Platform("Open Data Hub"), Version: ofversion.OperatorVersion{Version: semver.MustParse(testProvisioningVersion)}},
+		Conditions: conditionstest.NewManager(dsc, status.ConditionTypeModulesReady),
+	}
+
+	if err := provisionModules(context.Background(), rr); err != nil {
+		t.Fatalf("provision modules: %v", err)
+	}
+
+	if len(rr.Manifests) != 1 {
+		t.Fatalf("expected existing module to stay rendered when prerequisite missing, got %d manifests", len(rr.Manifests))
 	}
 }
 

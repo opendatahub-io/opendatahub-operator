@@ -51,6 +51,7 @@ import (
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	monitoringmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/monitoring"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
@@ -265,7 +266,11 @@ func (r *DSCInitializationReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	// Finish reconciling
-	monitoringConditions := r.GetMonitoringReadyCondition(ctx, instance)
+	monitoringConditions, err := r.GetMonitoringReadyCondition(ctx, instance)
+	if err != nil {
+		log.Error(err, "failed to check monitoring prerequisites")
+		return ctrl.Result{}, err
+	}
 	_, err = status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
 		status.SetCompleteCondition(&saved.Status.Conditions, status.ReconcileCompleted, status.ReconcileCompletedMessage)
 		for _, c := range monitoringConditions {
@@ -358,10 +363,10 @@ func (r *DSCInitializationReconciler) SetupWithManager(ctx context.Context, mgr 
 				rp.CreatedOrUpdatedName("acceleratorprofiles.dashboard.opendatahub.io"),
 				rp.CreatedOrUpdatedName("hardwareprofiles.dashboard.opendatahub.io"),
 				rp.CreatedOrUpdatedName(serviceApi.MonitoringCRDName),
-				// Recompute MonitoringReady when cert-manager is installed, so the
-				// DependenciesNotReady condition clears without waiting for a resync.
-				rp.CreatedOrUpdatedName(gvk.CertManagerIssuerCRDName),
-				rp.CreatedOrUpdatedName(gvk.CertManagerCertificateCRDName),
+				// Recompute MonitoringReady when cert-manager CRDs appear or disappear,
+				// so DependenciesNotReady is set and cleared without waiting for a resync.
+				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerIssuerCRDName),
+				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
 			)),
 		).
 		Build(r)
@@ -456,25 +461,23 @@ const certManagerCRDNotReadyMessage = "cert-manager is required by the monitorin
 	"(issuers.cert-manager.io, certificates.cert-manager.io) are not installed. Install the cert-manager " +
 	"Operator for Red Hat OpenShift, or set spec.monitoring.managementState to Removed."
 
-// certManagerRequiredAPIs are the cert-manager APIs the odh-observability chart
-// relies on (it creates Issuer/Certificate resources). Kept consistent with the
-// monitoring module handler's own declaration.
-var certManagerRequiredAPIs = []monitor.RequiredAPI{
-	{CRDName: gvk.CertManagerIssuerCRDName, GVK: gvk.CertManagerIssuer},
-	{CRDName: gvk.CertManagerCertificateCRDName, GVK: gvk.CertManagerCertificate},
+// certManagerRequiredAPIs are the cert-manager APIs the monitoring module
+// declares. The DSCI condition uses the handler's list so the two cannot drift.
+func certManagerRequiredAPIs() []monitor.RequiredAPI {
+	return monitoringmodule.NewHandler().GetRequiredAPIs()
 }
 
 // certManagerDependencyMissing reports whether the cert-manager CRDs required by
 // the odh-observability chart are unavailable (absent or not yet established).
 func certManagerDependencyMissing(ctx context.Context, cli client.Client) (bool, error) {
-	result, err := monitor.CheckRequiredAPIs(ctx, cli, certManagerRequiredAPIs)
+	result, err := monitor.CheckRequiredAPIs(ctx, cli, certManagerRequiredAPIs())
 	if err != nil {
 		return false, err
 	}
 	return result.ConditionStatus() != metav1.ConditionTrue, nil
 }
 
-func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Context, instance *dsciv2.DSCInitialization) []DSCInitializationCondition {
+func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Context, instance *dsciv2.DSCInitialization) ([]DSCInitializationCondition, error) {
 	// cert-manager is a hard prerequisite for the monitoring stack: the
 	// odh-observability chart (which also installs the Monitoring CRD) creates
 	// cert-manager Issuer/Certificate resources, and the operator Deployment
@@ -486,11 +489,10 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 	// cluster. Report the missing prerequisite explicitly and actionably.
 	if instance != nil && instance.Spec.Monitoring.ManagementState == operatorv1.Managed {
 		if missing, depErr := certManagerDependencyMissing(ctx, r.Client); depErr != nil {
-			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason,
-				fmt.Sprintf("Failed to check cert-manager prerequisite: %v", depErr), metav1.ConditionUnknown}}
+			return nil, fmt.Errorf("checking cert-manager prerequisite: %w", depErr)
 		} else if missing {
 			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.DependenciesNotReadyReason,
-				certManagerCRDNotReadyMessage, metav1.ConditionFalse}}
+				certManagerCRDNotReadyMessage, metav1.ConditionFalse}}, nil
 		}
 	}
 
@@ -500,16 +502,16 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 	err := r.Client.Get(ctx, client.ObjectKeyFromObject(monitoring), monitoring)
 	if err != nil {
 		if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.RemovedReason, "Monitoring is not enabled", metav1.ConditionFalse}}
+			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.RemovedReason, "Monitoring is not enabled", metav1.ConditionFalse}}, nil
 		}
 		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason,
-			fmt.Sprintf("Failed to retrieve Monitoring CR status: %v", err), metav1.ConditionUnknown}}
+			fmt.Sprintf("Failed to retrieve Monitoring CR status: %v", err), metav1.ConditionUnknown}}, nil
 	}
 
 	monitoringConditions, err := modules.ParseConditions(monitoring)
 	if err != nil {
 		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason,
-			fmt.Sprintf("Failed to parse Monitoring CR status: %v", err), metav1.ConditionUnknown}}
+			fmt.Sprintf("Failed to parse Monitoring CR status: %v", err), metav1.ConditionUnknown}}, nil
 	}
 
 	conditions := make([]DSCInitializationCondition, 0, len(monitoringConditions)+1)
@@ -539,7 +541,7 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 	}
 
 	if len(conditions) == 0 {
-		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason, "Monitoring stack is initializing", metav1.ConditionUnknown}}
+		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason, "Monitoring stack is initializing", metav1.ConditionUnknown}}, nil
 	}
 
 	// MonitoringReady signals that the odh-observability operator is up and
@@ -553,7 +555,7 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 		ReadyStatus:  metav1.ConditionTrue,
 	})
 
-	return conditions
+	return conditions, nil
 }
 
 // CreateGatewayConfig creates a default GatewayConfig if it doesn't exist.

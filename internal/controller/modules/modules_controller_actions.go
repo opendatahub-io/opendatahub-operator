@@ -9,6 +9,8 @@ import (
 	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
+	appsv1 "k8s.io/api/apps/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -434,6 +436,31 @@ func checkModulePrerequisites(ctx context.Context, cli client.Client, handler Mo
 	return true, "", nil
 }
 
+// moduleOperatorAlreadyDeployed reports whether the module operator Deployment
+// is already in the applications namespace. A missing prerequisite skips the
+// initial provision, but an existing Deployment must keep being rendered so GC
+// refreshes its owner annotations instead of deleting it on the next Platform
+// generation or operator upgrade.
+func moduleOperatorAlreadyDeployed(ctx context.Context, cli client.Client, handler ModuleHandler, namespace string) (bool, error) {
+	namer, ok := handler.(DeploymentNamer)
+	if !ok || namespace == "" {
+		return false, nil
+	}
+	name := namer.GetDeploymentName()
+	if name == "" {
+		return false, nil
+	}
+
+	err := cli.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &appsv1.Deployment{})
+	if k8serr.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking deployment %s/%s for module %s: %w", namespace, name, handler.GetName(), err)
+	}
+	return true, nil
+}
+
 // provisionModules iterates over the unified DAG batches (which contain
 // both components and modules) but only provisions entries of KindModule.
 // Readiness gating uses a CompositeChecker that spans both registries, so
@@ -471,21 +498,34 @@ func provisionModules(ctx context.Context, rr *odhtype.ReconciliationRequest) er
 					continue
 				}
 
-				// Skip modules whose cross-operator prerequisites (e.g.
-				// cert-manager for monitoring) are not yet available. Appending
-				// the manifests here would deploy operator resources that
-				// reference the missing API — a webhook Deployment mounting a
-				// Secret that can never be issued. The module is reported
-				// NotReady (DependenciesNotReady) by updateModuleStatus; the
-				// cert-manager CRD watch requeues once the dependency appears.
+				// Skip the initial provision when a cross-operator prerequisite (e.g.
+				// cert-manager for monitoring) is not yet available. Appending the
+				// manifests here would deploy operator resources that reference the
+				// missing API — a webhook Deployment mounting a Secret that can
+				// never be issued. The module is reported NotReady
+				// (DependenciesNotReady) by updateModuleStatus; the cert-manager
+				// CRD watch requeues once the dependency appears.
+				//
+				// An already-running Deployment is still rendered. GC deletes owned
+				// objects whose release-version or Platform-generation annotation
+				// was not refreshed, so skipping an existing module would uninstall
+				// it on the next upgrade or Platform spec change.
 				prereqMet, prereqReason, prereqErr := checkModulePrerequisites(ctx, rr.Client, handler)
 				if prereqErr != nil {
 					return fmt.Errorf("checking prerequisites for module %s: %w", name, prereqErr)
 				}
 				if !prereqMet {
-					log.Info("skipping module provisioning, prerequisites not met",
+					deployed, deployedErr := moduleOperatorAlreadyDeployed(ctx, rr.Client, handler, platformCtx.ApplicationsNamespace)
+					if deployedErr != nil {
+						return deployedErr
+					}
+					if !deployed {
+						log.Info("skipping module provisioning, prerequisites not met",
+							"module", name, "reason", prereqReason)
+						continue
+					}
+					log.Info("prerequisites not met, refreshing existing module manifests",
 						"module", name, "reason", prereqReason)
-					continue
 				}
 
 				log.Info("provisioning module operator", "module", name,

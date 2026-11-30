@@ -2,6 +2,8 @@
 package dscinitialization
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -9,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
@@ -92,7 +95,8 @@ func TestGetMonitoringReadyCondition_CertManagerMissing(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 
 	r := &DSCInitializationReconciler{Client: cli}
-	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
 
 	ready := findCond(conds, status.ConditionMonitoringReady)
 	g.Expect(ready).NotTo(BeNil())
@@ -112,7 +116,8 @@ func TestGetMonitoringReadyCondition_CertManagerPresentNoConditions(t *testing.T
 	g.Expect(err).NotTo(HaveOccurred())
 
 	r := &DSCInitializationReconciler{Client: cli}
-	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
 
 	g.Expect(conds).To(HaveLen(1))
 	g.Expect(conds[0].Type).To(Equal(status.ConditionMonitoringReady))
@@ -136,7 +141,8 @@ func TestGetMonitoringReadyCondition_MirrorsConditionsOperatorReporting(t *testi
 	g.Expect(err).NotTo(HaveOccurred())
 
 	r := &DSCInitializationReconciler{Client: cli}
-	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
 
 	g.Expect(conds).To(ContainElement(SatisfyAll(
 		HaveField("Type", status.ConditionThanosQuerierAvailable),
@@ -162,7 +168,8 @@ func TestGetMonitoringReadyCondition_AllReady(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 
 	r := &DSCInitializationReconciler{Client: cli}
-	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(err).NotTo(HaveOccurred())
 
 	ready := findCond(conds, status.ConditionMonitoringReady)
 	g.Expect(ready).NotTo(BeNil())
@@ -181,10 +188,29 @@ func TestGetMonitoringReadyCondition_MonitoringDisabled(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 
 	r := &DSCInitializationReconciler{Client: cli}
-	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Removed))
+	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Removed))
+	g.Expect(err).NotTo(HaveOccurred())
 
 	g.Expect(conds).To(HaveLen(1))
 	g.Expect(conds[0].Type).To(Equal(status.ConditionMonitoringReady))
 	g.Expect(conds[0].ReadyStatus).To(Equal(metav1.ConditionFalse))
 	g.Expect(conds[0].ReadyReason).To(Equal(status.RemovedReason))
+}
+
+// TestGetMonitoringReadyCondition_CertManagerCheckError verifies a CRD read
+// failure is returned so Reconcile requeues, instead of being stored as
+// MonitoringReady=Unknown.
+func TestGetMonitoringReadyCondition_CertManagerCheckError(t *testing.T) {
+	g := NewWithT(t)
+
+	cli, err := fakeclient.New(fakeclient.WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return errors.New("apiserver timeout")
+		},
+	}))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	r := &DSCInitializationReconciler{Client: cli}
+	_, gotErr := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
+	g.Expect(gotErr).To(MatchError(ContainSubstring("checking cert-manager prerequisite")))
 }

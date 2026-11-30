@@ -160,6 +160,14 @@ func monitoringTestSuite(t *testing.T) {
 		t.Run("Ensure required monitoring operators are installed", monitoringServiceCtx.ValidateMonitoringOperatorsInstallation)
 	}
 
+	// cert-manager is a prerequisite of the odh-observability chart. On a cluster
+	// where those CRDs are absent the rest of this suite cannot deploy monitoring;
+	// assert the degraded condition and stop instead of waiting out every resource.
+	if !monitoringServiceCtx.certManagerPrerequisitePresent(t) {
+		t.Run("Monitoring is not deployed without cert-manager", monitoringServiceCtx.ValidateMonitoringBlockedWithoutCertManager)
+		return
+	}
+
 	monitoringServiceCtx.runBaseConfigurationTests(t)
 	monitoringServiceCtx.runMetricsAndMonitoringStackTests(t)
 	monitoringServiceCtx.runOpenTelemetryCollectorTests(t)
@@ -524,6 +532,44 @@ func (tc *MonitoringTestCtx) ValidateMonitoringCRCreation(t *testing.T) {
 				)),
 			),
 		),
+	)
+}
+
+// certManagerPrerequisitePresent reports whether both cert-manager CRDs the
+// monitoring module requires are installed.
+func (tc *MonitoringTestCtx) certManagerPrerequisitePresent(t *testing.T) bool {
+	t.Helper()
+
+	hasIssuer, err := cluster.HasCRD(t.Context(), tc.Client(), gvk.CertManagerIssuer)
+	require.NoError(t, err)
+	hasCertificate, err := cluster.HasCRD(t.Context(), tc.Client(), gvk.CertManagerCertificate)
+	require.NoError(t, err)
+	return hasIssuer && hasCertificate
+}
+
+// ValidateMonitoringBlockedWithoutCertManager verifies a Managed DSCI reports
+// the missing cert-manager prerequisite and does not create the observability
+// Deployment that would mount a Secret cert-manager can never issue.
+func (tc *MonitoringTestCtx) ValidateMonitoringBlockedWithoutCertManager(t *testing.T) {
+	t.Helper()
+
+	tc.updateMonitoringConfig(withManagementState(operatorv1.Managed))
+
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.DSCInitialization, tc.DSCInitializationNamespacedName),
+		WithCondition(And(
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, status.ConditionMonitoringReady, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, status.ConditionMonitoringReady, status.DependenciesNotReadyReason),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .message | contains("cert-manager")`, status.ConditionMonitoringReady),
+		)),
+		WithCustomErrorMsg("DSCI should report MonitoringReady=False/DependenciesNotReady when cert-manager CRDs are absent"),
+	)
+	tc.EnsureResourceGone(
+		WithMinimalObject(gvk.Deployment, types.NamespacedName{
+			Namespace: tc.AppsNamespace,
+			Name:      ObservabilityDeploymentName,
+		}),
+		WithCustomErrorMsg("odh-observability Deployment must not be created when cert-manager CRDs are absent"),
 	)
 }
 
