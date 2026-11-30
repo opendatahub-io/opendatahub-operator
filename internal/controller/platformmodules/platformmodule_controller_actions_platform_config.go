@@ -1,15 +1,22 @@
 package platformmodules
 
 import (
+	"context"
+	"fmt"
 	"maps"
 	"os"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
+	odhtype "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 )
 
 const (
@@ -42,6 +49,56 @@ var platformManagedCertManagerKeys = []string{
 // PlatformConfigName returns the well-known ConfigMap name for a module.
 func PlatformConfigName(moduleName string) string {
 	return PlatformConfigPrefix + moduleName + PlatformConfigSuffix
+}
+
+// injectModulePlatformConfig creates or merges the per-module platform
+// config ConfigMap (odh-<module>-config) for the single module owned by
+// this PlatformModule CR.
+func injectModulePlatformConfig(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+	if rr.SkipDeploy {
+		return nil
+	}
+
+	log := logf.FromContext(ctx)
+	name := rr.Instance.GetName()
+
+	handler := modules.DefaultRegistry().Lookup(name)
+	if handler == nil {
+		return fmt.Errorf("no module handler registered for %q", name)
+	}
+
+	platformCtx, err := buildModulePlatformContext(ctx, rr)
+	if err != nil {
+		return err
+	}
+
+	platformVersion := rr.Release.Version.String()
+
+	var extraParams map[string]string
+	if rr.Release.Name == cluster.XKS {
+		extraParams = buildCertManagerConfigParams()
+	}
+
+	existingCMs := indexConfigMapsByName(rr.Resources)
+	cmName := PlatformConfigName(name)
+
+	if idx, ok := existingCMs[cmName]; ok {
+		log.V(1).Info("merging platform config into existing ConfigMap", "module", name, "configmap", cmName)
+		mergePlatformKeys(&rr.Resources[idx], platformVersion, extraParams)
+
+		return nil
+	}
+
+	log.V(1).Info("creating platform config ConfigMap", "module", name, "configmap", cmName)
+	cm := buildPlatformConfigMap(cmName, platformCtx.ApplicationsNamespace, platformVersion, extraParams)
+
+	u, err := resources.ToUnstructured(cm)
+	if err != nil {
+		return fmt.Errorf("converting platform config ConfigMap for %s: %w", name, err)
+	}
+	rr.Resources = append(rr.Resources, *u)
+
+	return nil
 }
 
 func buildPlatformConfigMap(name, namespace, platformVersion string, extraParams map[string]string) *corev1.ConfigMap {
