@@ -38,7 +38,7 @@ metadata:
                 "managementState": "Removed"
               },
               "batchGateway": {
-                "managementState": "Removed"
+                "managementState": "Managed"
               }
             },
             "dashboard": {

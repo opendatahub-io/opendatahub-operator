@@ -11,7 +11,7 @@ spec:
       modelsAsAService:
         managementState: "Removed"
       batchGateway:
-        managementState: "Removed"
+        managementState: "Managed"
     dashboard:
       standard:
         managementState: "Managed"

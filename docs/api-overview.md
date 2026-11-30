@@ -44,6 +44,8 @@ _Appears in:_
 
 
 AIGatewayBatchGatewaySpec configures the batch-gateway operator lifecycle.
+When a batchGateway block is present, managementState defaults to Managed.
+The parent AIGateway must also be Managed for Batch Gateway to be deployed.
 
 
 
@@ -53,7 +55,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ |  |  | Enum: [Managed Removed] <br /> |
+| `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ |  | Managed | Enum: [Managed Removed] <br /> |
 
 
 #### AIGatewayCommonSpec

@@ -28,7 +28,10 @@ type AIGatewayCommonSpec struct {
 }
 
 // AIGatewayBatchGatewaySpec configures the batch-gateway operator lifecycle.
+// When a batchGateway block is present, managementState defaults to Managed.
+// The parent AIGateway must also be Managed for Batch Gateway to be deployed.
 type AIGatewayBatchGatewaySpec struct {
+	// +kubebuilder:default=Managed
 	// +kubebuilder:validation:Enum=Managed;Removed
 	ManagementState operatorv1.ManagementState `json:"managementState,omitempty"`
 }
