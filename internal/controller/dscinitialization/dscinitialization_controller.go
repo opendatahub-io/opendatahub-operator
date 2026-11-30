@@ -542,46 +542,16 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason, "Monitoring stack is initializing", metav1.ConditionUnknown}}
 	}
 
-	// Derive the aggregate MonitoringReady from the mirrored conditions rather
-	// than assuming Ready whenever any condition is present: a False mirrored
-	// condition means the operator reported a failure that must reach DSCI.
-	aggStatus := metav1.ConditionTrue
-	for _, c := range conditions {
-		switch c.ReadyStatus {
-		case metav1.ConditionFalse:
-			aggStatus = metav1.ConditionFalse
-		case metav1.ConditionUnknown:
-			if aggStatus != metav1.ConditionFalse {
-				aggStatus = metav1.ConditionUnknown
-			}
-		case metav1.ConditionTrue:
-			// Ready contributes nothing adverse to the aggregate.
-		}
-	}
-
-	switch aggStatus {
-	case metav1.ConditionFalse:
-		conditions = append(conditions, DSCInitializationCondition{
-			Type:         status.ConditionMonitoringReady,
-			ReadyReason:  status.NotReadyReason,
-			ReadyMessage: "Monitoring stack is not ready",
-			ReadyStatus:  metav1.ConditionFalse,
-		})
-	case metav1.ConditionUnknown:
-		conditions = append(conditions, DSCInitializationCondition{
-			Type:         status.ConditionMonitoringReady,
-			ReadyReason:  status.NotReadyReason,
-			ReadyMessage: "Monitoring stack is initializing",
-			ReadyStatus:  metav1.ConditionUnknown,
-		})
-	default:
-		conditions = append(conditions, DSCInitializationCondition{
-			Type:         status.ConditionMonitoringReady,
-			ReadyReason:  status.ReadyReason,
-			ReadyMessage: "Monitoring stack is initialized",
-			ReadyStatus:  metav1.ConditionTrue,
-		})
-	}
+	// MonitoringReady signals that the odh-observability operator is up and
+	// reporting; the granular whitelisted conditions above carry the detail and
+	// are mirrored independently (a False among them does not gate MonitoringReady,
+	// matching the submodule-condition convention elsewhere).
+	conditions = append(conditions, DSCInitializationCondition{
+		Type:         status.ConditionMonitoringReady,
+		ReadyReason:  status.ReadyReason,
+		ReadyMessage: "Monitoring stack is initialized",
+		ReadyStatus:  metav1.ConditionTrue,
+	})
 
 	return conditions
 }

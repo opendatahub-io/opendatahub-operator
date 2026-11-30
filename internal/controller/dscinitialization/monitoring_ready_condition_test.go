@@ -119,15 +119,17 @@ func TestGetMonitoringReadyCondition_CertManagerPresentNoConditions(t *testing.T
 	g.Expect(conds[0].ReadyStatus).To(Equal(metav1.ConditionUnknown))
 }
 
-// TestGetMonitoringReadyCondition_HonorsFalseMirroredCondition verifies the
-// aggregate MonitoringReady reflects a False whitelisted condition reported by
-// the operator, instead of unconditionally marking Ready=True.
-func TestGetMonitoringReadyCondition_HonorsFalseMirroredCondition(t *testing.T) {
+// TestGetMonitoringReadyCondition_MirrorsConditionsOperatorReporting verifies
+// that once the operator is reporting (cert-manager present, Monitoring CR has
+// recognized conditions), the whitelisted conditions are mirrored and
+// MonitoringReady is True — a False among the granular conditions does not gate
+// MonitoringReady (it signals the operator is up; detail is mirrored separately).
+func TestGetMonitoringReadyCondition_MirrorsConditionsOperatorReporting(t *testing.T) {
 	g := NewWithT(t)
 
 	monitoring := monitoringCR(
-		cond(status.ConditionTypeProvisioningSucceeded, string(metav1.ConditionTrue)),
-		cond(status.ConditionMonitoringStackAvailable, string(metav1.ConditionFalse)),
+		cond(status.ConditionMonitoringStackAvailable, string(metav1.ConditionTrue)),
+		cond(status.ConditionThanosQuerierAvailable, string(metav1.ConditionFalse)),
 	)
 	objs := append([]client.Object{monitoring}, certManagerCRDs()...)
 	cli, err := fakeclient.New(fakeclient.WithObjects(objs...))
@@ -136,9 +138,14 @@ func TestGetMonitoringReadyCondition_HonorsFalseMirroredCondition(t *testing.T) 
 	r := &DSCInitializationReconciler{Client: cli}
 	conds := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
 
+	g.Expect(conds).To(ContainElement(SatisfyAll(
+		HaveField("Type", status.ConditionThanosQuerierAvailable),
+		HaveField("ReadyStatus", metav1.ConditionFalse),
+	)))
 	ready := findCond(conds, status.ConditionMonitoringReady)
 	g.Expect(ready).NotTo(BeNil())
-	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionFalse))
+	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionTrue))
+	g.Expect(ready.ReadyReason).To(Equal(status.ReadyReason))
 }
 
 // TestGetMonitoringReadyCondition_AllReady verifies the healthy path still

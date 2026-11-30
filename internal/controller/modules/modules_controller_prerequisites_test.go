@@ -193,6 +193,57 @@ func TestComputeModulesStatusReportsDependenciesNotReady(t *testing.T) {
 	if ready == nil || ready.Status != metav1.ConditionFalse {
 		t.Fatalf("expected ModulesReady=False, got %#v", ready)
 	}
+	// When the only not-ready module is prerequisite-blocked, the aggregate
+	// reason must surface DependenciesNotReady (visible on the Platform CR).
+	if ready.Reason != status.DependenciesNotReadyReason {
+		t.Fatalf("expected aggregate ModulesReady reason %q, got %q", status.DependenciesNotReadyReason, ready.Reason)
+	}
+}
+
+// TestComputeModulesStatusMixedNotReadyUsesGenericReason documents the aggregate
+// reason precedence: when a prerequisite-blocked module coexists with another
+// module that is not ready for a different cause, the aggregate ModulesReady
+// keeps the generic NotReady reason (not DependenciesNotReady).
+func TestComputeModulesStatusMixedNotReadyUsesGenericReason(t *testing.T) {
+	withTestRegistry(t)
+
+	prereqBlocked := prereqModuleStub{
+		provisioningModuleStub: provisioningModuleStub{moduleName: "prereq-module", enabled: true},
+		requiredAPIs:           certManagerRequiredAPIs(),
+	}
+	// No status reported → not ready for an ordinary reason (no prerequisites).
+	otherNotReady := provisioningModuleStub{moduleName: "notready-module", enabled: true}
+
+	DefaultRegistry().Add(prereqBlocked, WithRunlevel(dag.RL(20)))
+	DefaultRegistry().Add(otherNotReady, WithRunlevel(dag.RL(20)))
+
+	dsc := &dscApi.DataScienceCluster{ObjectMeta: metav1.ObjectMeta{Name: testDSCName}}
+	dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: testDSCIName}}
+	dsci.Spec.ApplicationsNamespace = testApplicationsNamespace
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(dsc, dsci))
+	if err != nil {
+		t.Fatalf("create fake client: %v", err)
+	}
+
+	rr := &types.ReconciliationRequest{
+		Client:     cli,
+		Instance:   dsc,
+		Release:    common.Release{Name: common.Platform("Open Data Hub"), Version: ofversion.OperatorVersion{Version: semver.MustParse(testProvisioningVersion)}},
+		Conditions: conditionstest.NewManager(dsc, status.ConditionTypeModulesReady),
+	}
+
+	if err := ComputeModulesStatusDetailed(context.Background(), rr); err != nil {
+		t.Fatalf("compute modules status: %v", err)
+	}
+
+	ready := conditions.FindStatusCondition(dsc.GetStatus(), status.ConditionTypeModulesReady)
+	if ready == nil || ready.Status != metav1.ConditionFalse {
+		t.Fatalf("expected ModulesReady=False, got %#v", ready)
+	}
+	if ready.Reason != status.NotReadyReason {
+		t.Fatalf("expected mixed not-ready aggregate reason %q, got %q", status.NotReadyReason, ready.Reason)
+	}
 }
 
 // TestCheckModulePrerequisitesNoInterface verifies handlers that do not declare

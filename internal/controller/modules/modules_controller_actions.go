@@ -650,7 +650,11 @@ type modulesEvaluation struct {
 	degraded       []string
 	crdAbsent      []string
 	pendingCleanup []string
-	enabledCount   int
+	// dependenciesNotReady is the subset of notReady modules blocked solely on
+	// an unmet cross-operator prerequisite (e.g. cert-manager). It refines the
+	// aggregate ModulesReady reason so the cause is visible on the Platform CR.
+	dependenciesNotReady []string
+	enabledCount         int
 }
 
 // evaluateModulesStatus reads module CRs, checks staleness and readiness,
@@ -732,6 +736,7 @@ func evaluateModulesStatus(ctx context.Context, rr *odhtype.ReconciliationReques
 		}
 		if !prereqMet {
 			eval.notReady = append(eval.notReady, name)
+			eval.dependenciesNotReady = append(eval.dependenciesNotReady, name)
 			eval.perModule = append(eval.perModule, perModuleResult{
 				handler: handler,
 				enabled: true,
@@ -865,14 +870,24 @@ func (e *modulesEvaluation) writeAggregateCondition(conditions *conditions.Manag
 
 	switch {
 	case len(e.notReady) > 0:
+		reason := status.NotReadyReason
 		msg := fmt.Sprintf("Some modules are not ready: %s", strings.Join(e.notReady, ", "))
+		// Precedence: use the specific DependenciesNotReady reason only when every
+		// not-ready module is blocked solely on an unmet prerequisite (e.g.
+		// cert-manager), so the cause is visible on the Platform CR aggregate. A
+		// mix of prerequisite-blocked and otherwise-not-ready modules keeps the
+		// generic NotReady reason, with the full list preserved in the message.
+		if len(e.dependenciesNotReady) > 0 && len(e.dependenciesNotReady) == len(e.notReady) {
+			reason = status.DependenciesNotReadyReason
+			msg = fmt.Sprintf("Modules waiting on prerequisites: %s", strings.Join(e.dependenciesNotReady, ", "))
+		}
 		if len(e.degraded) > 0 {
 			msg += fmt.Sprintf("; degraded: %s", strings.Join(e.degraded, ", "))
 		}
 		conditions.SetCondition(common.Condition{
 			Type:    status.ConditionTypeModulesReady,
 			Status:  metav1.ConditionFalse,
-			Reason:  status.NotReadyReason,
+			Reason:  reason,
 			Message: msg + cleanupSuffix,
 		})
 	case len(e.degraded) > 0:
