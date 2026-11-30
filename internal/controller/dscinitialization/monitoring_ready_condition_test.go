@@ -74,9 +74,9 @@ func cond(condType, condStatus string) map[string]any {
 	}
 }
 
-func findCond(conds []DSCInitializationCondition, condType string) *DSCInitializationCondition {
+func findMonitoringReady(conds []DSCInitializationCondition) *DSCInitializationCondition {
 	for i := range conds {
-		if conds[i].Type == condType {
+		if conds[i].Type == status.ConditionMonitoringReady {
 			return &conds[i]
 		}
 	}
@@ -98,7 +98,7 @@ func TestGetMonitoringReadyCondition_CertManagerMissing(t *testing.T) {
 	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
 	g.Expect(err).NotTo(HaveOccurred())
 
-	ready := findCond(conds, status.ConditionMonitoringReady)
+	ready := findMonitoringReady(conds)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionFalse))
 	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
@@ -123,7 +123,7 @@ func TestGetMonitoringReadyCondition_CertManagerNotEstablished(t *testing.T) {
 	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
 	g.Expect(err).NotTo(HaveOccurred())
 
-	ready := findCond(conds, status.ConditionMonitoringReady)
+	ready := findMonitoringReady(conds)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionUnknown))
 	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
@@ -149,7 +149,7 @@ func TestGetMonitoringReadyCondition_CertManagerVersionUnserved(t *testing.T) {
 	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
 	g.Expect(err).NotTo(HaveOccurred())
 
-	ready := findCond(conds, status.ConditionMonitoringReady)
+	ready := findMonitoringReady(conds)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionFalse))
 	g.Expect(ready.ReadyReason).To(Equal(status.DependenciesNotReadyReason))
@@ -201,7 +201,7 @@ func TestGetMonitoringReadyCondition_MirrorsConditionsOperatorReporting(t *testi
 		HaveField("Type", status.ConditionThanosQuerierAvailable),
 		HaveField("ReadyStatus", metav1.ConditionFalse),
 	)))
-	ready := findCond(conds, status.ConditionMonitoringReady)
+	ready := findMonitoringReady(conds)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionTrue))
 	g.Expect(ready.ReadyReason).To(Equal(status.ReadyReason))
@@ -224,7 +224,7 @@ func TestGetMonitoringReadyCondition_AllReady(t *testing.T) {
 	conds, err := r.GetMonitoringReadyCondition(t.Context(), dsciWithMonitoring(operatorv1.Managed))
 	g.Expect(err).NotTo(HaveOccurred())
 
-	ready := findCond(conds, status.ConditionMonitoringReady)
+	ready := findMonitoringReady(conds)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.ReadyStatus).To(Equal(metav1.ConditionTrue))
 	g.Expect(ready.ReadyReason).To(Equal(status.ReadyReason))
