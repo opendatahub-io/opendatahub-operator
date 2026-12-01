@@ -150,7 +150,7 @@ func backendTLSArtifactCollectable(
 // createBackendTLSPolicies renders a trust-bundle ConfigMap and a BackendTLSPolicy
 // per operator-owned TLS backend. istiod compiles each policy into a per-host
 // DestinationRule overriding the wildcard insecureSkipVerify rule.
-func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRequest, platformCAReader client.Reader) error {
+func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRequest) error {
 	// Gateway API CRDs older than v1.4 do not serve BackendTLSPolicy v1;
 	// rendering would fail deployment.
 	served, err := backendTLSPolicyCRDServed(ctx, rr.Client)
@@ -188,7 +188,7 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 	if err != nil {
 		return err
 	}
-	issuerCA, err := fetchPlatformIssuerCA(ctx, rr.Client, platformCAReader, gatewayConfig.Spec.Certificate)
+	issuerCA, err := fetchPlatformIssuerCA(ctx, rr.Client, gatewayConfig.Spec.Certificate)
 	if err != nil {
 		return err
 	}
@@ -258,8 +258,8 @@ func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 
 // fetchPlatformIssuerCA resolves the platform issuer CA: absent PKI returns ""
 // without error, an unreadable existing Secret errors (no silent reduced
-// bundle). ClusterIssuer Secrets live in the cert-manager namespace.
-func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader client.Reader, certSpec *infrav1.CertificateSpec) (string, error) {
+// bundle). ClusterIssuer Secrets live in the cached cert-manager namespace.
+func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
 	issuerName, issuerKind := resolveIssuerRef(certSpec)
 
 	issuer := &unstructured.Unstructured{}
@@ -293,10 +293,10 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader 
 		return "", nil
 	}
 
-	// Read through an uncached client: a ClusterIssuer's CA Secret can live
-	// outside the operator's Secret cache, where the cached client errors.
+	// Read through the cached client: the cert-manager namespace is part of
+	// the operator's Secret cache.
 	secret := &corev1.Secret{}
-	if err := secretReader.Get(ctx, types.NamespacedName{
+	if err := cli.Get(ctx, types.NamespacedName{
 		Name:      secretName,
 		Namespace: secretNamespace,
 	}, secret); err != nil {
