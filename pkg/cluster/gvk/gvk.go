@@ -36,6 +36,12 @@ const (
 	SubscriptionCRDname            = "subscriptions.operators.coreos.com"
 	VariantAutoscalingCRDname      = "variantautoscalings.llmd.ai"
 
+	// Gateway API CRDs — gateway.networking.k8s.io. The name is explicit
+	// because it is used for direct CRD lookups in tests; production code
+	// resolves CRDs through the shared cluster.HasCRD helper, which derives
+	// resource names from the client's RESTMapper.
+	BackendTLSPolicyCRDName = "backendtlspolicies.gateway.networking.k8s.io"
+
 	// Platform configuration CRDs.
 	DataScienceClusterCRDName = "datascienceclusters.datasciencecluster.opendatahub.io"
 	DSCInitializationCRDName  = "dscinitializations.dscinitialization.opendatahub.io"
@@ -636,11 +642,6 @@ var (
 		Version: gwapiv1.GroupVersion.Version,
 		Kind:    "BackendTLSPolicy",
 	}
-
-	// BackendTLSPolicyCRDName is the explicit plural CRD name: the generic
-	// CRD-existence helpers derive names as <kind>s.<group>, which is wrong
-	// for the irregular plural "policies".
-	BackendTLSPolicyCRDName = "backendtlspolicies.gateway.networking.k8s.io"
 
 	OAuthClient = schema.GroupVersionKind{
 		Group:   oauthv1.GroupVersion.Group,

@@ -85,38 +85,7 @@ func New(opts ...ClientOpts) (client.Client, error) {
 		}
 	}
 
-	fakeMapper := meta.NewDefaultRESTMapper(s.PreferredVersionAllGroups())
-	for kt := range s.AllKnownTypes() {
-		switch kt {
-		// k8s
-		case gvk.CustomResourceDefinition:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.ClusterRole:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		// Gateway API (cluster-scoped)
-		case gvk.GatewayClass:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		// ODH
-		case gvk.DataScienceCluster:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.DSCInitialization:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.DataScienceClusterV2:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.DSCInitializationV1:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.Auth:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		case gvk.GatewayConfig:
-			fakeMapper.Add(kt, meta.RESTScopeRoot)
-		default:
-			fakeMapper.Add(kt, meta.RESTScopeNamespace)
-		}
-	}
-
-	for _, m := range co.gvkMappings {
-		fakeMapper.Add(m.GVK, m.Scope)
-	}
+	fakeMapper := NewRESTMapper(s, co.gvkMappings)
 
 	b := clientFake.NewClientBuilder()
 	b = b.WithScheme(s)
@@ -126,4 +95,48 @@ func New(opts ...ClientOpts) (client.Client, error) {
 	b = b.WithInterceptorFuncs(co.interceptor)
 
 	return b.Build(), nil
+}
+
+// NewRESTMapper builds a scheme-derived REST mapper for fake clients, so
+// RESTMapper-based helpers (cluster.HasCRD, cluster.IsAPIAvailable) behave
+// against fakes like they do against a real cluster's discovery surface: a
+// kind absent from the scheme does not resolve, exactly like a version the
+// cluster does not serve. Every scheme-known type is registered (cluster-scoped
+// kinds at root scope), plus any explicit GVK mappings for kinds that have no
+// Go struct in the scheme.
+func NewRESTMapper(s *runtime.Scheme, gvkMappings []GVKMapping) meta.RESTMapper {
+	mapper := meta.NewDefaultRESTMapper(s.PreferredVersionAllGroups())
+	for kt := range s.AllKnownTypes() {
+		switch kt {
+		// k8s
+		case gvk.CustomResourceDefinition:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.ClusterRole:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		// Gateway API (cluster-scoped)
+		case gvk.GatewayClass:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		// ODH
+		case gvk.DataScienceCluster:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.DSCInitialization:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.DataScienceClusterV2:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.DSCInitializationV1:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.Auth:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		case gvk.GatewayConfig:
+			mapper.Add(kt, meta.RESTScopeRoot)
+		default:
+			mapper.Add(kt, meta.RESTScopeNamespace)
+		}
+	}
+
+	for _, m := range gvkMappings {
+		mapper.Add(m.GVK, m.Scope)
+	}
+
+	return mapper
 }

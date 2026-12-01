@@ -29,7 +29,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -259,71 +258,16 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 	return nil
 }
 
-// backendTLSPolicyCRDServed reports whether the BackendTLSPolicy CRD exists,
-// is Established, and serves v1. It looks the CRD up by its explicit plural
-// name: the generic cluster.HasCRD helper derives names as <kind>s.<group>,
-// which is wrong for the irregular plural "policies" and would always report
-// absent. The v1 check matters because Gateway API v1.3 installs this CRD as
-// v1alpha3 only: such a CRD is Established, but v1 policies cannot be rendered
-// or watched, so the feature must stay off on those clusters.
+// backendTLSPolicyCRDServed reports whether the cluster serves
+// BackendTLSPolicy v1: the CRD exists, v1 resolves through the client's
+// RESTMapper (discovery), and the CRD is not being deleted (Terminating).
+// It delegates to the shared cluster.HasCRD helper — the same check the
+// BackendTLSPolicy watch predicate (reconciler.CrdExists) and the other
+// optional-CRD features use. The v1 requirement matters because Gateway API
+// v1.3 installs this CRD as v1alpha3 only: v1 policies cannot be rendered or
+// watched there, so the feature must stay off on those clusters.
 func backendTLSPolicyCRDServed(ctx context.Context, cli client.Client) (bool, error) {
-	crd := &unstructured.Unstructured{}
-	crd.SetGroupVersionKind(crdGVK)
-	if err := cli.Get(ctx, types.NamespacedName{Name: gvk.BackendTLSPolicyCRDName}, crd); err != nil {
-		if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return false, nil
-		}
-		return false, err
-	}
-
-	conditions, found, err := unstructured.NestedSlice(crd.Object, "status", "conditions")
-	if err != nil {
-		return false, fmt.Errorf("failed to read BackendTLSPolicy CRD conditions: %w", err)
-	}
-	if !found {
-		return false, nil
-	}
-	established := false
-	for _, raw := range conditions {
-		condition, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if condition["type"] == "Established" && condition["status"] == "True" {
-			established = true
-			break
-		}
-	}
-	if !established {
-		return false, nil
-	}
-
-	versions, found, err := unstructured.NestedSlice(crd.Object, "spec", "versions")
-	if err != nil {
-		return false, fmt.Errorf("failed to read BackendTLSPolicy CRD versions: %w", err)
-	}
-	if !found {
-		return false, nil
-	}
-	for _, raw := range versions {
-		version, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if version["name"] == "v1" && version["served"] == true {
-			return true, nil
-		}
-	}
-
-	return false, nil
-}
-
-// crdGVK is the apiextensions CustomResourceDefinition GVK used for direct
-// CRD lookups.
-var crdGVK = schema.GroupVersionKind{
-	Group:   "apiextensions.k8s.io",
-	Version: "v1",
-	Kind:    "CustomResourceDefinition",
+	return cluster.HasCRD(ctx, cli, gvk.BackendTLSPolicy)
 }
 
 // fetchServiceCA returns the OpenShift service CA bundle from the gateway
