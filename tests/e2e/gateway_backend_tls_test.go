@@ -320,11 +320,9 @@ func (tc *GatewayTestCtx) probeBackendTLSPath(g Gomega, ctx context.Context, htt
 	return resp.StatusCode, string(body)
 }
 
-// getGatewayImage returns the container image the operator's default gateway
-// pods run (the Istio data plane, Envoy), or an empty string when no gateway
-// pod exists. The static TLS backends reuse it: wherever the gateway runs, the
-// image is pullable on that cluster by definition, including disconnected
-// clusters where the ref already points at a local mirror.
+// getGatewayImage returns the image the operator's gateway pods run, or ""
+// when no gateway pod exists. The static TLS backends reuse it: it is pullable
+// on the cluster by definition, including disconnected mirrors.
 func (tc *GatewayTestCtx) getGatewayImage(t *testing.T) string {
 	t.Helper()
 
@@ -333,7 +331,9 @@ func (tc *GatewayTestCtx) getGatewayImage(t *testing.T) string {
 		client.InNamespace(tc.gatewayNamespace()),
 		client.MatchingLabels{"gateway.networking.k8s.io/gateway-name": tc.gatewayName()})
 	if err != nil {
-		return ""
+		// A List failure (permissions, transient API error) must fail the
+		// test, not degrade into the caller's no-gateway-pod skip.
+		t.Fatalf("failed to list gateway pods in %s: %v", tc.gatewayNamespace(), err)
 	}
 
 	for _, pod := range pods.Items {
