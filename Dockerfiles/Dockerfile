@@ -27,10 +27,11 @@ RUN if [ "${USE_LOCAL}" != "true" ]; then \
         manifest-tools download --config manifests-config.yaml --manifests-dir /opt/manifests --charts-dir /opt/charts ${OVERWRITE_MANIFESTS}; \
     fi
 
-# Clean up unwanted directories and files from manifests, drop any stale
-# osd-configs entry left in a locally staged opt/manifests (USE_LOCAL builds),
-# and prune dangling top-level symlinks once the cleanup above has run
-RUN rm -rf /opt/manifests/osd-configs /opt/manifests/*/e2e /opt/manifests/*/scorecard /opt/manifests/*/test /opt/manifests/*/samples /opt/manifests/*/example-* \
+# Clean up unwanted directories and files from manifests, and prune dangling
+# top-level symlinks. opt/manifests is untracked locally and `make get-manifests`
+# writes absolute symlinks, so dropping a component config dir (e.g. osd-configs)
+# leaves a dangling link behind in USE_LOCAL builds
+RUN rm -rf /opt/manifests/*/e2e /opt/manifests/*/scorecard /opt/manifests/*/test /opt/manifests/*/samples /opt/manifests/*/example-* \
     && find /opt/manifests -name "README.md" -delete \
     && find /opt/manifests -maxdepth 1 -xtype l -delete
 
