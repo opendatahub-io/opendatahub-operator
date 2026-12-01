@@ -29,7 +29,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -165,17 +164,8 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		OwnsGVK(gvk.ServiceAccount).
 		OwnsGVK(gvk.HTTPRoute).
 		// BackendTLSPolicy requires Gateway API v1.4 CRDs; gate the watch so
-		// clusters serving older CRDs do not fail cache sync. The predicate
-		// checks the CRD by its explicit plural name (irregular plural).
-		OwnsGVK(gvk.BackendTLSPolicy, reconciler.Dynamic(func(ctx context.Context, rr *odhtypes.ReconciliationRequest) bool {
-			served, err := backendTLSPolicyCRDServed(ctx, rr.Client)
-			if err != nil {
-				logf.FromContext(ctx).V(1).Info(
-					"failed to check BackendTLSPolicy CRD presence; watch stays disabled", "error", err)
-				return false
-			}
-			return served
-		})).
+		// clusters serving older CRDs do not fail cache sync.
+		OwnsGVK(gvk.BackendTLSPolicy, reconciler.Dynamic(reconciler.CrdExists(gvk.BackendTLSPolicy))).
 		OwnsGVK(gvk.Route,
 			reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 			reconciler.Dynamic(reconciler.ClusterIsOpenShift())).
