@@ -59,9 +59,8 @@ type HandlerEntry struct {
 	runlevel dag.Runlevel
 }
 
-func (e HandlerEntry) GetName() string              { return e.handler.GetName() }
-func (e HandlerEntry) GetRunlevel() dag.Runlevel    { return e.runlevel }
-func (e HandlerEntry) GetHandler() ComponentHandler { return e.handler } //nolint:ireturn
+func (e HandlerEntry) GetName() string           { return e.handler.GetName() }
+func (e HandlerEntry) GetRunlevel() dag.Runlevel { return e.runlevel }
 
 // Registry maintains a set of registered ComponentHandlers.
 // All public methods are safe for concurrent use.
@@ -101,42 +100,23 @@ func (r *Registry) Add(ch ComponentHandler, opts ...RegistrationOption) {
 	}
 	r.entries[name] = e
 	r.resolvedCache = nil
+	provision.Add(name, provision.KindComponent, e.runlevel)
 	provision.InvalidateCache()
 }
 
-// Enable sets the enabled state for the named handler to true.
-func (r *Registry) Enable(name string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.setEnabledLocked(name, true)
-}
-
-// Disable sets the enabled state for the named handler to false.
+// Disable suppresses the named component at operator startup and keeps the
+// unified provisioning registry in sync.
 func (r *Registry) Disable(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.setEnabledLocked(name, false)
-}
-
-// setEnabledLocked sets the enabled state. Caller must hold r.mu.
-func (r *Registry) setEnabledLocked(name string, enabled bool) {
 	if e, ok := r.entries[name]; ok {
-		e.enabled = enabled
+		e.enabled = false
 		r.entries[name] = e
 		r.resolvedCache = nil
+		provision.Disable(name)
 		provision.InvalidateCache()
 	}
-}
-
-// IsEnabled returns the internal enabled state for the named handler.
-func (r *Registry) IsEnabled(name string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	e, ok := r.entries[name]
-	return ok && e.enabled
 }
 
 // sortedNames returns component names in sorted order for deterministic
@@ -182,44 +162,6 @@ func (r *Registry) ForEach(f func(ch ComponentHandler) error) error {
 	return errs.ErrorOrNil()
 }
 
-// ForAll iterates over every registered component in alphabetical order
-// regardless of enabled state. Use this for cleanup paths that must run
-// even for suppressed components.
-func (r *Registry) ForAll(f func(handler ComponentHandler, registryEnabled bool) error) error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var errs *multierror.Error
-
-	for _, name := range r.sortedNames() {
-		e := r.entries[name]
-		errs = multierror.Append(errs, f(e.handler, e.enabled))
-	}
-
-	return errs.ErrorOrNil()
-}
-
-// ResolvedBatches returns components grouped by runlevel and topologically
-// sorted within each batch. Only enabled components are included.
-// Results are cached until the registry is mutated.
-func (r *Registry) ResolvedBatches() ([][]HandlerEntry, error) {
-	r.mu.RLock()
-	if r.resolvedCache != nil {
-		defer r.mu.RUnlock()
-		return r.resolvedCache, nil
-	}
-	r.mu.RUnlock()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.resolvedCache != nil {
-		return r.resolvedCache, nil
-	}
-
-	return r.resolvedBatchesLocked()
-}
-
 // resolvedBatchesLocked resolves and caches batches. Caller must hold r.mu.
 func (r *Registry) resolvedBatchesLocked() ([][]HandlerEntry, error) {
 	if r.resolvedCache != nil {
@@ -243,23 +185,6 @@ func (r *Registry) resolvedBatchesLocked() ([][]HandlerEntry, error) {
 	return batches, nil
 }
 
-// ReverseBatches returns batches in reverse order for cleanup.
-func (r *Registry) ReverseBatches() ([][]HandlerEntry, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	g := dag.NewGraph[HandlerEntry]()
-	for _, name := range r.order {
-		e := r.entries[name]
-		if !e.enabled {
-			continue
-		}
-		g.Add(e)
-	}
-
-	return g.ReverseBatches()
-}
-
 // Lookup returns the handler for a named component, or nil if not found.
 func (r *Registry) Lookup(name string) ComponentHandler { //nolint:ireturn
 	r.mu.RLock()
@@ -271,38 +196,8 @@ func (r *Registry) Lookup(name string) ComponentHandler { //nolint:ireturn
 	return nil
 }
 
-// AnyComponentEnabled returns true if at least one registered component is
-// enabled in both the registry and the DataScienceCluster spec. Useful for
-// skipping upgrade-gate checks when everything is Removed.
-func (r *Registry) AnyComponentEnabled(dsc *dscApi.DataScienceCluster) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	for _, e := range r.entries {
-		if e.enabled && e.handler.IsEnabled(dsc) {
-			return true
-		}
-	}
-	return false
-}
-
-// IsComponentEnabled checks if a component with the given name is enabled in the DataScienceCluster.
-// Returns false if the component is not found or if it is disabled in the registry.
-func (r *Registry) IsComponentEnabled(componentName string, dsc *dscApi.DataScienceCluster) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	e, ok := r.entries[componentName]
-	return ok && e.enabled && e.handler.IsEnabled(dsc)
-}
-
 func Add(ch ComponentHandler, opts ...RegistrationOption) {
 	r.Add(ch, opts...)
-}
-
-// Enable marks the component as enabled, i.e. not disabled via env var at operator startup.
-func Enable(name string) {
-	r.Enable(name)
 }
 
 // Disable marks the component as disabled via env var at operator startup.
@@ -310,27 +205,10 @@ func Disable(name string) {
 	r.Disable(name)
 }
 
-func IsEnabled(name string) bool {
-	return r.IsEnabled(name)
-}
-
 func ForEach(f func(ch ComponentHandler) error) error {
 	return r.ForEach(f)
 }
 
-func HasEntries() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	return len(r.entries) > 0
-}
-
 func DefaultRegistry() *Registry {
 	return r
-}
-
-// IsComponentEnabled checks if a component with the given name is enabled in the DataScienceCluster
-// using the default registry. Returns false if the component is not found.
-func IsComponentEnabled(componentName string, dsc *dscApi.DataScienceCluster) bool {
-	return r.IsComponentEnabled(componentName, dsc)
 }

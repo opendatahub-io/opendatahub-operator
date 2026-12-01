@@ -21,9 +21,12 @@ batch and are provisioned together.
 SparkOperator remains at RL(32) to preserve the in-tree component runlevel and limit
 DAG blast radius: a Spark failure blocks only RL(33) entries, not KServe or other extensions.
 
-Assignments are registered in `cmd/main.go` (`componentRunlevels` /
-`moduleRunlevels`) and merged via `provision.Add()`. Entries not explicitly
-assigned default to runlevel 99.
+Assignments are registered in `cmd/main.go` (`componentRunlevels`, module
+registrations in `internal/controller/modules/builtin`). The typed component
+and module registries auto-sync each `Add`/`Disable` into the unified
+provisioning registry via `provision.Add()`/`provision.Disable()`, so
+`cmd/main.go` registers each entry once. Entries not explicitly assigned
+default to runlevel 99.
 
 ## Provisioning Flow
 

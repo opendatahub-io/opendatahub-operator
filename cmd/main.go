@@ -98,7 +98,6 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/logger"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
@@ -199,11 +198,9 @@ func registerComponents() {
 		}
 
 		cr.Add(handler, cr.WithRunlevel(rl))
-		provision.Add(name, provision.KindComponent, rl)
 
 		if !flags.IsComponentEnabled(name) {
 			cr.Disable(name)
-			provision.Disable(name)
 		}
 	}
 }
@@ -225,11 +222,9 @@ func registerModules() {
 			mr.WithConfigSource(registration.ConfigSource),
 		}
 		mr.Add(registration.Handler, opts...)
-		provision.Add(name, provision.KindModule, registration.Runlevel)
 
 		if !flags.IsModuleEnabled(name) {
 			mr.Disable(name)
-			provision.Disable(name)
 		}
 	}
 }

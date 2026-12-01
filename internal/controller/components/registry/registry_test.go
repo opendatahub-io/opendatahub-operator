@@ -14,6 +14,7 @@ import (
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/components/registry"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
 
@@ -98,31 +99,64 @@ func TestForEachCollectsErrors(t *testing.T) {
 	g.Expect(err).Should(HaveOccurred())
 }
 
-func TestIsComponentEnabledReturnsFalseWhenSuppressed(t *testing.T) {
+func TestAddSyncsProvisionRegistry(t *testing.T) {
 	g := NewWithT(t)
 
+	prov := provision.DefaultRegistry()
+	prov.Reset()
+	t.Cleanup(func() { prov.Reset() })
+
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "comp-sup", enabled: true})
+	reg.Add(&fakeComponentHandler{name: "sync-comp", enabled: true},
+		registry.WithRunlevel(dag.RL(31)))
 
-	g.Expect(reg.IsComponentEnabled("comp-sup", nil)).Should(BeTrue(), "should be enabled when not suppressed")
+	order, found := prov.LookupOrder("sync-comp")
+	g.Expect(found).Should(BeTrue(), "Add must register a component node in the provision registry")
+	g.Expect(order).Should(Equal(31))
 
-	reg.Disable("comp-sup")
-	g.Expect(reg.IsComponentEnabled("comp-sup", nil)).Should(BeFalse(), "should be disabled when suppressed")
+	reg.Disable("sync-comp")
+	batches, err := prov.ResolvedBatches()
+	g.Expect(err).ShouldNot(HaveOccurred())
+	for _, batch := range batches {
+		for _, node := range batch {
+			g.Expect(node.GetName()).ShouldNot(Equal("sync-comp"), "Disable must propagate to the provision registry")
+		}
+	}
 }
 
-func TestSetEnabled(t *testing.T) {
+func TestReAddAfterDisableReenables(t *testing.T) {
 	g := NewWithT(t)
 
+	prov := provision.DefaultRegistry()
+	prov.Reset()
+	t.Cleanup(func() { prov.Reset() })
+
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "flagtest", enabled: true})
+	reg.Add(&fakeComponentHandler{name: "readd-comp", enabled: true},
+		registry.WithRunlevel(dag.RL(31)))
 
-	g.Expect(reg.IsEnabled("flagtest")).Should(BeTrue(), "should be enabled by default")
+	reg.Disable("readd-comp")
 
-	reg.Disable("flagtest")
-	g.Expect(reg.IsEnabled("flagtest")).Should(BeFalse(), "should be disabled after Disable()")
+	// Re-Add must re-enable the provision node (matches the previous
+	// double-registration behavior in cmd/main.go) and keep the runlevel.
+	reg.Add(&fakeComponentHandler{name: "readd-comp", enabled: true},
+		registry.WithRunlevel(dag.RL(31)))
 
-	reg.Enable("flagtest")
-	g.Expect(reg.IsEnabled("flagtest")).Should(BeTrue(), "should be enabled after Enable()")
+	order, found := prov.LookupOrder("readd-comp")
+	g.Expect(found).Should(BeTrue())
+	g.Expect(order).Should(Equal(31))
+
+	batches, err := prov.ResolvedBatches()
+	g.Expect(err).ShouldNot(HaveOccurred())
+	inBatches := false
+	for _, batch := range batches {
+		for _, node := range batch {
+			if node.GetName() == "readd-comp" {
+				inBatches = true
+			}
+		}
+	}
+	g.Expect(inBatches).Should(BeTrue(), "re-Add after Disable must re-enable the provision node")
 }
 
 func TestForEachIsDeterministic(t *testing.T) {
@@ -143,75 +177,6 @@ func TestForEachIsDeterministic(t *testing.T) {
 	g.Expect(visited).Should(Equal([]string{"alpha", "middle", "zebra"}))
 }
 
-func TestResolvedBatchesRunlevelOrdering(t *testing.T) {
-	g := NewWithT(t)
-
-	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "ext-comp", enabled: true}, registry.WithRunlevel(dag.RL(30)))
-	reg.Add(&fakeComponentHandler{name: "infra-comp", enabled: true}, registry.WithRunlevel(dag.RL(0)))
-	reg.Add(&fakeComponentHandler{name: "ai-comp", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-
-	batches, err := reg.ResolvedBatches()
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(batches).Should(HaveLen(3))
-
-	g.Expect(batches[0]).Should(HaveLen(1))
-	g.Expect(batches[0][0].GetName()).Should(Equal("infra-comp"))
-	g.Expect(batches[1]).Should(HaveLen(1))
-	g.Expect(batches[1][0].GetName()).Should(Equal("ai-comp"))
-	g.Expect(batches[2]).Should(HaveLen(1))
-	g.Expect(batches[2][0].GetName()).Should(Equal("ext-comp"))
-}
-
-func TestResolvedBatchesSkipsDisabled(t *testing.T) {
-	g := NewWithT(t)
-
-	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "a", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-	reg.Add(&fakeComponentHandler{name: "b", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-	reg.Disable("b")
-
-	batches, err := reg.ResolvedBatches()
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(batches).Should(HaveLen(1))
-	g.Expect(batches[0]).Should(HaveLen(1))
-	g.Expect(batches[0][0].GetName()).Should(Equal("a"))
-}
-
-func TestResolvedBatchesCacheInvalidation(t *testing.T) {
-	g := NewWithT(t)
-
-	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "comp-a", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-
-	batches1, err := reg.ResolvedBatches()
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(batches1).Should(HaveLen(1))
-
-	reg.Add(&fakeComponentHandler{name: "comp-b", enabled: true}, registry.WithRunlevel(dag.RL(30)))
-
-	batches2, err := reg.ResolvedBatches()
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(batches2).Should(HaveLen(2))
-}
-
-func TestReverseBatchesOrdering(t *testing.T) {
-	g := NewWithT(t)
-
-	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "infra", enabled: true}, registry.WithRunlevel(dag.RL(0)))
-	reg.Add(&fakeComponentHandler{name: "ext-a", enabled: true}, registry.WithRunlevel(dag.RL(30)))
-	reg.Add(&fakeComponentHandler{name: "ext-b", enabled: true}, registry.WithRunlevel(dag.RL(30)))
-
-	batches, err := reg.ReverseBatches()
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(batches).Should(HaveLen(2))
-
-	g.Expect(batches[0][0].GetName()).Should(Equal("ext-b"))
-	g.Expect(batches[0][1].GetName()).Should(Equal("ext-a"))
-	g.Expect(batches[1][0].GetName()).Should(Equal("infra"))
-}
-
 func TestLookup(t *testing.T) {
 	g := NewWithT(t)
 
@@ -221,29 +186,4 @@ func TestLookup(t *testing.T) {
 
 	g.Expect(reg.Lookup("findme")).Should(Equal(h))
 	g.Expect(reg.Lookup("nonexistent")).Should(BeNil())
-}
-
-func TestForAllIncludesDisabled(t *testing.T) {
-	g := NewWithT(t)
-
-	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "enabled-comp", enabled: true})
-	reg.Add(&fakeComponentHandler{name: "disabled-comp", enabled: true})
-	reg.Disable("disabled-comp")
-
-	type visit struct {
-		name    string
-		enabled bool
-	}
-	var visits []visit
-
-	err := reg.ForAll(func(handler registry.ComponentHandler, enabled bool) error {
-		visits = append(visits, visit{name: handler.GetName(), enabled: enabled})
-		return nil
-	})
-
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(visits).Should(HaveLen(2))
-	g.Expect(visits).Should(ContainElement(visit{name: "disabled-comp", enabled: false}))
-	g.Expect(visits).Should(ContainElement(visit{name: "enabled-comp", enabled: true}))
 }
