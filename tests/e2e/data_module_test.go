@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	dataModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/data"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/matchers/jq"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/testf"
@@ -71,6 +74,8 @@ func (ctx *DataModuleTestCtx) ValidateDataConnectHubProjection(t *testing.T) {
 		gatewayName = "dch-e2e-gateway"
 		audience    = "https://dch-e2e.example"
 	)
+	namespace, err := dataConnectHubDefaultNamespace(ctx.FetchPlatformRelease())
+	require.NoError(t, err)
 	moduleNN := types.NamespacedName{Name: dataModuleCRName}
 	snapshotDSCFields(t, ctx.TestContext, gvk.DataScienceCluster, []string{"spec", "components", "data"})
 
@@ -97,7 +102,7 @@ func (ctx *DataModuleTestCtx) ValidateDataConnectHubProjection(t *testing.T) {
 			jq.Match(`.spec.capabilities.featureStore.managementState == "Removed"`),
 			jq.Match(`.spec.capabilities.dataRegistry.managementState == "Removed"`),
 			jq.Match(`.spec.capabilities.dataConnectHub.managementState == "Managed"`),
-			jq.Match(`.spec.capabilities.dataConnectHub.namespace == %q`, componentApi.DefaultDataConnectHubNamespace),
+			jq.Match(`.spec.capabilities.dataConnectHub.namespace == %q`, namespace),
 			jq.Match(`.spec.capabilities.dataConnectHub.gateway.name == %q`, gatewayName),
 			jq.Match(`.spec.capabilities.dataConnectHub.gateway.namespace == %q`, ctx.AppsNamespace),
 			jq.Match(`.spec.capabilities.dataConnectHub.tokenReviewAudiences == [%q]`, audience),
@@ -119,6 +124,41 @@ func (ctx *DataModuleTestCtx) ValidateDataConnectHubProjection(t *testing.T) {
 		)),
 	)
 	ctx.ValidateModuleOperatorDeployed(t)
+}
+
+// E2E binaries can run against either distribution regardless of their build tags.
+func dataConnectHubDefaultNamespace(platform common.Platform) (string, error) {
+	switch platform {
+	case cluster.OpenDataHub:
+		return "odh-dch-infra", nil
+	case cluster.SelfManagedRhoai:
+		return "redhat-dch-infra", nil
+	default:
+		return "", fmt.Errorf("unsupported platform %q for DCH namespace", platform)
+	}
+}
+
+func TestDataConnectHubDefaultNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		platform  common.Platform
+		namespace string
+		wantError bool
+	}{
+		{name: "ODH", platform: cluster.OpenDataHub, namespace: "odh-dch-infra"},
+		{name: "RHOAI", platform: cluster.SelfManagedRhoai, namespace: "redhat-dch-infra"},
+		{name: "unknown platform", platform: common.Platform("unknown"), wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			namespace, err := dataConnectHubDefaultNamespace(tc.platform)
+			if tc.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.namespace, namespace)
+		})
+	}
 }
 
 // ValidateV2DSCDataSelection proves that the v2 FeastOperator stanza still
