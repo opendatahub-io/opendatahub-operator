@@ -13,6 +13,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -71,9 +72,13 @@ func (tc *GatewayTestCtx) dashboardCRDSupportsLegacyRedirects(t *testing.T) bool
 	t.Helper()
 
 	crd := &apiextensionsv1.CustomResourceDefinition{}
-	require.NoError(t, tc.Client().Get(tc.Context(), types.NamespacedName{
+	err := tc.Client().Get(tc.Context(), types.NamespacedName{
 		Name: "dashboards.components.platform.opendatahub.io",
-	}, crd))
+	}, crd)
+	if k8serr.IsNotFound(err) {
+		return false
+	}
+	require.NoError(t, err)
 
 	for _, version := range crd.Spec.Versions {
 		if version.Name != gvk.Dashboard.Version || !version.Served || version.Schema == nil || version.Schema.OpenAPIV3Schema == nil {
