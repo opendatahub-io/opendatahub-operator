@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
+	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 
 	. "github.com/onsi/gomega"
 )
@@ -27,6 +28,9 @@ func TestNamespacedRBACController(t *testing.T) {
 	scheme := runtime.NewScheme()
 	g.Expect(corev1.AddToScheme(scheme)).Should(Succeed())
 	g.Expect(dscApi.AddToScheme(scheme)).Should(Succeed())
+	g.Expect(dsciv2.AddToScheme(scheme)).Should(Succeed())
+	dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: "default-dsci"}}
+	dsci.Spec.Monitoring.Namespace = "dedicated-monitoring"
 
 	dsc := &dscApi.DataScienceCluster{ObjectMeta: metav1.ObjectMeta{Name: "default-dsc"}}
 	dsc.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Managed
@@ -42,7 +46,7 @@ func TestNamespacedRBACController(t *testing.T) {
 	stale := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 		Name: "stale", Annotations: map[string]string{namespacedRBACManagedAnnotation: namespacedRBACManagedValue},
 	}}
-	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dsc, admin, protected, stale).Build()
+	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(dsc, dsci, admin, protected, stale).Build()
 	r := &namespacedRBACReconciler{client: cli, reader: cli, enabled: true}
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(dsc)}
 

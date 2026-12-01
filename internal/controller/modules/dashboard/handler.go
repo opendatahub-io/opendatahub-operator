@@ -9,6 +9,7 @@ import (
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
@@ -135,7 +136,7 @@ func (h *handler) IsEnabled(modules *configApi.PlatformModules) bool {
 // When dscCtx or dscCtx.DSC is nil, returns an error.
 func (h *handler) BuildModuleCR(
 	ctx context.Context,
-	cli client.Client,
+	_ client.Client,
 	dscCtx *modules.DSCContext,
 	cfg *modules.ModuleCRConfig,
 ) (*unstructured.Unstructured, error) {
@@ -146,13 +147,18 @@ func (h *handler) BuildModuleCR(
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
 	operatorNamespace := os.Getenv(operatorNamespaceEnv)
-	notebooksNamespace := resolveNotebooksNamespace(dscCtx, cfg)
-	modelRegistryNamespace := resolveAIHubNamespace(dscCtx)
-	if notebooksNamespace != "" && !isProtectedNamespace(notebooksNamespace, operatorNamespace) {
-		spec["notebooksNamespace"] = notebooksNamespace
-	}
-	if modelRegistryNamespace != "" && !isProtectedNamespace(modelRegistryNamespace, operatorNamespace) {
-		spec["modelRegistryNamespace"] = modelRegistryNamespace
+	for _, target := range []struct{ field, namespace string }{
+		{"notebooksNamespace", resolveNotebooksNamespace(dscCtx, cfg)},
+		{"modelRegistryNamespace", resolveAIHubNamespace(dscCtx)},
+	} {
+		if target.namespace == "" {
+			continue
+		}
+		if isProtectedNamespace(target.namespace, operatorNamespace, dscCtx) {
+			logf.FromContext(ctx).Info("Skipping protected Dashboard namespace", "field", target.field, "namespace", target.namespace)
+			continue
+		}
+		spec[target.field] = target.namespace
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil && cfg.GatewayConfig.Status.Domain != "" {

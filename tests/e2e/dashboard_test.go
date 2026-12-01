@@ -138,45 +138,51 @@ func dashboardTestSuite(t *testing.T) {
 // operator's namespace attestation lifecycle on OpenShift.
 func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
 	t.Helper()
-	skipUnless(t, Tier1)
+	skipUnless(t, Smoke, Tier1)
 	tc.SkipIfXKSCluster(t)
 
 	const label = "dashboard.opendatahub.io/allow-namespaced-rbac"
 	const owner = "dashboard.opendatahub.io/namespaced-rbac-managed-by"
-	name := "dashboard-rbac-" + xid.New().String()
-	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
-	require.NoError(t, tc.Client().Create(tc.Context(), namespace))
-	t.Cleanup(func() {
-		require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
-	})
-
 	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
 	dsc := tc.EnsureResourceExists(dscRef)
-	workbenches, found, err := unstructured.NestedMap(dsc.Object, "spec", "components", "workbenches")
+	name, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "workbenchNamespace")
 	require.NoError(t, err)
-	restoreWorkbenches := func() {
-		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(func(obj *unstructured.Unstructured) error {
-			if !found {
-				unstructured.RemoveNestedField(obj.Object, "spec", "components", "workbenches")
-				return nil
-			}
-			return unstructured.SetNestedMap(obj.Object, workbenches, "spec", "components", "workbenches")
-		}))
+	require.NotEmpty(t, name, "the DSC must default workbenchNamespace on creation")
+	originalState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
+	require.NoError(t, err)
+
+	namespace := &corev1.Namespace{}
+	namespaceKey := client.ObjectKey{Name: name}
+	err = tc.Client().Get(tc.Context(), namespaceKey, namespace)
+	if k8serr.IsNotFound(err) {
+		namespace.Name = name
+		require.NoError(t, tc.Client().Create(tc.Context(), namespace))
+		t.Cleanup(func() {
+			require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
+		})
+	} else {
+		require.NoError(t, err)
 	}
-	t.Cleanup(restoreWorkbenches)
-	tc.EventuallyResourcePatched(
-		dscRef,
-		WithMutateFunc(testf.TransformPipeline(
-			testf.Transform(`.spec.components.workbenches.managementState = "Managed"`),
-			testf.Transform(`.spec.components.workbenches.workbenchNamespace = %q`, name),
-		)),
-	)
+	if _, labeled := namespace.Labels[label]; labeled && namespace.Annotations[owner] != "opendatahub-operator" {
+		t.Skip("The configured Workbenches namespace has an administrator-owned opt-in label")
+	}
+
+	setWorkbenchesState := func(state string) {
+		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+			testf.Transform(`.spec.components.workbenches.managementState = %q`, state),
+		)))
+	}
+	t.Cleanup(func() { setWorkbenchesState(originalState) })
+	nsRef := WithMinimalObject(gvk.Namespace, types.NamespacedName{Name: name})
+	noOptIn := And(jq.Match(`.metadata.labels[%q] == null`, label), jq.Match(`.metadata.annotations[%q] == null`, owner))
+	setWorkbenchesState(string(operatorv1.Removed))
+	tc.EnsureResourceExists(nsRef, WithCondition(noOptIn))
+	setWorkbenchesState(string(operatorv1.Managed))
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.Dashboard, types.NamespacedName{Name: componentApi.DashboardInstanceName}),
 		WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, name)),
 	)
 
-	nsRef := WithMinimalObject(gvk.Namespace, types.NamespacedName{Name: name})
 	tc.EnsureResourceExists(nsRef, WithCondition(And(
 		jq.Match(`.metadata.labels[%q] == "true"`, label),
 		jq.Match(`.metadata.annotations[%q] == "opendatahub-operator"`, owner),
@@ -189,10 +195,8 @@ func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
 	)
 	tc.EnsureResourceExistsConsistently(nsRef, WithCondition(notOptedIn), WithConsistentlyDuration(5*time.Second))
 
-	restoreWorkbenches()
-	tc.EnsureResourceExists(nsRef, WithCondition(And(
-		notOptedIn, jq.Match(`.metadata.annotations[%q] == null`, owner),
-	)))
+	setWorkbenchesState(string(operatorv1.Removed))
+	tc.EnsureResourceExists(nsRef, WithCondition(noOptIn))
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR
