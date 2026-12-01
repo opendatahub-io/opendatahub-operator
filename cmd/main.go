@@ -88,6 +88,7 @@ import (
 	dscictrl "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/dscinitialization"
 	mr "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	dashboardmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/auth"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/certconfigmapgenerator"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
@@ -511,6 +512,13 @@ func main() { //nolint:funlen,maintidx,gocyclo
 		}
 	} else {
 		setupLog.Info("DSC controller is suppressed")
+	}
+
+	if platform != cluster.XKS && flags.IsDSCEnabled() {
+		if err := dashboardmodule.SetupNamespacedRBACController(mgr, flags.IsModuleEnabled(componentApi.DashboardComponentName)); err != nil {
+			setupLog.Error(err, "unable to create Dashboard namespaced RBAC controller")
+			os.Exit(1)
+		}
 	}
 
 	if err = mr.NewModuleReconciler(ctx, mgr); err != nil {

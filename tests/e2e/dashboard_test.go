@@ -3,10 +3,12 @@ package e2e_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -111,6 +113,7 @@ func dashboardTestSuite(t *testing.T) {
 	testCases := []TestCase{
 		{"Validate component enabled", componentCtx.ValidateComponentEnabled},
 		{"Validate module enabled", componentCtx.ValidateModuleEnabled},
+		{"Validate DSC-backed Dashboard namespace opt-in", componentCtx.ValidateDashboardNamespaceOptIn},
 		{"Validate independent Data component projection", componentCtx.ValidateIndependentDataComponentProjection},
 		{"Validate operands have OwnerReferences", componentCtx.ValidateOperandsOwnerReferences},
 		{"Validate update operand resources", componentCtx.ValidateUpdateDeploymentsResources},
@@ -129,6 +132,67 @@ func dashboardTestSuite(t *testing.T) {
 
 	// Run the test suite.
 	RunTestCases(t, testCases)
+}
+
+// ValidateDashboardNamespaceOptIn exercises the DSC projection and the platform
+// operator's namespace attestation lifecycle on OpenShift.
+func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
+	t.Helper()
+	skipUnless(t, Tier1)
+	tc.SkipIfXKSCluster(t)
+
+	const label = "dashboard.opendatahub.io/allow-namespaced-rbac"
+	const owner = "dashboard.opendatahub.io/namespaced-rbac-managed-by"
+	name := "dashboard-rbac-" + xid.New().String()
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	require.NoError(t, tc.Client().Create(tc.Context(), namespace))
+	t.Cleanup(func() {
+		require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
+	})
+
+	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
+	dsc := tc.EnsureResourceExists(dscRef)
+	workbenches, found, err := unstructured.NestedMap(dsc.Object, "spec", "components", "workbenches")
+	require.NoError(t, err)
+	restoreWorkbenches := func() {
+		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(func(obj *unstructured.Unstructured) error {
+			if !found {
+				unstructured.RemoveNestedField(obj.Object, "spec", "components", "workbenches")
+				return nil
+			}
+			return unstructured.SetNestedMap(obj.Object, workbenches, "spec", "components", "workbenches")
+		}))
+	}
+	t.Cleanup(restoreWorkbenches)
+	tc.EventuallyResourcePatched(
+		dscRef,
+		WithMutateFunc(testf.TransformPipeline(
+			testf.Transform(`.spec.components.workbenches.managementState = "Managed"`),
+			testf.Transform(`.spec.components.workbenches.workbenchNamespace = %q`, name),
+		)),
+	)
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.Dashboard, types.NamespacedName{Name: componentApi.DashboardInstanceName}),
+		WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, name)),
+	)
+
+	nsRef := WithMinimalObject(gvk.Namespace, types.NamespacedName{Name: name})
+	tc.EnsureResourceExists(nsRef, WithCondition(And(
+		jq.Match(`.metadata.labels[%q] == "true"`, label),
+		jq.Match(`.metadata.annotations[%q] == "opendatahub-operator"`, owner),
+	)))
+	notOptedIn := jq.Match(`.metadata.labels[%q] == null`, label)
+	tc.EventuallyResourcePatched(
+		nsRef,
+		WithMutateFunc(testf.TransformPipeline(testf.Transform(`del(.metadata.labels[%q])`, label))),
+		WithCondition(notOptedIn),
+	)
+	tc.EnsureResourceExistsConsistently(nsRef, WithCondition(notOptedIn), WithConsistentlyDuration(5*time.Second))
+
+	restoreWorkbenches()
+	tc.EnsureResourceExists(nsRef, WithCondition(And(
+		notOptedIn, jq.Match(`.metadata.annotations[%q] == null`, owner),
+	)))
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR

@@ -9,7 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -292,6 +291,18 @@ func TestBuildModuleCR_NilDSCReturnsError(t *testing.T) {
 	g.Expect(err.Error()).Should(ContainSubstring("DSC is nil, cannot build Dashboard CR"))
 }
 
+func TestGetOperatorManifests_MissingWriterIdentity(t *testing.T) {
+	g := NewWithT(t)
+	t.Setenv("OPERATOR_NAMESPACE", "custom-operator")
+	t.Setenv("OPERATOR_SERVICE_ACCOUNT", "")
+	h := dashboard.NewHandler()
+	manifests := h.GetOperatorManifests(&modules.PlatformContext{ChartsBasePath: "/opt/charts"})
+	values, err := manifests.HelmCharts[0].Values(t.Context())
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(values["webhook"]).Should(HaveKeyWithValue("enabled", false))
+	g.Expect(values["webhook"]).ShouldNot(HaveKey("namespacedRBACWriters"))
+}
+
 func TestGetOperatorManifests(t *testing.T) {
 	g := NewWithT(t)
 	t.Setenv("OPERATOR_NAMESPACE", "custom-operator-namespace")
@@ -410,28 +421,6 @@ func TestBuildModuleCR_ProjectsCustomNotebooksNamespace(t *testing.T) {
 	g.Expect(spec["notebooksNamespace"]).Should(Equal("custom-notebooks"))
 }
 
-func TestSyncNamespacedRBACOptInsRequiresClient(t *testing.T) {
-	g := NewWithT(t)
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "custom-notebooks", operatorv1.Removed, "")
-
-	err := dashboard.SyncNamespacedRBACOptIns(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
-	g.Expect(err).Should(MatchError("client is required to opt in namespaced RBAC targets"))
-}
-
-func TestSyncNamespacedRBACOptIns_MissingTargetRemainsFailClosed(t *testing.T) {
-	g := NewWithT(t)
-	h := dashboard.NewHandler()
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "not-created-yet", operatorv1.Removed, "")
-
-	cli := newNamespaceClient(t)
-	err := dashboard.SyncNamespacedRBACOptIns(context.Background(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
-	g.Expect(err).ShouldNot(HaveOccurred())
-	u, err := h.BuildModuleCR(context.Background(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
-	g.Expect(err).ShouldNot(HaveOccurred())
-	spec, _ := u.Object["spec"].(map[string]any)
-	g.Expect(spec["notebooksNamespace"]).Should(Equal("not-created-yet"))
-}
-
 func TestBuildModuleCR_OmitsNotebooksNamespaceWhenWorkbenchesNotManaged(t *testing.T) {
 	g := NewWithT(t)
 	h := dashboard.NewHandler()
@@ -496,73 +485,24 @@ func TestBuildModuleCR_ProjectsBothNamespaces(t *testing.T) {
 	)
 
 	cli := newNamespaceClient(t, "rhods-notebooks", "rhoai-model-registries")
-	g.Expect(dashboard.SyncNamespacedRBACOptIns(context.Background(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(Succeed())
 	u, err := h.BuildModuleCR(context.Background(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
 	g.Expect(spec["notebooksNamespace"]).Should(Equal("rhods-notebooks"))
 	g.Expect(spec["modelRegistryNamespace"]).Should(Equal("rhoai-model-registries"))
-	for _, name := range []string{"rhods-notebooks", "rhoai-model-registries"} {
-		namespace := &corev1.Namespace{}
-		g.Expect(cli.Get(context.Background(), types.NamespacedName{Name: name}, namespace)).Should(Succeed())
-		g.Expect(namespace.Labels).Should(HaveKeyWithValue("dashboard.opendatahub.io/allow-namespaced-rbac", "true"))
-	}
 }
 
-func TestSyncNamespacedRBACOptIns_RemovesStaleTargetAndSkipsSystemNamespace(t *testing.T) {
+func TestBuildModuleCR_OmitsProtectedNamespaces(t *testing.T) {
 	g := NewWithT(t)
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "openshift", operatorv1.Managed, "openshift-monitoring")
-	cli := newNamespaceClient(t, "openshift", "openshift-monitoring", "old-target")
-	oldTarget := &corev1.Namespace{}
-	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "old-target"}, oldTarget)).Should(Succeed())
-	oldTarget.Labels = map[string]string{"dashboard.opendatahub.io/allow-namespaced-rbac": "true"}
-	oldTarget.Annotations = map[string]string{"dashboard.opendatahub.io/namespaced-rbac-managed-by": "opendatahub-operator"}
-	g.Expect(cli.Update(t.Context(), oldTarget)).Should(Succeed())
-	adminTarget := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name:   "admin-target",
-		Labels: map[string]string{"dashboard.opendatahub.io/allow-namespaced-rbac": "true"},
-	}}
-	g.Expect(cli.Create(t.Context(), adminTarget)).Should(Succeed())
+	t.Setenv("OPERATOR_NAMESPACE", "custom-operator")
+	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "custom-operator", operatorv1.Managed, "openshift")
 
-	g.Expect(dashboard.SyncNamespacedRBACOptIns(t.Context(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(Succeed())
-
-	for _, name := range []string{"openshift", "openshift-monitoring"} {
-		namespace := &corev1.Namespace{}
-		g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: name}, namespace)).Should(Succeed())
-		g.Expect(namespace.Labels).ShouldNot(HaveKey("dashboard.opendatahub.io/allow-namespaced-rbac"))
-	}
-	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "old-target"}, oldTarget)).Should(Succeed())
-	g.Expect(oldTarget.Labels).ShouldNot(HaveKey("dashboard.opendatahub.io/allow-namespaced-rbac"))
-	g.Expect(oldTarget.Annotations).ShouldNot(HaveKey("dashboard.opendatahub.io/namespaced-rbac-managed-by"))
-	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "admin-target"}, adminTarget)).Should(Succeed())
-	g.Expect(adminTarget.Labels).Should(HaveKeyWithValue("dashboard.opendatahub.io/allow-namespaced-rbac", "true"))
-	g.Expect(adminTarget.Annotations).ShouldNot(HaveKey("dashboard.opendatahub.io/namespaced-rbac-managed-by"))
-}
-
-func TestSyncNamespacedRBACOptIns_ClaimsAndReleasesOnlyOperatorManagedLabels(t *testing.T) {
-	g := NewWithT(t)
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "managed-target", operatorv1.Removed, "")
-	cli := newNamespaceClient(t, "managed-target")
-	g.Expect(dashboard.SyncNamespacedRBACOptIns(t.Context(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(Succeed())
-	namespace := &corev1.Namespace{}
-	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "managed-target"}, namespace)).Should(Succeed())
-	g.Expect(namespace.Labels).Should(HaveKeyWithValue("dashboard.opendatahub.io/allow-namespaced-rbac", "true"))
-	g.Expect(namespace.Annotations).Should(HaveKeyWithValue("dashboard.opendatahub.io/namespaced-rbac-managed-by", "opendatahub-operator"))
-
-	dscCtx.DSC.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Removed
-	delete(namespace.Labels, "dashboard.opendatahub.io/allow-namespaced-rbac")
-	g.Expect(cli.Update(t.Context(), namespace)).Should(Succeed())
-	g.Expect(dashboard.SyncNamespacedRBACOptIns(t.Context(), cli, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(Succeed())
-	g.Expect(cli.Get(t.Context(), types.NamespacedName{Name: "managed-target"}, namespace)).Should(Succeed())
-	g.Expect(namespace.Labels).ShouldNot(HaveKey("dashboard.opendatahub.io/allow-namespaced-rbac"))
-	g.Expect(namespace.Annotations).ShouldNot(HaveKey("dashboard.opendatahub.io/namespaced-rbac-managed-by"))
-}
-
-func TestNamespacedRBACTargets_DashboardRemovedClearsTargets(t *testing.T) {
-	g := NewWithT(t)
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Removed, operatorv1.Managed, "managed-target", operatorv1.Managed, "registry-target")
-	g.Expect(dashboard.NamespacedRBACTargets(dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))).Should(BeEmpty())
+	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, dscCtx, nil)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, _ := u.Object["spec"].(map[string]any)
+	g.Expect(spec).ShouldNot(HaveKey("notebooksNamespace"))
+	g.Expect(spec).ShouldNot(HaveKey("modelRegistryNamespace"))
 }
 
 func TestBuildModuleCR_NilCfgWithWorkbenchesManaged_DefaultsToODH(t *testing.T) {
