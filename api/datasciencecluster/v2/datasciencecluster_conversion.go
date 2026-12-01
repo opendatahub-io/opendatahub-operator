@@ -290,7 +290,8 @@ func (c *DataScienceCluster) ConvertTo(dstRaw conversion.Hub) error {
 				FeatureStore: componentApi.DSCFeatureStore{
 					ManagementSpec: src.Spec.Components.FeastOperator.ManagementSpec,
 				},
-				DataRegistry: src.Spec.Components.FeastOperator.DataRegistry,
+				DataRegistry:   src.Spec.Components.FeastOperator.DataRegistry,
+				DataConnectHub: src.Spec.Components.Data.DataConnectHub,
 			},
 			OGX:                  src.Spec.Components.OGX,
 			MLflowOperator:       src.Spec.Components.MLflowOperator,
@@ -418,6 +419,9 @@ func (c *DataScienceCluster) ConvertFrom(srcRaw conversion.Hub) error {
 			FeastOperator: componentApi.DSCFeastOperator{
 				ManagementSpec: src.Spec.Components.Data.FeatureStore.ManagementSpec,
 				DataRegistry:   src.Spec.Components.Data.DataRegistry,
+			},
+			Data: componentApi.DSCDataV2{
+				DataConnectHub: src.Spec.Components.Data.DataConnectHub,
 			},
 			OGX:                  src.Spec.Components.OGX,
 			MLflowOperator:       src.Spec.Components.MLflowOperator,

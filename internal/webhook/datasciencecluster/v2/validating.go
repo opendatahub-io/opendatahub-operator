@@ -10,22 +10,19 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	admissionv1 "k8s.io/api/admission/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
-	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dscwebhook "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/datasciencecluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	webhookutils "github.com/opendatahub-io/opendatahub-operator/v2/pkg/webhook"
 )
 
-//+kubebuilder:webhook:path=/validate-datasciencecluster-v2,matchPolicy=Exact,mutating=false,failurePolicy=fail,sideEffects=None,groups=datasciencecluster.opendatahub.io,resources=datascienceclusters;datascienceclusters/status,verbs=create;update,versions=v2,name=datasciencecluster-v2-validator.opendatahub.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:path=/validate-datasciencecluster-v2,matchPolicy=Exact,mutating=false,failurePolicy=fail,sideEffects=None,groups=datasciencecluster.opendatahub.io,resources=datascienceclusters,verbs=create;update,versions=v2,name=datasciencecluster-v2-validator.opendatahub.io,admissionReviewVersions=v1
 //nolint:lll
 
 // Validator implements webhook.AdmissionHandler for DataScienceCluster v2 validation webhooks.
@@ -56,7 +53,7 @@ func (v *Validator) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // Handle processes admission requests for create and update operations on DataScienceCluster v2 resources.
-// It enforces singleton, managementState and v3-only DCH rules, allowing other operations by default.
+// It enforces singleton and component validation rules, allowing other operations by default.
 //
 // Parameters:
 //   - ctx: Context for the admission request (logger is extracted from here).
@@ -75,9 +72,6 @@ func (v *Validator) Handle(ctx context.Context, req admission.Request) admission
 	}
 
 	allowMessage := fmt.Sprintf("Operation %s on %s v2 allowed", req.Operation, req.Kind.Kind)
-	if req.SubResource == "status" && req.Operation == admissionv1.Update {
-		return validate(ctx, []validationCheck{denyV2UpdateWithDCH}, allowMessage, v.Client, &req)
-	}
 
 	switch req.Operation {
 	case admissionv1.Create:
@@ -92,7 +86,6 @@ func (v *Validator) Handle(ctx context.Context, req admission.Request) admission
 			v.denyKueueManagedState,
 			v.denyRetiredOperatorManagedState,
 			v.denyUnsupportedWVA,
-			denyV2UpdateWithDCH,
 		}, allowMessage, v.Client, &req)
 	default:
 		return admission.Allowed(allowMessage)
@@ -100,30 +93,6 @@ func (v *Validator) Handle(ctx context.Context, req admission.Request) admission
 }
 
 type validationCheck func(context.Context, client.Reader, *admission.Request) admission.Response
-
-// A v2 update cannot represent DCH. Read the stored v3 object directly so an
-// update cannot silently discard an enabled capability or its saved settings.
-func denyV2UpdateWithDCH(ctx context.Context, cli client.Reader, req *admission.Request) admission.Response {
-	current := &dscApi.DataScienceCluster{}
-	if err := cli.Get(ctx, client.ObjectKey{Name: req.Name}, current); err != nil {
-		// During an upgrade the webhook may start before the v3 CRD is installed.
-		// Only allow this when the CRD and its stored versions are strictly v2.
-		crd := &apiextensionsv1.CustomResourceDefinition{}
-		crdErr := cli.Get(ctx, client.ObjectKey{Name: "datascienceclusters.datasciencecluster.opendatahub.io"}, crd)
-		if crdErr == nil && len(crd.Spec.Versions) == 1 && crd.Spec.Versions[0].Name == "v2" &&
-			len(crd.Status.StoredVersions) == 1 && crd.Status.StoredVersions[0] == "v2" {
-			return admission.Allowed("")
-		}
-		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("read v3 DSC for DCH validation: %w", err))
-	}
-	config := current.Spec.Components.Data.DataConnectHub
-	if (config.ManagementState != "" && config.ManagementState != operatorv1.Removed) ||
-		(config.Namespace != "" && config.Namespace != componentApi.DefaultDataConnectHubNamespace) ||
-		config.Gateway != nil || len(config.TokenReviewAudiences) != 0 {
-		return admission.Denied("DCH is configured in the v3 DSC; update the DSC using datasciencecluster.opendatahub.io/v3")
-	}
-	return admission.Allowed("")
-}
 
 func validate(ctx context.Context, checks []validationCheck, allowedMessage string, cli client.Reader, request *admission.Request) admission.Response {
 	var warnings []string

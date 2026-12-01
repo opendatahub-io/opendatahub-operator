@@ -154,21 +154,19 @@ func TestDataScienceClusterV2_ValidatingWebhook(t *testing.T) {
 	}
 }
 
-func TestDataScienceClusterV2_DCHUpdateGuard(t *testing.T) {
+func TestDataScienceClusterV2_AllowsDCHConfiguration(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		config  componentApi.DSCDataConnectHub
-		allowed bool
+		name   string
+		config componentApi.DSCDataConnectHub
 	}{
-		{name: "absent", allowed: true},
-		{name: "removed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Removed}}, allowed: true},
+		{name: "absent"},
+		{name: "removed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Removed}}},
 		{
 			name: "default namespace",
 			config: componentApi.DSCDataConnectHub{
 				DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: componentApi.DefaultDataConnectHubNamespace},
 			},
-			allowed: true,
 		},
 		{name: "managed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed}}},
 		{name: "namespace", config: componentApi.DSCDataConnectHub{DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "ns-a"}}},
@@ -186,18 +184,16 @@ func TestDataScienceClusterV2_DCHUpdateGuard(t *testing.T) {
 			g.Expect(err).NotTo(HaveOccurred())
 			validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
 			gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
-			req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, envtestutil.NewDSCV2(stored.Name), gvk.DataScienceClusterV2, gvr)
+			legacy := envtestutil.NewDSCV2(stored.Name)
+			legacy.Spec.Components.Data.DataConnectHub = tc.config
+			req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, legacy, gvk.DataScienceClusterV2, gvr)
 			resp := validator.Handle(t.Context(), req)
-			g.Expect(resp.Allowed).To(Equal(tc.allowed), "response: %+v", resp.Result)
-			if !tc.allowed {
-				g.Expect(resp.Result.Reason).To(Equal(metav1.StatusReasonForbidden))
-				g.Expect(resp.Result.Message).To(ContainSubstring("update the DSC using datasciencecluster.opendatahub.io/v3"))
-			}
+			g.Expect(resp.Allowed).To(BeTrue(), "response: %+v", resp.Result)
 		})
 	}
 }
 
-func TestDataScienceClusterV2_DCHUpdateGuardFailsClosed(t *testing.T) {
+func TestDataScienceClusterV2_DCHAdmissionDoesNotReadStoredV3(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	sch, err := scheme.New()
@@ -206,11 +202,11 @@ func TestDataScienceClusterV2_DCHUpdateGuardFailsClosed(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 	validator := &v2webhook.Validator{Client: cli, Decoder: admission.NewDecoder(sch)}
 	gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
-	req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, envtestutil.NewDSCV2("missing"), gvk.DataScienceClusterV2, gvr)
+	dsc := envtestutil.NewDSCV2("missing")
+	dsc.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
+	req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, dsc, gvk.DataScienceClusterV2, gvr)
 	resp := validator.Handle(t.Context(), req)
-	g.Expect(resp.Allowed).To(BeFalse())
-	g.Expect(resp.Result.Code).To(Equal(int32(500)))
-	g.Expect(resp.Result.Message).To(ContainSubstring("read v3 DSC for DCH validation"))
+	g.Expect(resp.Allowed).To(BeTrue(), "DCH validation belongs to the shared schema, not a stored-v3 lookup")
 }
 
 func TestDataScienceClusterV2_WVADeprecationWarning(t *testing.T) {

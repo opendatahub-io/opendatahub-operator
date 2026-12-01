@@ -113,6 +113,12 @@ func populatedV2DSC() *DataScienceCluster {
 	src.Spec.Components.Kserve.ModelsAsService.ManagementState = operatorv1.Removed //nolint:staticcheck
 	src.Spec.Components.AIGateway.ModelsAsAService.ManagementState = operatorv1.Managed
 	src.Spec.Components.FeastOperator.DataRegistry.ManagementState = operatorv1.Managed
+	src.Spec.Components.Data.DataConnectHub = componentApi.DSCDataConnectHub{
+		ManagementSpec:           common.ManagementSpec{ManagementState: operatorv1.Managed},
+		DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "dch-infra"},
+		Gateway:                  &componentApi.DataConnectHubGateway{Name: "gateway", Namespace: "ingress"},
+		TokenReviewAudiences:     []string{"https://issuer.example"},
+	}
 	src.Spec.Components.AIPipelines.ArgoWorkflowsControllers = &componentApi.ArgoWorkflowsControllersSpec{ManagementState: operatorv1.Removed}
 	src.Spec.Components.ModelRegistry.RegistriesNamespace = "custom-registries"
 	src.Spec.Components.AIGateway.BatchGateway.ManagementState = operatorv1.Managed
@@ -178,10 +184,11 @@ func TestConversionPreservesUnchangedFields(t *testing.T) {
 	components["aiHub"] = aiHubSpec
 	delete(components, "modelregistry")
 	delete(components, "feastoperator")
+	dchWire := components["data"].(map[string]any)["dataConnectHub"]
 	components["data"] = map[string]any{
 		"featureStore":   map[string]any{"managementState": "Managed"},
 		"dataRegistry":   map[string]any{"managementState": "Managed"},
-		"dataConnectHub": map[string]any{},
+		"dataConnectHub": dchWire,
 	}
 	statusComponents := expectedWire["status"].(map[string]any)["components"].(map[string]any)
 	delete(statusComponents, "trainingoperator")
@@ -232,6 +239,8 @@ func TestConversionPreservesUnchangedFields(t *testing.T) {
 	hub.Spec.Components.Kserve.ModelCache.NodeNames[0] = "changed"
 	hub.Spec.Components.Kserve.ModelCache.NodeSelector.MatchLabels["cache"] = "changed"
 	hub.Spec.Components.Kserve.OAuthProxy.Resources.Requests[corev1.ResourceCPU] = resource.MustParse("1")
+	hub.Spec.Components.Data.DataConnectHub.Gateway.Name = "changed"
+	hub.Spec.Components.Data.DataConnectHub.TokenReviewAudiences[0] = "changed"
 	*hub.Spec.Components.Kserve.EnableLLMInferenceServiceTLS = true
 	back.Spec.Components.Kserve.ModelCache.NodeNames[1] = "changed"
 	g.Expect(original.Labels["owner"]).To(Equal("conversion-test"))
@@ -240,6 +249,42 @@ func TestConversionPreservesUnchangedFields(t *testing.T) {
 	g.Expect(original.Spec.Components.Kserve.ModelCache.NodeSelector.MatchLabels).To(HaveKeyWithValue("cache", "enabled"))
 	g.Expect(original.Spec.Components.Kserve.OAuthProxy.Resources.Requests[corev1.ResourceCPU]).To(Equal(resource.MustParse("100m")))
 	g.Expect(*original.Spec.Components.Kserve.EnableLLMInferenceServiceTLS).To(BeFalse())
+	g.Expect(original.Spec.Components.Data.DataConnectHub.Gateway.Name).To(Equal("gateway"))
+	g.Expect(original.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal([]string{"https://issuer.example"}))
+}
+
+func TestDataConnectHubConversionRoundTrips(t *testing.T) {
+	for _, state := range []operatorv1.ManagementState{"", operatorv1.Managed, operatorv1.Removed, operatorv1.Unmanaged} {
+		t.Run(string(state), func(t *testing.T) {
+			g := NewWithT(t)
+			original := &dscApi.DataScienceCluster{}
+			if state != "" {
+				original.Spec.Components.Data.DataConnectHub = componentApi.DSCDataConnectHub{
+					ManagementSpec:           common.ManagementSpec{ManagementState: state},
+					DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "custom-dch"},
+					Gateway:                  &componentApi.DataConnectHubGateway{Name: "gateway", Namespace: "ingress"},
+					TokenReviewAudiences:     []string{"https://issuer.example"},
+				}
+			}
+			legacy := &DataScienceCluster{}
+			g.Expect(legacy.ConvertFrom(original)).To(Succeed())
+			g.Expect(legacy.Spec.Components.Data.DataConnectHub).To(Equal(original.Spec.Components.Data.DataConnectHub))
+			g.Expect(legacy.Annotations).NotTo(HaveKey("conversion.opendatahub.io/dataconnecthub-v3-state"))
+			roundTrip := &dscApi.DataScienceCluster{}
+			g.Expect(legacy.ConvertTo(roundTrip)).To(Succeed())
+			g.Expect(roundTrip.Spec.Components.Data.DataConnectHub).To(Equal(original.Spec.Components.Data.DataConnectHub))
+			if state != "" {
+				legacy.Spec.Components.Data.DataConnectHub.Gateway.Name = "v2-edit"
+				legacy.Spec.Components.Data.DataConnectHub.TokenReviewAudiences[0] = "v2-edit"
+				g.Expect(original.Spec.Components.Data.DataConnectHub.Gateway.Name).To(Equal("gateway"))
+				g.Expect(original.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal([]string{"https://issuer.example"}))
+				roundTrip.Spec.Components.Data.DataConnectHub.Gateway.Name = "v3-edit"
+				roundTrip.Spec.Components.Data.DataConnectHub.TokenReviewAudiences[0] = "v3-edit"
+				g.Expect(legacy.Spec.Components.Data.DataConnectHub.Gateway.Name).To(Equal("v2-edit"))
+				g.Expect(legacy.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal([]string{"v2-edit"}))
+			}
+		})
+	}
 }
 
 // TestConvertFromMapsMaaSPortalToV2 directly asserts the v3-to-v2 direction of

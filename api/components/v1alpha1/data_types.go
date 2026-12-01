@@ -80,8 +80,15 @@ type DSCData struct {
 	DataRegistry DSCDataRegistry `json:"dataRegistry,omitempty"`
 	// DataConnectHub is installed by the existing Data module operator. An
 	// omitted managementState is treated as Removed.
-	// When DCH is enabled or has retained settings, update the DSC through v3;
-	// v2 updates are rejected because v2 cannot represent these settings.
+	DataConnectHub DSCDataConnectHub `json:"dataConnectHub,omitempty"`
+}
+
+// DSCDataV2 exposes DCH at the same components.data.dataConnectHub path as v3.
+// Feature Store and Data Registry retain their existing v2 configuration under
+// components.feastoperator; they are not duplicated in this compatibility stanza.
+type DSCDataV2 struct {
+	// DataConnectHub configures DCH within the shared Data module. An omitted
+	// managementState is treated as Removed.
 	DataConnectHub DSCDataConnectHub `json:"dataConnectHub,omitempty"`
 }
 

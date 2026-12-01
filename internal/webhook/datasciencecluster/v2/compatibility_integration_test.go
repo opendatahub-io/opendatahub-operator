@@ -27,11 +27,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
+func TestV2DCHUpdatesPreserveV3Configuration(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
-	const denial = `admission webhook "datasciencecluster-v2-validator.opendatahub.io" denied the request: ` +
-		"DCH is configured in the v3 DSC; update the DSC using datasciencecluster.opendatahub.io/v3"
 	ctx, env, teardown := envtestutil.SetupEnvAndClient(t,
 		[]envt.RegisterWebhooksFn{v3webhook.RegisterWebhooks, dsciv1webhook.RegisterWebhooks, v2webhook.RegisterWebhooks, dsciv2webhook.RegisterWebhooks},
 		nil, envtestutil.DefaultWebhookTimeout)
@@ -49,49 +47,98 @@ func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	g.Expect(cli.Status().Update(ctx, legacy)).To(Succeed())
 
 	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	application.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
-	application.Spec.Components.Data.DataConnectHub.Namespace = "ns-a"
+	expected := componentApi.DSCDataConnectHub{
+		ManagementSpec:           common.ManagementSpec{ManagementState: operatorv1.Managed},
+		DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "ns-a"},
+		Gateway:                  &componentApi.DataConnectHubGateway{Name: "test-gateway", Namespace: "test-ingress"},
+		TokenReviewAudiences:     []string{"https://issuer.example", "https://kubernetes.default.svc"},
+	}
+	application.Spec.Components.Data.DataConnectHub = expected
+	application.Spec.Components.Data.FeatureStore.ManagementState = operatorv1.Managed
+	application.Spec.Components.Data.DataRegistry.ManagementState = operatorv1.Managed
 	g.Expect(cli.Update(ctx, application)).To(Succeed())
 	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
 	g.Expect(legacy.Annotations).NotTo(HaveKey("conversion.opendatahub.io/dataconnecthub-v3-state"))
-	legacy.Labels["dch-test"] = "blocked"
-	err := cli.Update(ctx, legacy)
-	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
-	g.Expect(err.Error()).To(Equal(denial))
-	patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"dch-test":"patched"}}}`))
-	err = cli.Patch(ctx, legacy, patch)
-	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 patch denial: %v", err)
-	g.Expect(err.Error()).To(Equal(denial))
-	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
-	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
-
-	// V2 status updates also undergo conversion and can erase v3-only spec.
-	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
-	err = cli.Status().Update(ctx, legacy)
-	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 status denial: %v", err)
-	g.Expect(err.Error()).To(Equal(denial))
-	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
-	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
-	g.Expect(cli.Status().Update(ctx, application)).To(Succeed())
-	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
-
-	// Retained settings remain protected even after DCH is disabled.
-	application.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Removed
-	g.Expect(cli.Update(ctx, application)).To(Succeed())
-	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
-	legacy.Labels["dch-test"] = "still-blocked"
-	err = cli.Update(ctx, legacy)
-	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
-	g.Expect(err.Error()).To(Equal(denial))
-	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	application.Spec.Components.Data.DataConnectHub = componentApi.DSCDataConnectHub{}
-	g.Expect(cli.Update(ctx, application)).To(Succeed())
-	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
-	legacy.Labels["dch-test"] = "after-clearing"
+	g.Expect(legacy.Spec.Components.Data.DataConnectHub).To(Equal(expected))
+	g.Expect(legacy.Spec.Components.FeastOperator.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(legacy.Spec.Components.FeastOperator.DataRegistry.ManagementState).To(Equal(operatorv1.Managed))
+	legacy.Labels["dch-test"] = "updated"
 	g.Expect(cli.Update(ctx, legacy)).To(Succeed())
+	patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"dch-test":"patched"}}}`))
+	g.Expect(cli.Patch(ctx, legacy, patch)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	g.Expect(application.Spec.Components.Data.DataConnectHub).To(Equal(expected))
+	g.Expect(application.Labels).To(HaveKeyWithValue("dch-test", "patched"))
+
+	// The status subresource must also preserve all DCH spec fields during
+	// conversion, without a DCH-specific status admission webhook.
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	legacy.Status.Conditions = []common.Condition{{Type: "FeastOperatorReady", Status: metav1.ConditionTrue,
+		Reason: "V2DCHStatusUpdate", LastTransitionTime: metav1.Now()}}
+	g.Expect(cli.Status().Update(ctx, legacy)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	g.Expect(application.Spec.Components.Data.DataConnectHub).To(Equal(expected))
+	g.Expect(application.Status.Conditions).To(ContainElement(And(HaveField("Type", "DataReady"), HaveField("Reason", "V2DCHStatusUpdate"))))
+
+	// DCH settings are writable through v2, rather than merely carried in a
+	// metadata annotation. Legacy Feast/DR settings remain independent.
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	expected.TokenReviewAudiences = []string{"https://new-issuer.example"}
+	legacy.Spec.Components.Data.DataConnectHub.TokenReviewAudiences = expected.TokenReviewAudiences
+	legacy.Spec.Components.FeastOperator.DataRegistry.ManagementState = operatorv1.Removed
+	g.Expect(cli.Update(ctx, legacy)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	g.Expect(application.Spec.Components.Data.DataConnectHub).To(Equal(expected))
+	g.Expect(application.Spec.Components.Data.FeatureStore.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(application.Spec.Components.Data.DataRegistry.ManagementState).To(Equal(operatorv1.Removed))
+
+	// Shared CRD validation protects namespace transitions in both versions.
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	for _, namespace := range []string{"ns-b", ""} {
+		invalid := legacy.DeepCopy()
+		invalid.Spec.Components.Data.DataConnectHub.Namespace = namespace
+		err := cli.Update(ctx, invalid)
+		g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "v2 CEL must reject a Managed namespace change: %v", err)
+		g.Expect(err.Error()).To(ContainSubstring("DCH namespace is immutable while Managed"))
+	}
+	for _, field := range []string{"gateway name", "gateway namespace", "audience"} {
+		invalid := legacy.DeepCopy()
+		dch := &invalid.Spec.Components.Data.DataConnectHub
+		switch field {
+		case "gateway name":
+			dch.Gateway.Name = " "
+		case "gateway namespace":
+			dch.Gateway.Namespace = " "
+		case "audience":
+			dch.TokenReviewAudiences = []string{" "}
+		}
+		err := cli.Update(ctx, invalid)
+		g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "v2 must reject blank %s: %v", field, err)
+	}
+	for _, transition := range []struct {
+		state     operatorv1.ManagementState
+		namespace string
+	}{
+		{operatorv1.Removed, "ns-a"},
+		{operatorv1.Removed, "ns-b"},
+		{operatorv1.Managed, "ns-b"},
+		{operatorv1.Removed, "ns-b"},
+		{operatorv1.Managed, ""},
+	} {
+		g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+		legacy.Spec.Components.Data.DataConnectHub.ManagementState = transition.state
+		legacy.Spec.Components.Data.DataConnectHub.Namespace = transition.namespace
+		g.Expect(cli.Update(ctx, legacy)).To(Succeed())
+		g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+		g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(transition.state))
+		wantNamespace := transition.namespace
+		if wantNamespace == "" && transition.state == operatorv1.Managed {
+			wantNamespace = componentApi.DefaultDataConnectHubNamespace
+		}
+		g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(wantNamespace))
+		g.Expect(application.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(expected.Gateway))
+		g.Expect(application.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal(expected.TokenReviewAudiences))
+	}
 }
 
 func TestV2ClientAgainstV3Storage(t *testing.T) {
@@ -116,6 +163,9 @@ func TestV2ClientAgainstV3Storage(t *testing.T) {
 	v2.Spec.Components.ModelRegistry.RegistriesNamespace = "model-registry-ns"
 	v2.Spec.Components.FeastOperator.ManagementState = operatorv1.Managed
 	v2.Spec.Components.FeastOperator.DataRegistry.ManagementState = operatorv1.Removed
+	v2.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
+	v2.Spec.Components.Data.DataConnectHub.Gateway = &componentApi.DataConnectHubGateway{Name: "v2-gateway", Namespace: "v2-ingress"}
+	v2.Spec.Components.Data.DataConnectHub.TokenReviewAudiences = []string{"https://v2-issuer.example"}
 	v2.Spec.Components.AIGateway.ManagementState = operatorv1.Managed
 	v2.Spec.Components.AIGateway.ModelsAsAService.ManagementState = operatorv1.Managed
 	v2.Spec.Components.Kserve.WVA.ManagementState = operatorv1.Removed
@@ -130,6 +180,10 @@ func TestV2ClientAgainstV3Storage(t *testing.T) {
 	g.Expect(v3.Spec.Components.AIHub.InstancesNamespace).To(Equal("model-registry-ns"))
 	g.Expect(v3.Spec.Components.Data.FeatureStore.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(v3.Spec.Components.Data.DataRegistry.ManagementState).To(Equal(operatorv1.Removed))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(componentApi.DefaultDataConnectHubNamespace))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(v2.Spec.Components.Data.DataConnectHub.Gateway))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal(v2.Spec.Components.Data.DataConnectHub.TokenReviewAudiences))
 	g.Expect(v3.Spec.Components.AIGateway.ModelsAsAService.ManagementState).To(Equal(operatorv1.Managed))
 	v3Wire, err := runtime.DefaultUnstructuredConverter.ToUnstructured(v3)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -173,6 +227,7 @@ func TestV2ClientAgainstV3Storage(t *testing.T) {
 	g.Expect(v3.Spec.Components.Dashboard.MaaSPortal.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(v3.Spec.Components.AIHub.InstancesNamespace).To(Equal("model-registry-ns"))
 	g.Expect(v3.Spec.Components.Data.DataRegistry.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub).To(Equal(v2.Spec.Components.Data.DataConnectHub))
 	g.Expect(v3.Spec.Components.AIGateway.ModelsAsAService.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(v3.Status.Components.Dashboard.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(v3.Status.Components.AIHub.ManagementState).To(Equal(operatorv1.Managed))
