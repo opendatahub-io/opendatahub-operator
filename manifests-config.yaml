@@ -748,7 +748,7 @@ imageOverrides:
     source: "csv"
     rhoai:
       base: "registry.redhat.io/rhai/ai-hub-catalog-rhel9"
-      digest: "sha256:0e396f316c5da71164d97e36a2d950be1ba15fc3659b177797a7f0b8b74e5b96"
+      digest: "sha256:3c2996e2f1e2155013cdf1f504a54113e9f3493e917225cb9aa8279ba9d33543"
   RELATED_IMAGE_ODH_MODEL_METADATA_COLLECTION_IMAGE:
     source: "csv"
     odh:
@@ -1354,14 +1354,6 @@ imageOverrides:
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-universal-cpu-py312-rhel9"
       digest: "sha256:bfe7fe8b88f75b8db2aee370758be2d791b359c62dea37d3ca28ef7638d634ba"
-  RELATED_IMAGE_ODH_LLM_D_KV_PVC_EVICTOR_IMAGE:
-    source: "csv"
-    odh:
-      base: "quay.io/opendatahub/odh-llm-d-kv-pvc-evictor"
-      digest: "sha256:4c5c346ca6d5b74c0feab58ac2dc8c67bdb5c1cce3b3d850014f2e6aa7706a5d"
-    rhoai:
-      base: "quay.io/rhoai/odh-llm-d-kv-pvc-evictor-rhel9"
-      digest: "sha256:d8f5e16386a65f3f4471d015d87b9d38d103d1b4d43c246da62e4c2296c7dbd2"
   RELATED_IMAGE_ODH_DB_OPERATOR_IMAGE:
     source: "csv"
     odh:
