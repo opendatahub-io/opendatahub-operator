@@ -2,10 +2,13 @@
 package modules
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	semver "github.com/blang/semver/v4"
+	engineTypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	ofversion "github.com/operator-framework/api/pkg/lib/version"
 	appsv1 "k8s.io/api/apps/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -156,8 +159,15 @@ func TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing(t *testi
 		t.Fatalf("provision modules: %v", err)
 	}
 
-	if len(rr.HelmCharts) != 1 || len(rr.HelmCharts[0].PostRenderers) != 1 {
+	if len(rr.HelmCharts) != 1 || len(rr.HelmCharts[0].PostRenderers) != 1 || rr.HelmCharts[0].Values == nil {
 		t.Fatalf("expected the existing chart to drop prerequisite APIs, got %#v", rr.HelmCharts)
+	}
+	vals, err := rr.HelmCharts[0].Values(context.Background())
+	if err != nil {
+		t.Fatalf("chart values: %v", err)
+	}
+	if vals[prerequisiteAPIsOmittedHelmKey] != true {
+		t.Fatalf("expected %s in chart values so the helm cache key changes, got %#v", prerequisiteAPIsOmittedHelmKey, vals)
 	}
 
 	issuer := unstructured.Unstructured{}
@@ -327,12 +337,106 @@ func TestCheckModulePrerequisitesNoInterface(t *testing.T) {
 		t.Fatalf("create fake client: %v", err)
 	}
 
-	met, reason, err := checkModulePrerequisites(context.Background(), cli,
+	met, condStatus, reason, err := checkModulePrerequisites(context.Background(), cli,
 		provisioningModuleStub{moduleName: testProvisioningModuleName, enabled: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !met || reason != "" {
-		t.Fatalf("expected handler without prerequisites to be satisfied, got met=%v reason=%q", met, reason)
+	if !met || condStatus != metav1.ConditionTrue || reason != "" {
+		t.Fatalf("expected handler without prerequisites to be satisfied, got met=%v status=%q reason=%q", met, condStatus, reason)
+	}
+}
+
+// TestComputeModulesStatusReportsUnknownWhenPrerequisiteNotEstablished verifies
+// a CRD that exists but is not yet Established is Unknown/NotReady, matching
+// the DSCI cert-manager condition, rather than a confirmed DependenciesNotReady.
+func TestComputeModulesStatusReportsUnknownWhenPrerequisiteNotEstablished(t *testing.T) {
+	withTestRegistry(t)
+
+	handler := prereqModuleStub{
+		provisioningModuleStub: provisioningModuleStub{moduleName: testProvisioningModuleName, enabled: true},
+		requiredAPIs:           certManagerRequiredAPIs(),
+	}
+	DefaultRegistry().Add(handler, WithRunlevel(dag.RL(20)))
+
+	dsc := &dscApi.DataScienceCluster{ObjectMeta: metav1.ObjectMeta{Name: testDSCName}}
+	dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: testDSCIName}}
+	dsci.Spec.ApplicationsNamespace = testApplicationsNamespace
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(
+		dsc, dsci,
+		unestablishedCRD(gvk.CertManagerIssuerCRDName),
+		unestablishedCRD(gvk.CertManagerCertificateCRDName),
+	))
+	if err != nil {
+		t.Fatalf("create fake client: %v", err)
+	}
+
+	rr := &types.ReconciliationRequest{
+		Client:     cli,
+		Instance:   dsc,
+		Release:    common.Release{Name: common.Platform("Open Data Hub"), Version: ofversion.OperatorVersion{Version: semver.MustParse(testProvisioningVersion)}},
+		Conditions: conditionstest.NewManager(dsc, status.ConditionTypeModulesReady),
+	}
+
+	if err := ComputeModulesStatusDetailed(context.Background(), rr); err != nil {
+		t.Fatalf("compute modules status: %v", err)
+	}
+
+	moduleCond := conditions.FindStatusCondition(dsc.GetStatus(), readyConditionTypeFor(handler))
+	if moduleCond == nil {
+		t.Fatalf("expected per-module condition %q to be set", readyConditionTypeFor(handler))
+	}
+	if moduleCond.Status != metav1.ConditionUnknown || moduleCond.Reason != status.NotReadyReason {
+		t.Fatalf("expected module condition Unknown/%q, got %#v", status.NotReadyReason, moduleCond)
+	}
+	if !strings.Contains(moduleCond.Message, "not established") {
+		t.Fatalf("expected the not-established diagnostic, got %q", moduleCond.Message)
+	}
+
+	ready := conditions.FindStatusCondition(dsc.GetStatus(), status.ConditionTypeModulesReady)
+	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != status.NotReadyReason {
+		t.Fatalf("expected aggregate ModulesReady False/%q, got %#v", status.NotReadyReason, ready)
+	}
+}
+
+func unestablishedCRD(name string) *apiextensionsv1.CustomResourceDefinition {
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group:    "cert-manager.io",
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1", Served: true}},
+		},
+	}
+}
+
+// TestPrerequisiteOmittedValuesChangeHelmCacheKey verifies the marker hashed by
+// the Helm render cache differs from the chart's normal values. PostRenderers
+// are not part of that key.
+func TestPrerequisiteOmittedValuesChangeHelmCacheKey(t *testing.T) {
+	baseValues := func(context.Context) (engineTypes.Values, error) {
+		return engineTypes.Values{"operatorNamespace": testApplicationsNamespace}, nil
+	}
+	plain := types.HelmChartInfo{}
+	plain.Chart = "odh-observability"
+	plain.ReleaseName = "odh-observability"
+	plain.Values = baseValues
+
+	omitted := plain
+	omitted.Values = withPrerequisiteAPIsOmitted(baseValues)
+
+	dsc := &dscApi.DataScienceCluster{ObjectMeta: metav1.ObjectMeta{Name: testDSCName, UID: "uid-1"}}
+	release := common.Release{Name: common.Platform("Open Data Hub"), Version: ofversion.OperatorVersion{Version: semver.MustParse(testProvisioningVersion)}}
+
+	plainHash, err := types.Hash(&types.ReconciliationRequest{Instance: dsc, Release: release, HelmCharts: []types.HelmChartInfo{plain}})
+	if err != nil {
+		t.Fatalf("hash plain chart: %v", err)
+	}
+	omittedHash, err := types.Hash(&types.ReconciliationRequest{Instance: dsc, Release: release, HelmCharts: []types.HelmChartInfo{omitted}})
+	if err != nil {
+		t.Fatalf("hash omitted chart: %v", err)
+	}
+	if bytes.Equal(plainHash, omittedHash) {
+		t.Fatal("expected the omit marker to change the helm render cache key")
 	}
 }

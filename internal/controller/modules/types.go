@@ -210,8 +210,10 @@ type ExtraEnvProvider interface {
 // When the declared APIs are not available, provisionModules skips appending the
 // module's operator manifests — so no resources referencing the missing API are
 // created — and the module is reported NotReady with the DependenciesNotReady
-// reason instead of failing the whole reconcile. Handlers with no cross-operator
-// prerequisites simply do not implement this interface.
+// reason instead of failing the whole reconcile. A prerequisite that is
+// installed but not yet usable (for example a CRD that is not Established) is
+// reported Unknown. Handlers with no cross-operator prerequisites simply do not
+// implement this interface.
 type ModulePrerequisite interface {
 	GetRequiredAPIs() []monitor.RequiredAPI
 }
