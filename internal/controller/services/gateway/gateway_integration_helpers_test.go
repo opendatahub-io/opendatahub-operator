@@ -838,7 +838,11 @@ func deleteGatewayConfigDependents(t *testing.T, ctx context.Context, cli client
 	// Delete dashboard redirect routes in application namespace (opendatahub).
 	// Platform-specific dashboard route plus legacy gateway route.
 	appsNs := cluster.GetApplicationNamespace()
-	for _, name := range []string{gateway.GetDashboardRouteName(), gateway.LegacyGatewaySubdomain} {
+	dashboardRouteName := "odh-dashboard"
+	if cluster.GetRelease().Name == cluster.SelfManagedRhoai {
+		dashboardRouteName = "rhods-dashboard"
+	}
+	for _, name := range []string{dashboardRouteName, gateway.LegacyGatewaySubdomain} {
 		route := &routev1.Route{}
 		if err := cli.Get(ctx, types.NamespacedName{Name: name, Namespace: appsNs}, route); err == nil {
 			_ = cli.Delete(ctx, route)
