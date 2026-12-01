@@ -9,6 +9,7 @@ import (
 
 	"github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,6 +25,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odhtypes "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 )
 
 const (
@@ -80,27 +82,43 @@ func gatewayRoute(name, namespace string, gatewayName string, backendNamespace, 
 var routeGatewayNamespace = "openshift-ingress"
 
 // backendTLSCRD builds the BackendTLSPolicy CRD object as served: Established
-// with a v1 version that is served.
-func backendTLSCRD() *unstructured.Unstructured {
-	crd := &unstructured.Unstructured{}
-	crd.SetGroupVersionKind(crdGVK)
-	crd.SetName(gvk.BackendTLSPolicyCRDName)
-	_ = unstructured.SetNestedSlice(crd.Object, []any{
-		map[string]any{"type": "Established", "status": "True"},
-	}, "status", "conditions")
-	_ = unstructured.SetNestedSlice(crd.Object, []any{
-		map[string]any{"name": "v1", "served": true, "storage": true},
-	}, "spec", "versions")
-	return crd
+// with a v1 version that is served. Typed so both direct lookups and the
+// RESTMapper-based cluster.HasCRD helper resolve it on the fake client.
+func backendTLSCRD() *apiextensionsv1.CustomResourceDefinition {
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: gvk.BackendTLSPolicyCRDName},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: gvk.BackendTLSPolicy.Group,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{
+				Plural:   "backendtlspolicies",
+				Singular: "backendtlspolicy",
+				Kind:     gvk.BackendTLSPolicy.Kind,
+			},
+			Scope: apiextensionsv1.NamespaceScoped,
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+				Name:    "v1",
+				Served:  true,
+				Storage: true,
+			}},
+		},
+		Status: apiextensionsv1.CustomResourceDefinitionStatus{
+			Conditions: []apiextensionsv1.CustomResourceDefinitionCondition{{
+				Type:   apiextensionsv1.Established,
+				Status: apiextensionsv1.ConditionTrue,
+			}},
+		},
+	}
 }
 
 // backendTLSCRDWithoutV1 builds an Established BackendTLSPolicy CRD that does
 // not serve v1 — the shape Gateway API v1.3 installs (v1alpha3 only).
-func backendTLSCRDWithoutV1() *unstructured.Unstructured {
+func backendTLSCRDWithoutV1() *apiextensionsv1.CustomResourceDefinition {
 	crd := backendTLSCRD()
-	_ = unstructured.SetNestedSlice(crd.Object, []any{
-		map[string]any{"name": "v1alpha3", "served": true, "storage": true},
-	}, "spec", "versions")
+	crd.Spec.Versions = []apiextensionsv1.CustomResourceDefinitionVersion{{
+		Name:    "v1alpha3",
+		Served:  true,
+		Storage: true,
+	}}
 	return crd
 }
 
@@ -133,7 +151,7 @@ func TestMergePEM(t *testing.T) {
 func TestBackendTLSPolicyCRDServed(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("served CRD with Established condition reports true", func(t *testing.T) {
+	t.Run("served v1 CRD reports true", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		cli := setupTestClient().WithObjects(backendTLSCRD()).Build()
 
@@ -151,24 +169,36 @@ func TestBackendTLSPolicyCRDServed(t *testing.T) {
 		g.Expect(served).To(gomega.BeFalse())
 	})
 
-	t.Run("Established CRD that does not serve v1 reports false", func(t *testing.T) {
+	// Gateway API v1.3 installs BackendTLSPolicy as v1alpha3 only. The gate
+	// must require v1 specifically, not mere CRD existence: the fake mapper's
+	// scheme stands in for the cluster's discovery surface, so a scheme
+	// without the v1 type expresses a cluster that does not serve v1 even
+	// though the CRD object is present.
+	t.Run("v1 not served reports false", func(t *testing.T) {
 		g := gomega.NewWithT(t)
-		// Gateway API v1.3 installs BackendTLSPolicy as v1alpha3 only: the
-		// CRD is Established, but v1 objects cannot be rendered or watched.
-		cli := setupTestClient().WithObjects(backendTLSCRDWithoutV1()).Build()
+		noV1Scheme := runtime.NewScheme()
+		g.Expect(apiextensionsv1.AddToScheme(noV1Scheme)).To(gomega.Succeed())
+		cli, err := fakeclient.New(
+			fakeclient.WithScheme(noV1Scheme),
+			fakeclient.WithObjects(backendTLSCRDWithoutV1()),
+		)
+		g.Expect(err).NotTo(gomega.HaveOccurred())
 
 		served, err := backendTLSPolicyCRDServed(ctx, cli)
 		g.Expect(err).NotTo(gomega.HaveOccurred())
 		g.Expect(served).To(gomega.BeFalse())
 	})
 
-	t.Run("Established CRD with v1 not served reports false", func(t *testing.T) {
+	// A CRD being deleted must keep the gate closed even while it still
+	// serves v1: rendering new policies against it would race the deletion.
+	// cluster.HasCRD treats a Terminating CRD as absent.
+	t.Run("Terminating v1 CRD reports false", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		crd := backendTLSCRD()
-		_ = unstructured.SetNestedSlice(crd.Object, []any{
-			map[string]any{"name": "v1", "served": false, "storage": false},
-			map[string]any{"name": "v1alpha3", "served": true, "storage": true},
-		}, "spec", "versions")
+		crd.Status.Conditions = append(crd.Status.Conditions, apiextensionsv1.CustomResourceDefinitionCondition{
+			Type:   apiextensionsv1.Terminating,
+			Status: apiextensionsv1.ConditionTrue,
+		})
 		cli := setupTestClient().WithObjects(crd).Build()
 
 		served, err := backendTLSPolicyCRDServed(ctx, cli)
