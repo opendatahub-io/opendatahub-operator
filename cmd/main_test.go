@@ -9,16 +9,22 @@ import (
 	"strings"
 	"testing"
 
+	configv1 "github.com/openshift/api/config/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opendatahub-io/opendatahub-operator/pkg/scoperules"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 )
 
 // repoRoot resolves the repository root regardless of the test binary's
@@ -321,4 +327,34 @@ func patternCaptures(patterns []*regexp.Regexp, path, wantCapture string) bool {
 		}
 	}
 	return false
+}
+
+// TestCreateSecretCacheConfigIncludesCertManagerNamespace pins the Secret
+// cache contract for the platform issuer CA: a ClusterIssuer's CA Secret lives
+// in the cert-manager namespace, so that namespace must be cached or the
+// cached client cannot read it (review DB-12 on PR #4361).
+func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
+	t.Setenv("CI", "true")
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
+		ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+		Status: configv1.ClusterVersionStatus{
+			History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+		},
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, cluster.Init(t.Context(), cli, operatorconfig.OperatorSettings{
+		OperatorNamespace: "test-operator-ns",
+		PlatformType:      "OpenDataHub",
+	}))
+
+	cfg, err := createSecretCacheConfig(cluster.SelfManagedRhoai)
+	require.NoError(t, err)
+
+	cmNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
+	_, cached := cfg[cmNamespace]
+	assert.True(t, cached,
+		"secret cache must include the cert-manager namespace %q so ClusterIssuer CA Secrets are readable through the cached client",
+		cmNamespace)
 }
