@@ -9,7 +9,9 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -33,6 +35,7 @@ const (
 	namespacedRBACOptInLabel        = "dashboard.opendatahub.io/allow-namespaced-rbac"
 	namespacedRBACManagedAnnotation = "dashboard.opendatahub.io/namespaced-rbac-managed-by"
 	namespacedRBACManagedValue      = "opendatahub-operator"
+	namespacedRBACExternalValue     = "administrator"
 	operatorNamespaceEnv            = "OPERATOR_NAMESPACE"
 	operatorServiceAccountEnv       = "OPERATOR_SERVICE_ACCOUNT"
 )
@@ -138,13 +141,25 @@ func (h *handler) BuildModuleCR(
 
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
-	notebooksNamespace := resolveNotebooksNamespace(dscCtx, cfg)
-	modelRegistryNamespace := resolveAIHubNamespace(dscCtx)
-	if notebooksNamespace != "" {
-		spec["notebooksNamespace"] = notebooksNamespace
+	targets, err := consentedSecretTargets(ctx, cli, dscCtx, cfg)
+	if err != nil {
+		return nil, err
 	}
-	if modelRegistryNamespace != "" {
-		spec["modelRegistryNamespace"] = modelRegistryNamespace
+	for _, target := range targets {
+		if cfg != nil && cfg.ApplicationsNamespace != "" && target.namespace != cfg.ApplicationsNamespace {
+			binding := &rbacv1.RoleBinding{}
+			key := client.ObjectKey{Namespace: target.namespace, Name: operatorSecretGrantName}
+			if err := cli.Get(ctx, key, binding); err != nil {
+				if k8serr.IsNotFound(err) {
+					continue
+				}
+				return nil, fmt.Errorf("reading dashboard target Secret RoleBinding: %w", err)
+			}
+			if !metav1.IsControlledBy(binding, dscCtx.DSC) || !binding.DeletionTimestamp.IsZero() {
+				continue
+			}
+		}
+		spec[target.field] = target.namespace
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil && cfg.GatewayConfig.Status.Domain != "" {
@@ -177,40 +192,22 @@ func SyncNamespacedRBACOptIns(ctx context.Context, cli client.Client, dscCtx *mo
 		return errors.New("client is required to opt in namespaced RBAC targets")
 	}
 
-	var optedIn corev1.NamespaceList
-	if err := cli.List(ctx, &optedIn, client.MatchingLabels{namespacedRBACOptInLabel: "true"}); err != nil {
-		return fmt.Errorf("listing dashboard namespaced RBAC targets: %w", err)
-	}
 	desiredSet := make(map[string]struct{}, len(desired))
 	for _, name := range desired {
-		if isSystemNamespace(name) {
+		if isProtectedNamespace(name) {
 			continue
 		}
 		desiredSet[name] = struct{}{}
 	}
-	managed := map[string]*corev1.Namespace{}
-	var managedNamespaces corev1.NamespaceList
-	if err := cli.List(ctx, &managedNamespaces); err != nil {
+	var namespaces corev1.NamespaceList
+	if err := cli.List(ctx, &namespaces); err != nil {
 		return fmt.Errorf("listing dashboard-managed namespaced RBAC targets: %w", err)
 	}
-	for i := range managedNamespaces.Items {
-		namespace := &managedNamespaces.Items[i]
+	for i := range namespaces.Items {
+		namespace := &namespaces.Items[i]
 		if namespace.Annotations[namespacedRBACManagedAnnotation] != namespacedRBACManagedValue {
 			continue
 		}
-		managed[namespace.Name] = namespace
-	}
-	for i := range optedIn.Items {
-		namespace := &optedIn.Items[i]
-		if _, keep := desiredSet[namespace.Name]; keep {
-			continue
-		}
-		if namespace.Annotations[namespacedRBACManagedAnnotation] != namespacedRBACManagedValue {
-			continue
-		}
-		managed[namespace.Name] = namespace
-	}
-	for _, namespace := range managed {
 		if _, keep := desiredSet[namespace.Name]; keep {
 			continue
 		}
@@ -221,10 +218,11 @@ func SyncNamespacedRBACOptIns(ctx context.Context, cli client.Client, dscCtx *mo
 			return fmt.Errorf("removing dashboard namespaced RBAC opt-in from namespace %s: %w", namespace.Name, err)
 		}
 	}
-	return ensureNamespacedRBACOptIn(ctx, cli, desired...)
+	return ensureNamespacedRBACOptIn(ctx, cli, desiredSet)
 }
 
-// NamespacedRBACTargets returns the namespaces projected into the Dashboard CR.
+// NamespacedRBACTargets returns the DSC's configured Dashboard RBAC targets
+// before checking namespace consent.
 func NamespacedRBACTargets(dscCtx *modules.DSCContext, cfg *modules.ModuleCRConfig) []string {
 	if dscCtx == nil || dscCtx.DSC == nil {
 		return nil
@@ -235,23 +233,8 @@ func NamespacedRBACTargets(dscCtx *modules.DSCContext, cfg *modules.ModuleCRConf
 	return []string{resolveNotebooksNamespace(dscCtx, cfg), resolveAIHubNamespace(dscCtx)}
 }
 
-func ensureNamespacedRBACOptIn(ctx context.Context, cli client.Client, namespaces ...string) error {
-	seen := make(map[string]struct{}, len(namespaces))
-	for _, name := range namespaces {
-		if name == "" {
-			continue
-		}
-		if isSystemNamespace(name) {
-			continue
-		}
-		if _, exists := seen[name]; exists {
-			continue
-		}
-		seen[name] = struct{}{}
-		if cli == nil {
-			return errors.New("client is required to opt in namespaced RBAC targets")
-		}
-
+func ensureNamespacedRBACOptIn(ctx context.Context, cli client.Client, namespaces map[string]struct{}) error {
+	for name := range namespaces {
 		namespace := &corev1.Namespace{}
 		if err := cli.Get(ctx, client.ObjectKey{Name: name}, namespace); err != nil {
 			if k8serr.IsNotFound(err) {
@@ -259,7 +242,13 @@ func ensureNamespacedRBACOptIn(ctx context.Context, cli client.Client, namespace
 			}
 			return fmt.Errorf("getting namespaced RBAC target namespace %s: %w", name, err)
 		}
-		if namespace.Labels[namespacedRBACOptInLabel] == "true" {
+		if !namespace.DeletionTimestamp.IsZero() {
+			continue
+		}
+		// Once consent has been established, leaving the namespace selected in
+		// the DSC must not override an administrator's withdrawal.
+		value, hasLabel := namespace.Labels[namespacedRBACOptInLabel]
+		if namespace.Annotations[namespacedRBACManagedAnnotation] != "" || (hasLabel && value != "true") {
 			continue
 		}
 
@@ -270,13 +259,21 @@ func ensureNamespacedRBACOptIn(ctx context.Context, cli client.Client, namespace
 		if namespace.Annotations == nil {
 			namespace.Annotations = map[string]string{}
 		}
-		namespace.Labels[namespacedRBACOptInLabel] = "true"
-		namespace.Annotations[namespacedRBACManagedAnnotation] = namespacedRBACManagedValue
+		if hasLabel {
+			namespace.Annotations[namespacedRBACManagedAnnotation] = namespacedRBACExternalValue
+		} else {
+			namespace.Labels[namespacedRBACOptInLabel] = "true"
+			namespace.Annotations[namespacedRBACManagedAnnotation] = namespacedRBACManagedValue
+		}
 		if err := cli.Patch(ctx, namespace, client.MergeFrom(before)); err != nil {
 			return fmt.Errorf("opting namespace %s in to dashboard namespaced RBAC: %w", name, err)
 		}
 	}
 	return nil
+}
+
+func isProtectedNamespace(name string) bool {
+	return name == "" || isSystemNamespace(name) || name == os.Getenv(operatorNamespaceEnv)
 }
 
 func isSystemNamespace(name string) bool {

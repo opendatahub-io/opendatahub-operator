@@ -103,12 +103,21 @@ func buildDSCContext(dsc *dscApi.DataScienceCluster) *modules.DSCContext {
 	return &modules.DSCContext{DSC: dsc}
 }
 
-func syncDashboardNamespacedRBACOptIns(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+func syncDashboardNamespacedRBAC(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
 	instance, ok := rr.Instance.(*dscApi.DataScienceCluster)
 	if !ok {
 		return fmt.Errorf("resource instance %v is not a dscApi.DataScienceCluster", rr.Instance)
 	}
-	return dashboardmodule.SyncNamespacedRBACOptIns(ctx, rr.Client, buildDSCContext(instance), &modules.ModuleCRConfig{Release: rr.Release})
+	appsNamespace, err := cluster.ApplicationNamespace(ctx, rr.Client)
+	if err != nil {
+		return fmt.Errorf("resolving dashboard applications namespace: %w", err)
+	}
+	dscCtx := buildDSCContext(instance)
+	cfg := &modules.ModuleCRConfig{ApplicationsNamespace: appsNamespace, Release: rr.Release}
+	if err := dashboardmodule.SyncNamespacedRBACOptIns(ctx, rr.Client, dscCtx, cfg); err != nil {
+		return err
+	}
+	return dashboardmodule.SyncOperatorSecretGrants(ctx, rr.Client, dscCtx, cfg)
 }
 
 func syncPlatformCR(ctx context.Context, rr *odhtype.ReconciliationRequest) error {

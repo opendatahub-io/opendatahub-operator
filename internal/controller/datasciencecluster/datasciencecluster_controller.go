@@ -21,8 +21,10 @@ import (
 	"context"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
@@ -67,6 +69,8 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 	})
 
 	b = b.
+		Owns(&rbacv1.Role{}, reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		Owns(&rbacv1.RoleBinding{}, reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(
 			&corev1.Namespace{},
 			reconciler.WithEventMapper(func(ctx context.Context, object client.Object) []reconcile.Request {
@@ -112,11 +116,8 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 		WithAction(cleanupDisabledComponents).
 		WithAction(cleanupDisabledModuleCRs).
 		WithAction(provisionComponents).
+		WithAction(syncDashboardNamespacedRBAC).
 		WithAction(provisionModuleCRs).
-		// Namespace consent is synchronized after module CR provisioning so a
-		// transient Namespace/webhook failure cannot prevent the Dashboard CR
-		// from being created or restored. Namespace watches retry this action.
-		WithAction(syncDashboardNamespacedRBACOptIns).
 		WithAction(deploy.NewAction(
 			deploy.WithContinueOnError(),
 			deploy.WithCache(),
