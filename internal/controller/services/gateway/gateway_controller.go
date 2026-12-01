@@ -266,12 +266,7 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		WithAction(createKubeAuthProxyInfrastructure).
 		WithAction(cleanupKubeAuthProxyResources).
 		WithAction(createOCPRoutes).
-		// The backend TLS action reads the platform issuer CA Secret through
-		// an uncached reader: the Secret can live outside the operator's
-		// Secret cache (cert-manager namespace).
-		WithAction(func(ctx context.Context, rr *odhtypes.ReconciliationRequest) error {
-			return createBackendTLSPolicies(ctx, rr, mgr.GetAPIReader())
-		}).
+		WithAction(createBackendTLSPolicies).
 		WithAction(createDashboardRedirectsAction).
 		WithAction(template.NewAction(
 			// Template data depends on watched resources such as the default
