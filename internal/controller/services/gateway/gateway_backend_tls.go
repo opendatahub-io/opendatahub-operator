@@ -44,57 +44,44 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 )
 
-// Platform sources for the backend TLS trust bundle. OpenShift publishes the
-// service CA bundle as a ConfigMap in every namespace, so it is read from the
-// gateway namespace (which the operator caches); see
-// https://docs.openshift.com/container-platform/latest/security/certificate-types-descriptions.html
+// The service CA bundle is read from the gateway namespace: OpenShift
+// publishes it into every namespace, and the gateway namespace is the one
+// the operator caches.
 const (
 	ServiceCAConfigMapName = "openshift-service-ca.crt"
 	ServiceCAConfigMapKey  = "service-ca.crt"
 )
 
-// Backend TLS trust bundle artifacts. The ConfigMap key follows the Gateway API
-// BackendTLSPolicy documentation ("a ConfigMap ... contain[s] a key named
-// ca.crt"); istiod accepts both "cacert" and "ca.crt" (verified live on
-// Istio 1.30.5, see RHAI-19666).
+// The bundle ConfigMap key follows the BackendTLSPolicy documentation; istiod
+// accepts both "cacert" and "ca.crt" (verified live on Istio 1.30.5).
 const (
 	BackendTLSCABundleConfigMapName = "data-science-tls-ca-bundle"
 	BackendTLSCABundleConfigMapKey  = "ca.crt"
 )
 
-// backendTLSTarget identifies a Service the operator's gateways forward to
-// over TLS and that therefore becomes the target of a BackendTLSPolicy. Ports
-// are the distinct backendRef ports observed across the routes referencing
-// the Service; they scope the generated policy to the Service ports that
-// actually carry gateway traffic.
+// backendTLSTarget identifies a Service the gateways forward to over TLS;
+// it becomes the target of a BackendTLSPolicy. Ports scope the per-port policies.
 type backendTLSTarget struct {
 	Namespace string
 	Name      string
 	Ports     []int32
 }
 
-// backendTLSArtifactsKey is the ReconciliationRequest extension key carrying
-// the backend TLS artifacts the current reconcile wants to exist. Rendering
-// them is not enough to keep the cluster clean: the framework garbage
-// collector only deletes owned objects when the instance generation changed,
-// and a route disappearing is a watch event that never bumps the
-// GatewayConfig generation. The set recorded here is what lets the collector
-// delete artifacts whose route is gone (RHAI-19666).
+// backendTLSArtifactsKey carries the backend TLS artifacts this reconcile wants
+// to exist, so the garbage collector can delete artifacts whose route is gone
+// (route deletion never bumps the GatewayConfig generation).
 const backendTLSArtifactsKey = "gateway.backendTLSArtifacts"
 
 // backendTLSArtifacts is the desired artifact set of one reconcile, split by
-// kind because policies are named after their Service while bundles share one
-// name per namespace.
+// kind: policies are named per Service, bundles are one per namespace.
 type backendTLSArtifacts struct {
 	Policies map[types.NamespacedName]struct{}
 	Bundles  map[types.NamespacedName]struct{}
 }
 
-// backendTLSDesiredArtifacts returns the artifact set recorded by the backend
-// TLS action earlier in this reconcile. The second result is false when the
-// action did not record one — it was skipped, or it deliberately preserved the
-// previous artifacts because no trust bundle could be assembled — which makes
-// the collector fall back to its default generation-based rules.
+// backendTLSDesiredArtifacts returns the artifact set recorded earlier in this
+// reconcile. The second result is false when none was recorded (action skipped
+// or empty bundle), making the collector fall back to its default rules.
 func backendTLSDesiredArtifacts(rr *odhtypes.ReconciliationRequest) (backendTLSArtifacts, bool) {
 	if rr.Extensions == nil {
 		return backendTLSArtifacts{}, false
@@ -104,9 +91,9 @@ func backendTLSDesiredArtifacts(rr *odhtypes.ReconciliationRequest) (backendTLSA
 	return artifacts, ok
 }
 
-// recordBackendTLSArtifacts stores the artifacts the current reconcile wants
-// to exist, replacing any previous set. Passing no objects records an empty
-// set, which makes every existing artifact collectable.
+// recordBackendTLSArtifacts stores the artifacts this reconcile wants to exist,
+// replacing any previous set. No objects means an empty set: every existing
+// artifact becomes collectable.
 func recordBackendTLSArtifacts(rr *odhtypes.ReconciliationRequest, objects ...client.Object) {
 	artifacts := backendTLSArtifacts{
 		Policies: map[types.NamespacedName]struct{}{},
@@ -129,10 +116,8 @@ func recordBackendTLSArtifacts(rr *odhtypes.ReconciliationRequest, objects ...cl
 }
 
 // backendTLSArtifactCollectable reports whether resource is a backend TLS
-// artifact the current reconcile no longer wants (first result), and therefore
-// must be deleted. The second result is false for every other object — and for
-// a reconcile that recorded no desired set — so callers can fall back to their
-// own rules.
+// artifact this reconcile no longer wants; the second result is false for
+// other objects, so callers fall back to their own rules.
 func backendTLSArtifactCollectable(
 	rr *odhtypes.ReconciliationRequest,
 	resource unstructured.Unstructured,
@@ -162,26 +147,12 @@ func backendTLSArtifactCollectable(
 	}
 }
 
-// createBackendTLSPolicies renders a trust-bundle ConfigMap and a
-// BackendTLSPolicy for every operator-owned Service backend riding the
-// operator's gateways (RHAI-19666). istiod translates each policy into a
-// per-host DestinationRule (credentialName + sni) that overrides the wildcard
-// insecureSkipVerify rule for that host, so Envoy verifies the backend's
-// certificate chain and SAN against the bundle. Backends without a policy
-// keep flowing through the wildcard rule.
-//
-// Rendering is skipped entirely when the BackendTLSPolicy CRD is not served
-// (Gateway API < v1.4) or when no trust bundle can be assembled: an empty
-// bundle would make istiod reject the policies, and the wildcard rule keeps
-// traffic flowing unverified in the meantime.
-//
-// The artifacts this reconcile wants are recorded on the request so the
-// gateway garbage collector can delete the ones a removed route no longer
-// implies; see backendTLSArtifactsKey.
+// createBackendTLSPolicies renders a trust-bundle ConfigMap and a BackendTLSPolicy
+// per operator-owned TLS backend. istiod compiles each policy into a per-host
+// DestinationRule overriding the wildcard insecureSkipVerify rule.
 func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRequest, platformCAReader client.Reader) error {
-	// Clusters serving Gateway API CRDs older than v1.4 have no
-	// BackendTLSPolicy v1; rendering would fail deployment and a watch on the
-	// kind would never sync.
+	// Gateway API CRDs older than v1.4 do not serve BackendTLSPolicy v1;
+	// rendering would fail deployment.
 	served, err := backendTLSPolicyCRDServed(ctx, rr.Client)
 	if err != nil {
 		return fmt.Errorf("failed to check BackendTLSPolicy CRD presence: %w", err)
@@ -259,22 +230,15 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 }
 
 // backendTLSPolicyCRDServed reports whether the cluster serves
-// BackendTLSPolicy v1: the CRD exists, v1 resolves through the client's
-// RESTMapper (discovery), and the CRD is not being deleted (Terminating).
-// It delegates to the shared cluster.HasCRD helper — the same check the
-// BackendTLSPolicy watch predicate (reconciler.CrdExists) and the other
-// optional-CRD features use. The v1 requirement matters because Gateway API
-// v1.3 installs this CRD as v1alpha3 only: v1 policies cannot be rendered or
-// watched there, so the feature must stay off on those clusters.
+// BackendTLSPolicy v1 (CRD present, v1 resolvable, not Terminating) via the
+// shared cluster.HasCRD helper — the same check the watch predicate uses.
 func backendTLSPolicyCRDServed(ctx context.Context, cli client.Client) (bool, error) {
 	return cluster.HasCRD(ctx, cli, gvk.BackendTLSPolicy)
 }
 
-// fetchServiceCA returns the OpenShift service CA bundle from the gateway
-// namespace. On non-OpenShift clusters it returns an empty string (the source
-// does not exist there). A missing ConfigMap on OpenShift is an error: the
-// platform always publishes it into every namespace, so its absence is an
-// anomaly worth a requeue rather than a silent skip.
+// fetchServiceCA reads the OpenShift service CA bundle from the gateway
+// namespace; non-OpenShift clusters have no such source. A missing ConfigMap
+// on OpenShift is an error — the platform always publishes it — not a skip.
 func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	if cluster.GetClusterInfo().Type != cluster.ClusterTypeOpenShift {
 		return "", nil
@@ -292,21 +256,9 @@ func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	return cm.Data[ServiceCAConfigMapKey], nil
 }
 
-// fetchPlatformIssuerCA resolves the CA of the platform cert-manager issuer
-// (resolveIssuerRef precedence: GatewayConfig spec, RHAI_ISSUER_REF_* env,
-// bootstrap defaults). It returns an empty string — without error — whenever
-// the platform PKI is legitimately absent: a missing issuer CR (CRD absent or
-// issuer not created), a non-CA-backed issuer, or a CA Secret that does not
-// exist yet. A CA Secret that exists but cannot be read is an error instead:
-// silently dropping that CA would deploy a reduced trust bundle and stop
-// trusting platform-signed backends.
-//
-// A namespaced Issuer and its CA Secret are read from the gateway namespace,
-// where the gateway's cert-manager Certificates live (cert-manager requires
-// the issuer and its secret to share the certificate's namespace). A
-// ClusterIssuer's CA Secret lives in the cert-manager controller namespace,
-// which is outside the operator's Secret cache on some deployments; that read
-// failure is tolerated the same way.
+// fetchPlatformIssuerCA resolves the platform issuer CA: absent PKI returns ""
+// without error, an unreadable existing Secret errors (no silent reduced
+// bundle). ClusterIssuer Secrets live in the cert-manager namespace.
 func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader client.Reader, certSpec *infrav1.CertificateSpec) (string, error) {
 	issuerName, issuerKind := resolveIssuerRef(certSpec)
 
@@ -341,10 +293,8 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader 
 		return "", nil
 	}
 
-	// The CA Secret is read through an uncached reader: it can live outside
-	// the operator's Secret cache (a ClusterIssuer's CA Secret lives in the
-	// cert-manager controller namespace), where the cached client fails with
-	// a namespace error instead of reading.
+	// Read through an uncached client: a ClusterIssuer's CA Secret can live
+	// outside the operator's Secret cache, where the cached client errors.
 	secret := &corev1.Secret{}
 	if err := secretReader.Get(ctx, types.NamespacedName{
 		Name:      secretName,
@@ -353,10 +303,8 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader 
 		if k8serr.IsNotFound(err) {
 			return "", nil
 		}
-		// A missing PKI is a legitimate skip, but a failed read of an
-		// existing PKI must not silently shrink the trust bundle: backends
-		// whose certificates chain to this CA would stop being trusted.
-		// Returning the error requeues the reconcile instead.
+		// NotFound is a legitimate skip; any other read error requeues rather
+		// than silently shrinking the bundle.
 		return "", fmt.Errorf("failed to read the platform issuer CA Secret %s/%s: %w",
 			secretNamespace, secretName, err)
 	}
@@ -371,11 +319,9 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, secretReader 
 	return "", nil
 }
 
-// backendTLSAllowedNamespaces returns the namespaces a backend TLS target and
-// its artifacts may live in: the gateway namespace and the application
-// namespace. This matches both the default listener's allowedRoutes selector
-// and the operator's resource cache, so a forged route cannot make the
-// operator write outside namespaces it manages.
+// backendTLSAllowedNamespaces returns the namespaces a backend TLS artifact may
+// live in: gateway and application namespaces — matching the listener's
+// allowedRoutes and the operator's cache, so forged routes cannot escape them.
 func backendTLSAllowedNamespaces() map[string]bool {
 	return map[string]bool{
 		GetGatewayNamespace():             true,
@@ -384,12 +330,8 @@ func backendTLSAllowedNamespaces() map[string]bool {
 }
 
 // enumerateBackendTLSTargets lists the distinct Service backends referenced by
-// operator-owned HTTPRoutes attached to the named gateways in the gateway
-// namespace. Operator-owned means the route carries the platform part-of label
-// (platform.opendatahub.io/part-of), lives in an allowed namespace, and
-// references the gateway with the default Gateway group/kind; foreign user
-// routes are excluded. The result is deterministic: backends sorted by
-// namespace then name, ports sorted ascending.
+// operator-owned HTTPRoutes (part-of label, allowed namespaces, gateway
+// group/kind) attached to the named gateways; foreign user routes excluded.
 func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayNames []string) ([]backendTLSTarget, error) {
 	if len(gatewayNames) == 0 {
 		return nil, nil
@@ -415,9 +357,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 	backends := make(map[backendKey]*backendTLSTarget)
 
 	for _, route := range routeList.Items {
-		// Only routes the operator rendered carry the platform part-of label,
-		// and only routes in the operator's namespaces may direct the operator
-		// to render backend TLS artifacts there.
+		// Only operator-rendered routes in managed namespaces may direct
+		// rendering of backend TLS artifacts.
 		if route.Labels[labels.PlatformPartOf] == "" || !allowedNamespaces[route.Namespace] {
 			continue
 		}
@@ -431,10 +372,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 				continue
 			}
 			// Gateway API resolves an unset parentRef namespace to the
-			// route's own namespace, not the gateway's: a route in the
-			// applications namespace without an explicit namespace never
-			// attaches to a gateway in the gateway namespace, so it must not
-			// pull a policy in.
+			// route's own namespace, so a route without an explicit
+			// namespace never attaches to a gateway in another namespace.
 			refNamespace := route.Namespace
 			if ref.Namespace != nil {
 				refNamespace = string(*ref.Namespace)
@@ -452,8 +391,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 			for _, backendRef := range rule.BackendRefs {
 				ref := backendRef.BackendObjectReference
 
-				// Default kind is Service per the Gateway API; only core
-				// Service backends are eligible for a BackendTLSPolicy here.
+				// Default backendRef kind is Service; only core Service
+				// backends are eligible for a BackendTLSPolicy.
 				if ref.Kind != nil && string(*ref.Kind) != "Service" {
 					continue
 				}
@@ -465,9 +404,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 				if ref.Namespace != nil {
 					namespace = string(*ref.Namespace)
 				}
-				// The policy and its bundle ConfigMap must live in the
-				// backend's namespace; restrict to namespaces the operator
-				// manages and caches.
+				// Artifacts live in the backend's namespace; restrict to
+				// namespaces the operator manages and caches.
 				if !allowedNamespaces[namespace] {
 					continue
 				}
@@ -506,8 +444,7 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 
 // buildBackendTLSCABundleConfigMap builds the operator-owned trust bundle
 // ConfigMap for a backend namespace. One ConfigMap is shared by every backend
-// in the same namespace: BackendTLSPolicy requires the referenced ConfigMap to
-// live in the policy's own namespace.
+// in the namespace: BackendTLSPolicy requires it in the policy's namespace.
 func buildBackendTLSCABundleConfigMap(
 	owner *serviceApi.GatewayConfig,
 	namespace, bundle string,
@@ -532,20 +469,9 @@ func buildBackendTLSCABundleConfigMap(
 	return configMap, nil
 }
 
-// buildBackendTLSPolicies builds the BackendTLSPolicies for one backend
-// Service. The validation hostname doubles as the SNI and the expected SAN,
-// which is the shape verified live against istiod 1.30.5 during the
-// RHAI-19666 spike (an authority-derived SAN never matches backend
-// service-DNS certificates). The service-DNS suffix matches the service CA
-// certificate SANs and the operator's own cert-manager Certificate DNS names
-// (.svc.cluster.local).
-//
-// When the Service exposes more than one port, one policy per referenced port
-// is generated with a sectionName pinning that port, so non-TLS ports (for
-// example a plaintext metrics port) keep the wildcard rule's behaviour
-// instead of being forced into TLS origination. Single-port Services (or a
-// missing Service, for a backend not yet deployed) get one service-wide
-// policy.
+// buildBackendTLSPolicies builds the policies for one backend: the validation
+// hostname doubles as SNI and expected SAN (an authority-derived SAN never
+// matches service-DNS certs); multi-port Services get per-port policies.
 func buildBackendTLSPolicies(
 	ctx context.Context,
 	cli client.Client,
@@ -582,8 +508,7 @@ func buildBackendTLSPolicies(
 	for _, referencedPort := range backend.Ports {
 		portName, ok := portNames[referencedPort]
 		if !ok {
-			// The route references a port the Service does not expose; there
-			// is nothing to verify for it.
+			// The route references a port the Service does not expose.
 			continue
 		}
 		policy, err := buildBackendTLSPolicy(owner, backend, portName, bundleConfigMapName, cli.Scheme())
@@ -598,7 +523,7 @@ func buildBackendTLSPolicies(
 
 // buildBackendTLSPolicy builds a single BackendTLSPolicy. An empty sectionName
 // targets the whole Service; otherwise the policy is named
-// <service>-<sectionName> and pinned to that port.
+// <service>.<sectionName> and pinned to that port.
 func buildBackendTLSPolicy(
 	owner *serviceApi.GatewayConfig,
 	backend backendTLSTarget,
@@ -612,9 +537,8 @@ func buildBackendTLSPolicy(
 	name := backend.Name
 	var targetSectionName *gwapiv1.SectionName
 	if sectionName != "" {
-		// A dot separates the Service name from the port name: Service names
-		// cannot contain dots, so a per-port policy can never collide with
-		// another Service's policy.
+		// Service names cannot contain dots, so a per-port policy name can
+		// never collide with another Service's policy.
 		name = backend.Name + "." + sectionName
 		targetSectionName = (*gwapiv1.SectionName)(&sectionName)
 	}
@@ -660,8 +584,7 @@ const (
 )
 
 // mergePEM concatenates the certificate blocks of the given bundles in order,
-// dropping duplicate blocks. Bundles without complete blocks are ignored, so
-// mergePEM("", ...) is a no-op and an all-empty input yields an empty string.
+// dropping duplicate blocks and ignoring bundles without complete blocks.
 func mergePEM(bundles ...string) string {
 	seen := make(map[string]bool)
 	var merged []string
