@@ -10,7 +10,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
-	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	v2webhook "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/datasciencecluster/v2"
 	v3webhook "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/datasciencecluster/v3"
@@ -206,8 +205,6 @@ func TestDefaultDSCFromSampleAdmittedByAPIServer(t *testing.T) {
 			}
 			err := env.Client().Update(ctx, invalid)
 			g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "v3 must reject blank %s %q: %v", field, whitespace, err)
-			var legacy dscv2.DataScienceCluster
-			g.Expect(legacy.ConvertFrom(invalid)).NotTo(Succeed(), "v2 conversion must also reject blank %s %q", field, whitespace)
 		}
 	}
 

@@ -30,6 +30,8 @@ import (
 func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
+	const denial = `admission webhook "datasciencecluster-v2-validator.opendatahub.io" denied the request: ` +
+		"DCH is configured in the v3 DSC; update the DSC using datasciencecluster.opendatahub.io/v3"
 	ctx, env, teardown := envtestutil.SetupEnvAndClient(t,
 		[]envt.RegisterWebhooksFn{v3webhook.RegisterWebhooks, dsciv1webhook.RegisterWebhooks, v2webhook.RegisterWebhooks, dsciv2webhook.RegisterWebhooks},
 		nil, envtestutil.DefaultWebhookTimeout)
@@ -55,10 +57,11 @@ func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	legacy.Labels["dch-test"] = "blocked"
 	err := cli.Update(ctx, legacy)
 	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
-	g.Expect(err.Error()).To(ContainSubstring("DCH is configured in the v3 DSC"))
+	g.Expect(err.Error()).To(Equal(denial))
 	patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"dch-test":"patched"}}}`))
 	err = cli.Patch(ctx, legacy, patch)
 	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 patch denial: %v", err)
+	g.Expect(err.Error()).To(Equal(denial))
 	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
 	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
 	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
@@ -67,7 +70,7 @@ func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
 	err = cli.Status().Update(ctx, legacy)
 	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 status denial: %v", err)
-	g.Expect(err.Error()).To(ContainSubstring("DCH is configured in the v3 DSC"))
+	g.Expect(err.Error()).To(Equal(denial))
 	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
 	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
 	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
@@ -82,6 +85,7 @@ func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	legacy.Labels["dch-test"] = "still-blocked"
 	err = cli.Update(ctx, legacy)
 	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
+	g.Expect(err.Error()).To(Equal(denial))
 	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
 	application.Spec.Components.Data.DataConnectHub = componentApi.DSCDataConnectHub{}
 	g.Expect(cli.Update(ctx, application)).To(Succeed())
