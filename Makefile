@@ -314,10 +314,6 @@ manifests-all:
 	$(MAKE) manifests ODH_PLATFORM_TYPE=rhoai
 	$(MAKE) manifests-ccm
 
-.PHONY: manifests-odh
-manifests-odh: ## Generate the OpenDataHub manifests regardless of ODH_PLATFORM_TYPE (envtest suites load the ODH CRD paths).
-	$(MAKE) manifests ODH_PLATFORM_TYPE=OpenDataHub
-
 .PHONY: clean-manifests
 clean-manifests: ## Remove untracked generated manifest files (external CRDs, controller-gen artifacts); tracked manifests are kept.
 	rm -rf -- $(MANIFEST_GENERATED_FILES)
@@ -728,7 +724,14 @@ test: unit-test e2e-test
 unit-test: unit-test-operator unit-test-clusterhealth unit-test-manifest-tools unit-test-scoperules unit-test-e2e-scope-completeness unit-test-e2e-installation
 
 .PHONY: unit-test-operator
-unit-test-operator: manifests-odh envtest ginkgo # directly use ginkgo since the framework is not compatible with go test parallel
+unit-test-operator: envtest ginkgo # directly use ginkgo since the framework is not compatible with go test parallel
+	@# The CRD bases are tracked in git, but the external CRDs loaded by the
+	@# envtest suites (e.g. route.openshift.io_routes.yaml) are generated, so
+	@# fail fast with a hint when they have not been generated yet.
+	@if [ ! -d "config/crd/external" ]; then \
+		echo "Error: config/crd/external folder does not exist. Please run 'make manifests-all' first."; \
+		exit 1; \
+	fi
 	OPERATOR_NAMESPACE=$(OPERATOR_NAMESPACE) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
     	${GINKGO} -r \
         		--procs=8 \
