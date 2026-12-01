@@ -35,13 +35,14 @@ RUN if [[ "${BUILD_TYPE}" == "RELEASE" && "${USE_LOCAL}" != "true" ]]; then \
         cp -r /cachi2/prefetched-charts/* /opt/charts/; \
     fi
 
-# Clean up unwanted directories and files from manifests
+# Clean up unwanted directories and files from manifests, and prune dangling
+# top-level symlinks. opt/manifests is untracked locally and `make get-manifests`
+# writes absolute symlinks, so dropping a component config dir (e.g. osd-configs)
+# leaves a dangling link behind in USE_LOCAL builds
 RUN rm -rf /opt/manifests/*/e2e /opt/manifests/*/scorecard /opt/manifests/*/test /opt/manifests/*/samples /opt/manifests/*/example-* \
-    && find /opt/manifests -name "README.md" -delete
+    && find /opt/manifests -name "README.md" -delete \
+    && find /opt/manifests -maxdepth 1 -xtype l -delete
 
-# Copy ods-configs removing any possibly pre-existing symlinks
-RUN rm -f /opt/manifests/osd-configs
-COPY config/osd-configs/ /opt/manifests/osd-configs
 # Copy hardwareprofiles removing any possibly pre-existing symlinks
 RUN rm -f /opt/manifests/hardwareprofiles
 COPY config/hardwareprofiles/ /opt/manifests/hardwareprofiles
