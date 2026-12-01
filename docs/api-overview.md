@@ -350,7 +350,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `featureStore` _[DSCFeatureStore](#dscfeaturestore)_ |  |  |  |
 | `dataRegistry` _[DSCDataRegistry](#dscdataregistry)_ |  |  |  |
-| `dataConnectHub` _[DSCDataConnectHub](#dscdataconnecthub)_ | DataConnectHub is installed by the existing Data module operator. An<br />omitted managementState is treated as Removed. |  |  |
+| `dataConnectHub` _[DSCDataConnectHub](#dscdataconnecthub)_ | DataConnectHub is installed by the existing Data module operator. An<br />omitted managementState is treated as Removed.<br />When DCH is enabled or has retained settings, update the DSC through v3;<br />v2 updates are rejected because v2 cannot represent these settings. |  |  |
 
 
 #### DSCDataConnectHub

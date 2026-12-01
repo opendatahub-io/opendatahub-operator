@@ -1,7 +1,6 @@
 package v2_test
 
 import (
-	"encoding/json"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -11,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
@@ -27,7 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestV2ClientCannotRelocateManagedDCH(t *testing.T) {
+func TestV2UpdatesBlockedWhenDCHConfigured(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	ctx, env, teardown := envtestutil.SetupEnvAndClient(t,
@@ -38,34 +38,56 @@ func TestV2ClientCannotRelocateManagedDCH(t *testing.T) {
 	createDSCI(g, ctx, cli)
 	g.Expect(env.ConfigureCRDConversion(ctx, "datascienceclusters.datasciencecluster.opendatahub.io")).To(Succeed())
 	application := envtestutil.NewDSC("dch-v2-namespace")
-	application.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
-	application.Spec.Components.Data.DataConnectHub.Namespace = "ns-a"
 	g.Expect(cli.Create(ctx, application)).To(Succeed())
 	key := client.ObjectKeyFromObject(application)
 	legacy := &dscv2.DataScienceCluster{}
 	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
-	var config componentApi.DSCDataConnectHub
-	g.Expect(json.Unmarshal([]byte(legacy.Annotations[dscv2.DataConnectHubV3StateAnnotation]), &config)).To(Succeed())
-	config.Namespace = "ns-b"
-	value, err := json.Marshal(config)
-	g.Expect(err).NotTo(HaveOccurred())
-	legacy.Annotations[dscv2.DataConnectHubV3StateAnnotation] = string(value)
-	err = cli.Update(ctx, legacy)
-	g.Expect(err).To(HaveOccurred())
-	// The v2 validator uses admission.Denied (403/Forbidden), unlike v3 CEL
-	// validation (Invalid). Require this webhook's exact denial, not an RBAC failure.
-	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
-	g.Expect(err.Error()).To(Equal(
-		`admission webhook "datasciencecluster-v2-validator.opendatahub.io" denied the request: ` +
-			"DCH namespace is immutable while Managed; set Removed before changing it"))
-	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
-	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
-	// Unrelated v2 updates still preserve DCH, rather than banning v2 clients.
-	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
-	legacy.Labels = map[string]string{"dch-test": "preserved"}
+	legacy.Labels = map[string]string{"dch-test": "before-enabled"}
 	g.Expect(cli.Update(ctx, legacy)).To(Succeed())
+	g.Expect(cli.Status().Update(ctx, legacy)).To(Succeed())
+
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	application.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
+	application.Spec.Components.Data.DataConnectHub.Namespace = "ns-a"
+	g.Expect(cli.Update(ctx, application)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	g.Expect(legacy.Annotations).NotTo(HaveKey("conversion.opendatahub.io/dataconnecthub-v3-state"))
+	legacy.Labels["dch-test"] = "blocked"
+	err := cli.Update(ctx, legacy)
+	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
+	g.Expect(err.Error()).To(ContainSubstring("DCH is configured in the v3 DSC"))
+	patch := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"dch-test":"patched"}}}`))
+	err = cli.Patch(ctx, legacy, patch)
+	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 patch denial: %v", err)
 	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
 	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
+	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
+
+	// V2 status updates also undergo conversion and can erase v3-only spec.
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	err = cli.Status().Update(ctx, legacy)
+	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 status denial: %v", err)
+	g.Expect(err.Error()).To(ContainSubstring("DCH is configured in the v3 DSC"))
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
+	g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(cli.Status().Update(ctx, application)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("ns-a"))
+
+	// Retained settings remain protected even after DCH is disabled.
+	application.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Removed
+	g.Expect(cli.Update(ctx, application)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	legacy.Labels["dch-test"] = "still-blocked"
+	err = cli.Update(ctx, legacy)
+	g.Expect(k8serr.IsForbidden(err)).To(BeTrue(), "expected v2 webhook denial: %v", err)
+	g.Expect(cli.Get(ctx, key, application)).To(Succeed())
+	application.Spec.Components.Data.DataConnectHub = componentApi.DSCDataConnectHub{}
+	g.Expect(cli.Update(ctx, application)).To(Succeed())
+	g.Expect(cli.Get(ctx, key, legacy)).To(Succeed())
+	legacy.Labels["dch-test"] = "after-clearing"
+	g.Expect(cli.Update(ctx, legacy)).To(Succeed())
 }
 
 func TestV2ClientAgainstV3Storage(t *testing.T) {

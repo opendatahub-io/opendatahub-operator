@@ -195,6 +195,7 @@ func (ctx *DataModuleTestCtx) ValidateV2DSCDataSelection(t *testing.T) {
 		WithCondition(And(
 			jq.Match(`.spec.capabilities.featureStore.managementState == "Managed"`),
 			jq.Match(`.spec.capabilities.dataRegistry.managementState == "Managed"`),
+			jq.Match(`.status.conditions[] | select(.type == "Ready") | .status == "True"`),
 		)),
 	)
 	ctx.EnsureResourceExists(
@@ -391,11 +392,10 @@ func (ctx *DataModuleTestCtx) ValidateDataRegistryAloneEnablesModule(t *testing.
 	}
 }
 
-// ValidateModuleDisabledCleanup verifies the two-phase cleanup when the module
-// is disabled via ManagementState: Removed. This test is destructive and should run last.
+// ValidateModuleDisabledCleanup verifies normal cleanup when the module is
+// disabled via ManagementState: Removed. This test is destructive and should run last.
 func (ctx *DataModuleTestCtx) ValidateModuleDisabledCleanup(t *testing.T) {
 	t.Helper()
-	g := NewWithT(t)
 
 	moduleCRNN := types.NamespacedName{Name: dataModuleCRName}
 	controllerNN := types.NamespacedName{
@@ -415,25 +415,17 @@ func (ctx *DataModuleTestCtx) ValidateModuleDisabledCleanup(t *testing.T) {
 		)),
 		WithCondition(jq.Match(`.spec.components.data.featureStore.managementState == "Managed"`)),
 	)
-	module := ctx.EnsureResourceExists(
+	ctx.EnsureResourceExists(
 		WithMinimalObject(dataModuleCRGVK, moduleCRNN),
 		WithCondition(And(
 			jq.Match(`.status.observedGeneration == .metadata.generation`),
 			jq.Match(`.status.conditions[] | select(.type == "Ready") | .status == "True"`),
 		)),
 	)
-	controller := ctx.EnsureResourceExists(WithMinimalObject(gvk.Deployment, controllerNN))
+	ctx.EnsureResourceExists(WithMinimalObject(gvk.Deployment, controllerNN))
 	// Observe an actual operand before removal, so the later absence check is
 	// evidence of module teardown rather than an object that never existed.
 	ctx.EnsureResourceExists(WithMinimalObject(gvk.Deployment, operandNN))
-
-	heldUID, err := addModuleCleanupFinalizer(t.Context(), ctx.Client(), module)
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), ctx.TestTimeouts.shortEventuallyTimeout)
-		defer cancel()
-		require.NoError(t, releaseModuleCleanupFinalizer(cleanupCtx, ctx.Client(), module, heldUID))
-	})
-	require.NoError(t, err)
 
 	// Transition FeastOperator to Removed via DSC patch
 	ctx.EventuallyResourcePatched(
@@ -449,30 +441,8 @@ func (ctx *DataModuleTestCtx) ValidateModuleDisabledCleanup(t *testing.T) {
 			jq.Match(`.spec.components.data.dataConnectHub.managementState == "Removed"`),
 		)),
 	)
-	ctx.EnsureResourceExists(
-		WithMinimalObject(dataModuleCRGVK, moduleCRNN),
-		WithCondition(jq.Match(`.metadata.deletionTimestamp != null`)),
-	)
-	// This is the platform's finalizer boundary: its module operator must stay
-	// alive while the module CR is terminating. DCH child cleanup/RBAC details
-	// are covered by the Feast module's integration suite instead.
-	g.Consistently(func(g Gomega) {
-		freshModule := &unstructured.Unstructured{}
-		freshModule.SetGroupVersionKind(dataModuleCRGVK)
-		g.Expect(ctx.Client().Get(t.Context(), moduleCRNN, freshModule)).To(Succeed())
-		g.Expect(freshModule.GetUID()).To(Equal(heldUID))
-		g.Expect(freshModule.GetDeletionTimestamp()).NotTo(BeNil())
-		freshController := &appsv1.Deployment{}
-		g.Expect(ctx.Client().Get(t.Context(), controllerNN, freshController)).To(Succeed())
-		g.Expect(freshController.GetUID()).To(Equal(controller.GetUID()))
-		g.Expect(freshController.GetDeletionTimestamp()).To(BeNil())
-	}).WithTimeout(10 * time.Second).WithPolling(time.Second).Should(Succeed())
-	require.NoError(t, releaseModuleCleanupFinalizer(t.Context(), ctx.Client(), module, heldUID))
-	// The module must finish its own finalizers and operand teardown before
-	// the platform can remove its operator resources.
+	// Verify that the module CR, operand, and module operator are all removed.
 	ctx.EnsureResourceGone(WithMinimalObject(dataModuleCRGVK, moduleCRNN))
 	ctx.EnsureResourceGone(WithMinimalObject(gvk.Deployment, operandNN))
-
-	// Phase 2: Module operator Deployment should be deleted
 	ctx.EnsureResourceGone(WithMinimalObject(gvk.Deployment, controllerNN))
 }

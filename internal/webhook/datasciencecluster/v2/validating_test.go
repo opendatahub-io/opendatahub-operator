@@ -2,7 +2,6 @@ package v2_test
 
 import (
 	"encoding/json"
-	"net/http"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -12,6 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
 	dscwebhook "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/datasciencecluster"
@@ -132,6 +132,9 @@ func TestDataScienceClusterV2_ValidatingWebhook(t *testing.T) {
 			g := NewWithT(t)
 			objs := append([]client.Object{}, tc.existingObjs...)
 			objs = append(objs, envtestutil.NewDSCI("dsci-for-dsc"))
+			if tc.req.Operation == admissionv1.Update {
+				objs = append(objs, envtestutil.NewDSC(tc.req.Name))
+			}
 			sch, err := scheme.New()
 			g.Expect(err).ShouldNot(HaveOccurred())
 			cli, err := fakeclient.New(fakeclient.WithObjects(objs...), fakeclient.WithScheme(sch))
@@ -151,70 +154,63 @@ func TestDataScienceClusterV2_ValidatingWebhook(t *testing.T) {
 	}
 }
 
-func TestDataScienceClusterV2_DCHNamespaceUpdate(t *testing.T) {
+func TestDataScienceClusterV2_DCHUpdateGuard(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, previous, current string
-		code                    int32
+		name    string
+		config  componentApi.DSCDataConnectHub
+		allowed bool
 	}{
-		{"unchanged", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Managed","namespace":"ns-a"}`, http.StatusOK},
-		{"managed relocation", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Managed","namespace":"ns-b"}`, http.StatusForbidden},
-		{"managed namespace cleared", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Managed","namespace":""}`, http.StatusForbidden},
-		{"managed namespace omitted", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Managed"}`, http.StatusForbidden},
+		{name: "absent", allowed: true},
+		{name: "removed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Removed}}, allowed: true},
 		{
-			name:     "default namespace omitted",
-			previous: `{"managementState":"Managed","namespace":"` + componentApi.DefaultDataConnectHubNamespace + `"}`,
-			current:  `{"managementState":"Managed"}`,
-			code:     http.StatusOK,
+			name: "default namespace",
+			config: componentApi.DSCDataConnectHub{
+				DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: componentApi.DefaultDataConnectHubNamespace},
+			},
+			allowed: true,
 		},
-		{
-			name:     "default namespace cleared",
-			previous: `{"managementState":"Managed","namespace":"` + componentApi.DefaultDataConnectHubNamespace + `"}`,
-			current:  `{"managementState":"Managed","namespace":""}`,
-			code:     http.StatusOK,
-		},
-		{"disable", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Removed","namespace":"ns-b"}`, http.StatusOK},
-		{"removed relocation", `{"managementState":"Removed","namespace":"ns-a"}`, `{"managementState":"Removed","namespace":"ns-b"}`, http.StatusOK},
-		{"enable", `{"managementState":"Removed","namespace":"ns-a"}`, `{"managementState":"Managed","namespace":"ns-b"}`, http.StatusOK},
-		{"legacy empty namespace", `{"managementState":"Managed"}`, `{"managementState":"Managed","namespace":"ns-b"}`, http.StatusOK},
-		{"first enable", "", `{"managementState":"Managed","namespace":"ns-b"}`, http.StatusOK},
-		{"no DCH", "", "", http.StatusOK},
-		{"invalid new marker", `{"managementState":"Managed","namespace":"ns-a"}`, `{"managementState":"Managed","namespace":"INVALID"}`, http.StatusBadRequest},
-		{"invalid old marker", `broken`, `{"managementState":"Managed","namespace":"ns-a"}`, http.StatusBadRequest},
+		{name: "managed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed}}},
+		{name: "namespace", config: componentApi.DSCDataConnectHub{DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "ns-a"}}},
+		{name: "gateway", config: componentApi.DSCDataConnectHub{Gateway: &componentApi.DataConnectHubGateway{Name: "gateway", Namespace: "ingress"}}},
+		{name: "audiences", config: componentApi.DSCDataConnectHub{TokenReviewAudiences: []string{"audience"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			g := NewWithT(t)
 			sch, err := scheme.New()
 			g.Expect(err).NotTo(HaveOccurred())
-			cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+			stored := envtestutil.NewDSC("dch-update")
+			stored.Spec.Components.Data.DataConnectHub = tc.config
+			cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(stored))
 			g.Expect(err).NotTo(HaveOccurred())
 			validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
-			old := envtestutil.NewDSCV2("dch-namespace-update")
-			if tc.previous != "" {
-				old.Annotations = map[string]string{dscv2.DataConnectHubV3StateAnnotation: tc.previous}
-			}
-			current := envtestutil.NewDSCV2(old.Name)
-			if tc.current != "" {
-				current.Annotations = map[string]string{dscv2.DataConnectHubV3StateAnnotation: tc.current}
-			}
 			gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
-			req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, current, gvk.DataScienceClusterV2, gvr)
-			req.OldObject.Raw, err = json.Marshal(old)
-			g.Expect(err).NotTo(HaveOccurred())
+			req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, envtestutil.NewDSCV2(stored.Name), gvk.DataScienceClusterV2, gvr)
 			resp := validator.Handle(t.Context(), req)
-			g.Expect(resp.Allowed).To(Equal(tc.code == http.StatusOK), "response: %+v", resp.Result)
-			g.Expect(resp.Result).NotTo(BeNil())
-			g.Expect(resp.Result.Code).To(Equal(tc.code))
-			switch tc.code {
-			case http.StatusForbidden:
+			g.Expect(resp.Allowed).To(Equal(tc.allowed), "response: %+v", resp.Result)
+			if !tc.allowed {
 				g.Expect(resp.Result.Reason).To(Equal(metav1.StatusReasonForbidden))
-				g.Expect(resp.Result.Message).To(Equal("DCH namespace is immutable while Managed; set Removed before changing it"))
-			case http.StatusBadRequest:
-				g.Expect(resp.Result.Message).To(ContainSubstring("DSC for DCH validation"))
+				g.Expect(resp.Result.Message).To(ContainSubstring("update the DSC using datasciencecluster.opendatahub.io/v3"))
 			}
 		})
 	}
+}
+
+func TestDataScienceClusterV2_DCHUpdateGuardFailsClosed(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	sch, err := scheme.New()
+	g.Expect(err).NotTo(HaveOccurred())
+	cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+	g.Expect(err).NotTo(HaveOccurred())
+	validator := &v2webhook.Validator{Client: cli, Decoder: admission.NewDecoder(sch)}
+	gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
+	req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, envtestutil.NewDSCV2("missing"), gvk.DataScienceClusterV2, gvr)
+	resp := validator.Handle(t.Context(), req)
+	g.Expect(resp.Allowed).To(BeFalse())
+	g.Expect(resp.Result.Code).To(Equal(int32(500)))
+	g.Expect(resp.Result.Message).To(ContainSubstring("read v3 DSC for DCH validation"))
 }
 
 func TestDataScienceClusterV2_WVADeprecationWarning(t *testing.T) {
@@ -257,7 +253,7 @@ func TestDataScienceClusterV2_NoModelsAsServiceWarning(t *testing.T) {
 	g := NewWithT(t)
 	sch, err := scheme.New()
 	g.Expect(err).NotTo(HaveOccurred())
-	cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+	cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(envtestutil.NewDSC("maas-warning")))
 	g.Expect(err).NotTo(HaveOccurred())
 	validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
 	gvr := metav1.GroupVersionResource{
@@ -314,7 +310,7 @@ func TestDataScienceClusterV2_RetiredOperatorManagedStateUpdate(t *testing.T) {
 					g := NewWithT(t)
 					sch, err := scheme.New()
 					g.Expect(err).NotTo(HaveOccurred())
-					cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+					cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(envtestutil.NewDSC("retired-update")))
 					g.Expect(err).NotTo(HaveOccurred())
 					validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
 
@@ -333,6 +329,7 @@ func TestDataScienceClusterV2_RetiredOperatorManagedStateUpdate(t *testing.T) {
 							Kind:    gvk.DataScienceClusterV2.Kind,
 						},
 						Operation: admissionv1.Update,
+						Name:      oldDSC.Name,
 						Object:    runtime.RawExtension{Raw: newRaw},
 						OldObject: runtime.RawExtension{Raw: oldRaw},
 					}}
