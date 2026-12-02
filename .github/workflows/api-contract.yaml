@@ -1,0 +1,46 @@
+name: API contract
+
+# Both jobs call reusable workflows from red-hat-data-services/api-contract-tests,
+# pinned to a full commit SHA that dependabot bumps (github-actions ecosystem,
+# weekly); see that repository's docs/releasing.md for the other pinning choices.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  crd-contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        # One run per CRD variant set: the runner compares a single glob and
+        # rejects divergent copies of the same CRD within one glob, so the
+        # main bases and the RHOAI/RHAII variant bases are checked separately.
+        crd-glob: ['config/crd/bases/*.*.yaml', 'config/rh*/crd/bases/*.*.yaml']
+    uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-crd-check.yml@d63fe27957117fd99161a693c7fdef9e20efb9d9
+    with:
+      crd-glob: ${{ matrix.crd-glob }}
+      # Baseline: c80ae1bff99e36368a4b8973e787d0591d00355a — squash merge of
+      # #4352 (2026-12-01), the first commit that tracks the CRD bases; no
+      # earlier commit contains them (generated files were removed from git
+      # in 5419554b, Nov 2025). Moving a baseline forward is an exception
+      # that needs an owner's approval.
+      baseline-refs: c80ae1bff99e36368a4b8973e787d0591d00355a
+      mode: enforce
+
+  api-contract-coverage:
+    uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-coverage-check.yml@d63fe27957117fd99161a693c7fdef9e20efb9d9
+    with:
+      # No ContractSet: the repository has no OpenAPI documents, so coverage
+      # runs CRD-only.
+      crd-globs: >-
+        config/crd/bases/*.*.yaml
+        config/rhoai/crd/bases/*.*.yaml
+        config/rhaii/crd/bases/*.*.yaml
+      # Mocked CRDs used as helm-render test data, deliberately not checked.
+      crd-exclude-globs: pkg/controller/actions/render/helm/testdata/**
+      yq-version: "4.45.1"
+      mode: enforce
