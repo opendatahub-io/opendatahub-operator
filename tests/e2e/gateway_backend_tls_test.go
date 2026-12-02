@@ -97,9 +97,9 @@ func (tc *GatewayTestCtx) skipUnlessBackendTLSPolicyV1Served(t *testing.T) {
 	}
 }
 
-// ValidateBackendTLSPolicies verifies the trust-bundle ConfigMap and policies
-// rendered for the operator's own backends (the always-rendered oauth-callback
-// route is the expected case).
+// ValidateBackendTLSPolicies verifies the rendered artifacts for the
+// operator's own backends (the always-rendered oauth-callback route is the
+// expected case).
 func (tc *GatewayTestCtx) ValidateBackendTLSPolicies(t *testing.T) {
 	t.Helper()
 
@@ -107,8 +107,6 @@ func (tc *GatewayTestCtx) ValidateBackendTLSPolicies(t *testing.T) {
 
 	ctx := tc.Context()
 
-	// The trust bundle ConfigMap carries a PEM CA bundle under the Gateway API
-	// documented key and is owned by the GatewayConfig.
 	bundle := &corev1.ConfigMap{}
 	tc.g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
@@ -121,8 +119,6 @@ func (tc *GatewayTestCtx) ValidateBackendTLSPolicies(t *testing.T) {
 			"trust bundle ConfigMap must carry a PEM CA bundle")
 	}).Should(Succeed())
 
-	// The kube-auth-proxy backend gets a port-scoped policy pinning its
-	// service DNS on the routed https port.
 	policy := &gwapiv1.BackendTLSPolicy{}
 	tc.g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
@@ -157,8 +153,6 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 
 	ctx := tc.Context()
 
-	// The backends reuse the Envoy image the gateway pods run: pullable
-	// wherever the gateway is deployed, mirrored registries included.
 	envoyImage := tc.getGatewayImage(t)
 	if envoyImage == "" {
 		t.Skip("no gateway pods found; backend TLS verification needs the gateway's Envoy image")
@@ -168,7 +162,6 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 	// managed by the operator, so the operator renders the policies there.
 	appsNamespace := tc.AppsNamespace
 
-	// One bootstrap ConfigMap is shared by both backends.
 	envoyConfig := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: backendTLSEnvoyConfigMapName, Namespace: appsNamespace},
 		Data:       map[string]string{"envoy.yaml": backendTLSEnvoyBootstrap},
@@ -188,9 +181,8 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 	defer tc.deleteBackendTLSBackend(t, backendTLSHostileName, appsNamespace)
 	tc.createBackendTLSStaticBackend(t, envoyImage, backendTLSHostileName, appsNamespace, false)
 
-	// A route that never attached would send the probe to the catch-all
-	// backend: assert acceptance so a routing failure cannot masquerade as a
-	// TLS verdict.
+	// A route that never attached would probe the catch-all backend: assert
+	// acceptance so a routing failure cannot masquerade as a TLS verdict.
 	for _, backend := range []string{backendTLSTrustedName, backendTLSHostileName} {
 		backendName := backend
 		tc.g.Eventually(func(g Gomega) {
@@ -206,8 +198,7 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 		}).Should(Succeed())
 	}
 
-	// The operator picks the routes up and renders a policy per backend: this
-	// also proves the label-scoped backend enumeration follows new routes.
+	// Also proves the label-scoped enumeration follows new routes.
 	for _, backend := range []string{backendTLSTrustedName, backendTLSHostileName} {
 		policy := &gwapiv1.BackendTLSPolicy{}
 		backendName := backend
@@ -247,16 +238,15 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 			"the trusted backend itself must answer, not some other hop")
 	}).Should(Succeed())
 
-	// Hostile twin: the self-signed backend must be rejected with a 503
-	// (upstream TLS verification failure).
+	// Hostile twin: rejection with 503 is upstream TLS verification failure.
 	tc.g.Eventually(func(g Gomega) {
 		status, _ := tc.probeBackendTLSPath(g, ctx, httpClient, gatewayURL+backendTLSHostilePath, token)
 		g.Expect(status).To(Equal(http.StatusServiceUnavailable),
 			"gateway must reject a backend whose certificate does not chain to the trust bundle")
 	}).Should(Succeed())
 
-	// Isolation: the auth-proxy hop keeps working while the hostile backend is
-	// rejected. The hop's health signal is the 302 login redirect itself.
+	// Isolation: the auth-proxy hop keeps working; its health signal is the
+	// 302 login redirect.
 	resp, err := httpClient.Get(gatewayURL + authProxyOAuth2Path + "/start") //nolint:noctx // e2e probe
 	tc.g.Expect(err).NotTo(HaveOccurred())
 	defer resp.Body.Close()
@@ -281,8 +271,6 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 	t.Log("Backend TLS verification enforcement and GC verified")
 }
 
-// probeBackendTLSPath sends an authenticated request through the gateway and
-// returns the response status code and body.
 func (tc *GatewayTestCtx) probeBackendTLSPath(g Gomega, ctx context.Context, httpClient *http.Client, url, token string) (int, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -298,8 +286,8 @@ func (tc *GatewayTestCtx) probeBackendTLSPath(g Gomega, ctx context.Context, htt
 	return resp.StatusCode, string(body)
 }
 
-// getGatewayImage returns the image the gateway pods run, or "" when none
-// exists (the static backends reuse it — pullable on-cluster by definition).
+// The static backends reuse the gateway's image: pullable on-cluster by
+// definition, mirrored registries included.
 func (tc *GatewayTestCtx) getGatewayImage(t *testing.T) string {
 	t.Helper()
 
@@ -420,8 +408,7 @@ func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, nam
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
-			// The platform part-of label is what makes the route
-			// operator-owned for the backend TLS enumeration.
+			// The part-of label makes the route operator-owned.
 			Labels: map[string]string{labels.PlatformPartOf: "backend-tls-e2e"},
 		},
 		Spec: gwapiv1.HTTPRouteSpec{
@@ -454,8 +441,7 @@ func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, nam
 	err = tc.Client().Create(ctx, route)
 	tc.g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
 
-	// Wait for the backend to serve TLS before probing, so the result is
-	// about the certificate, not a missing endpoint.
+	// So the result is about the certificate, not a missing endpoint.
 	tc.g.Eventually(func(g Gomega) bool {
 		ready := &appsv1.Deployment{}
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
@@ -480,9 +466,8 @@ func (tc *GatewayTestCtx) deleteBackendTLSBackend(t *testing.T, name, namespace 
 	}
 }
 
-// createBackendTLSTestToken returns a service-account bearer token
-// kube-auth-proxy accepts (TokenReview); unauthenticated requests are
-// redirected before reaching the backend.
+// kube-auth-proxy accepts the token via TokenReview; unauthenticated
+// requests are redirected before reaching the backend.
 func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace string) string {
 	t.Helper()
 
@@ -506,8 +491,7 @@ func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace stri
 	return tokenRequest.Status.Token
 }
 
-// generateBackendTLSHostileCert creates a self-signed certificate for the
-// given DNS name — deliberately not signed by any CA in the trust bundle.
+// Deliberately not signed by any CA in the operator trust bundle.
 func generateBackendTLSHostileCert(dnsName string) ([]byte, []byte, error) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -533,6 +517,4 @@ func generateBackendTLSHostileCert(dnsName string) ([]byte, []byte, error) {
 	return certPEM, keyPEM, nil
 }
 
-// backendTLSPathType is the route path match type shared by the backend TLS
-// specs.
 var backendTLSPathType = gwapiv1.PathMatchPathPrefix
