@@ -189,6 +189,11 @@ var (
 				// ModelCache tests modify namespace PSA labels, so must not run with other KServe tests in parallel
 				componentApi.KserveComponentName + "-modelcache": kserveModelCacheTestSuite,
 			},
+			{
+				// This Dashboard test toggles Workbenches. Run after both
+				// component suites and their cleanups have finished.
+				componentApi.DashboardComponentName: dashboardNamespaceOptInTestSuite,
+			},
 		},
 	}
 

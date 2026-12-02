@@ -113,7 +113,6 @@ func dashboardTestSuite(t *testing.T) {
 	testCases := []TestCase{
 		{"Validate component enabled", componentCtx.ValidateComponentEnabled},
 		{"Validate module enabled", componentCtx.ValidateModuleEnabled},
-		{"Validate DSC-backed Dashboard namespace opt-in", componentCtx.ValidateDashboardNamespaceOptIn},
 		{"Validate independent Data component projection", componentCtx.ValidateIndependentDataComponentProjection},
 		{"Validate operands have OwnerReferences", componentCtx.ValidateOperandsOwnerReferences},
 		{"Validate update operand resources", componentCtx.ValidateUpdateDeploymentsResources},
@@ -134,11 +133,14 @@ func dashboardTestSuite(t *testing.T) {
 	RunTestCases(t, testCases)
 }
 
-// ValidateDashboardNamespaceOptIn exercises the DSC projection and the platform
-// operator's namespace attestation lifecycle on OpenShift.
-func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
+// dashboardNamespaceOptInTestSuite exercises DSC projection and namespace
+// attestation in a separate scenario from the Workbenches suite.
+func dashboardNamespaceOptInTestSuite(t *testing.T) {
 	t.Helper()
 	skipUnless(t, Smoke, Tier1)
+
+	tc, err := NewModuleTestCtx(t, dashboardModule.NewHandler())
+	require.NoError(t, err)
 	tc.SkipIfXKSCluster(t)
 
 	const label = "dashboard.opendatahub.io/allow-namespaced-rbac"
@@ -150,6 +152,11 @@ func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
 	require.NotEmpty(t, name, "the DSC must default workbenchNamespace on creation")
 	originalState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
 	require.NoError(t, err)
+
+	require.NotEmpty(t, originalState, "the DSC must specify Workbenches managementState")
+	originalDashboardState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "dashboard", "standard", "managementState")
+	require.NoError(t, err)
+	require.NotEmpty(t, originalDashboardState, "the DSC must specify Dashboard standard managementState")
 
 	namespace := &corev1.Namespace{}
 	namespaceKey := client.ObjectKey{Name: name}
@@ -172,7 +179,15 @@ func (tc *DashboardTestCtx) ValidateDashboardNamespaceOptIn(t *testing.T) {
 			testf.Transform(`.spec.components.workbenches.managementState = %q`, state),
 		)))
 	}
-	t.Cleanup(func() { setWorkbenchesState(originalState) })
+	t.Cleanup(func() {
+		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+			testf.Transform(`.spec.components.workbenches.managementState = %q`, originalState),
+			testf.Transform(`.spec.components.dashboard.standard.managementState = %q`, originalDashboardState),
+		)))
+	})
+	tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+		testf.Transform(`.spec.components.dashboard.standard.managementState = "Managed"`),
+	)))
 	nsRef := WithMinimalObject(gvk.Namespace, types.NamespacedName{Name: name})
 	noOptIn := And(jq.Match(`.metadata.labels[%q] == null`, label), jq.Match(`.metadata.annotations[%q] == null`, owner))
 	setWorkbenchesState(string(operatorv1.Removed))
