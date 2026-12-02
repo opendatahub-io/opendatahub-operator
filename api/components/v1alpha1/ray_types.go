@@ -27,12 +27,22 @@ const (
 	RayKind         = "Ray"
 )
 
+// PodMonitorState controls automatic PodMonitor management for Ray workloads.
+// +kubebuilder:validation:Enum=Enabled;Disabled
+type PodMonitorState string
+
+const (
+	PodMonitorEnabled  PodMonitorState = "Enabled"
+	PodMonitorDisabled PodMonitorState = "Disabled"
+)
+
 type RayCommonSpec struct {
-	// PodMonitorEnabled controls automatic UWM monitoring for Ray workloads.
-	// Disabling it removes existing owned PodMonitors and metrics ingress policies.
-	// +kubebuilder:default=true
+	// PodMonitor controls automatic UWM monitoring for Ray workloads.
+	// Disabled removes existing owned PodMonitors and metrics ingress policies.
+	// Defaults to Enabled when omitted.
+	// +kubebuilder:default=Enabled
 	// +optional
-	PodMonitorEnabled *bool `json:"podMonitorEnabled,omitempty"`
+	PodMonitor PodMonitorState `json:"podMonitor,omitempty"`
 }
 
 // RayCommonStatus defines the shared observed state of Ray

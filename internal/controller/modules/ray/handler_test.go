@@ -103,26 +103,23 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	g.Expect(spec["applicationsNamespace"]).Should(Equal(testAppsNS))
 }
 
-func TestBuildModuleCR_PodMonitorEnabled(t *testing.T) {
+func TestBuildModuleCR_PodMonitor(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		enabled *bool
+		name  string
+		state componentApi.PodMonitorState
 	}{
-		{name: "default"}, {name: "enabled", enabled: new(true)}, {name: "disabled", enabled: new(false)},
+		{name: "default"}, {name: "enabled", state: componentApi.PodMonitorEnabled}, {name: "disabled", state: componentApi.PodMonitorDisabled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			enabled := tc.enabled
 			g := NewWithT(t)
 			dscCtx := newDSCContext(operatorv1.Managed)
-			dscCtx.DSC.Spec.Components.Ray.PodMonitorEnabled = enabled
+			dscCtx.DSC.Spec.Components.Ray.PodMonitor = tc.state
 			u, err := ray.NewHandler().BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfig())
 			g.Expect(err).ShouldNot(HaveOccurred())
-			value, found, err := unstructured.NestedBool(u.Object, "spec", "podMonitorEnabled")
+			value, found, err := unstructured.NestedString(u.Object, "spec", "podMonitor")
 			g.Expect(err).ShouldNot(HaveOccurred())
-			g.Expect(found).Should(Equal(enabled != nil))
-			if enabled != nil {
-				g.Expect(value).Should(Equal(*enabled))
-			}
+			g.Expect(found).Should(Equal(tc.state != ""))
+			g.Expect(value).Should(Equal(string(tc.state)))
 		})
 	}
 }

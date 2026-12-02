@@ -653,12 +653,16 @@ spec:
                         - Removed
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
-                      podMonitorEnabled:
-                        default: true
+                      podMonitor:
+                        default: Enabled
                         description: |-
-                          PodMonitorEnabled controls automatic UWM monitoring for Ray workloads.
-                          Disabling it removes existing owned PodMonitors and metrics ingress policies.
-                        type: boolean
+                          PodMonitor controls automatic UWM monitoring for Ray workloads.
+                          Disabled removes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Enabled when omitted.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
                     type: object
                   sparkoperator:
                     description: SparkOperator component configuration.
@@ -2326,12 +2330,16 @@ spec:
                         - Removed
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
-                      podMonitorEnabled:
-                        default: true
+                      podMonitor:
+                        default: Enabled
                         description: |-
-                          PodMonitorEnabled controls automatic UWM monitoring for Ray workloads.
-                          Disabling it removes existing owned PodMonitors and metrics ingress policies.
-                        type: boolean
+                          PodMonitor controls automatic UWM monitoring for Ray workloads.
+                          Disabled removes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Enabled when omitted.
+                        enum:
+                        - Enabled
+                        - Disabled
+                        type: string
                     type: object
                   sparkoperator:
                     description: SparkOperator component configuration.

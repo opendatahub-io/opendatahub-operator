@@ -139,25 +139,25 @@ func rayTestSuite(t *testing.T) {
 			t.Helper()
 			skipUnless(t, Tier1)
 
-			original := true
-			if enabled := tc.FetchDataScienceCluster().Spec.Components.Ray.PodMonitorEnabled; enabled != nil {
-				original = *enabled
+			original := tc.FetchDataScienceCluster().Spec.Components.Ray.PodMonitor
+			if original == "" {
+				original = componentApi.PodMonitorEnabled
 			}
-			setEnabled := func(enabled bool) {
+			setState := func(state componentApi.PodMonitorState) {
 				tc.EventuallyResourcePatched(
 					WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
-					WithMutateFunc(testf.Transform(`.spec.components.ray.podMonitorEnabled = %t`, enabled)),
-					WithCondition(jq.Match(`.spec.components.ray.podMonitorEnabled == %t`, enabled)),
+					WithMutateFunc(testf.Transform(`.spec.components.ray.podMonitor = "%s"`, state)),
+					WithCondition(jq.Match(`.spec.components.ray.podMonitor == "%s"`, state)),
 				)
 			}
-			t.Cleanup(func() { setEnabled(original) })
+			t.Cleanup(func() { setState(original) })
 
-			for _, enabled := range []bool{false, true} {
-				setEnabled(enabled)
+			for _, state := range []componentApi.PodMonitorState{componentApi.PodMonitorDisabled, componentApi.PodMonitorEnabled} {
+				setState(state)
 				tc.EnsureResourceExists(
 					WithMinimalObject(moduleGVK, moduleCRNN),
-					WithCondition(jq.Match(`.spec.podMonitorEnabled == %t`, enabled)),
-					WithCustomErrorMsg("Ray module CR must preserve podMonitorEnabled=%t; check the installed module CRD schema", enabled),
+					WithCondition(jq.Match(`.spec.podMonitor == "%s"`, state)),
+					WithCustomErrorMsg("Ray module CR must preserve podMonitor=%s; check the installed module CRD schema", state),
 				)
 				tc.EnsureResourceExists(
 					WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: "kuberay-operator"}),
@@ -167,7 +167,7 @@ func rayTestSuite(t *testing.T) {
 							.spec.template.spec.containers[] | select(.name == "kuberay-operator")
 							| .args[] | select(startswith("--feature-gates="))
 							| ltrimstr("--feature-gates=") | split(",") | index("RayClusterPodMonitor=%t") != null
-						`, enabled),
+						`, state != componentApi.PodMonitorDisabled),
 						jq.Match(`
 							.status.observedGeneration == .metadata.generation
 							and .status.updatedReplicas == .spec.replicas

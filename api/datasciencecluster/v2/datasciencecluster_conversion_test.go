@@ -56,6 +56,7 @@ func populatedV2DSC() *DataScienceCluster {
 	src.Spec.Components.Kserve.ManagementState = operatorv1.Managed
 	src.Spec.Components.Kueue.ManagementState = operatorv1.Managed
 	src.Spec.Components.Ray.ManagementState = operatorv1.Managed
+	src.Spec.Components.Ray.PodMonitor = componentApi.PodMonitorDisabled
 	src.Spec.Components.TrustyAI.ManagementState = operatorv1.Managed
 	src.Spec.Components.ModelRegistry.ManagementState = operatorv1.Managed
 	src.Spec.Components.TrainingOperator.ManagementState = operatorv1.Managed
