@@ -49,8 +49,7 @@ func setClusterType(t *testing.T, clusterType string) {
 	t.Cleanup(func() { cluster.SetClusterInfo(original) })
 }
 
-// gatewayRoute builds an operator-owned HTTPRoute (platform part-of label)
-// attached to one of the operator's gateways.
+// Operator-owned (part-of label) HTTPRoute on one of the operator's gateways.
 func gatewayRoute(name, namespace string, gatewayName string, backendNamespace, backendName string, backendPort int32) *gwapiv1.HTTPRoute {
 	return &gwapiv1.HTTPRoute{
 		ObjectMeta: metav1.ObjectMeta{
@@ -110,8 +109,7 @@ func backendTLSCRD() *apiextensionsv1.CustomResourceDefinition {
 	}
 }
 
-// backendTLSCRDWithoutV1 builds an Established BackendTLSPolicy CRD that does
-// not serve v1 — the shape Gateway API v1.3 installs (v1alpha3 only).
+// The shape Gateway API v1.3 installs (v1alpha3 only).
 func backendTLSCRDWithoutV1() *apiextensionsv1.CustomResourceDefinition {
 	crd := backendTLSCRD()
 	crd.Spec.Versions = []apiextensionsv1.CustomResourceDefinitionVersion{{

@@ -58,8 +58,6 @@ const (
 	BackendTLSCABundleConfigMapKey  = "ca.crt"
 )
 
-// backendTLSTarget identifies a Service the gateways forward to over TLS;
-// it becomes the target of a BackendTLSPolicy. Ports scope the per-port policies.
 type backendTLSTarget struct {
 	Namespace string
 	Name      string
@@ -71,16 +69,12 @@ type backendTLSTarget struct {
 // the GatewayConfig generation).
 const backendTLSArtifactsKey = "gateway.backendTLSArtifacts"
 
-// backendTLSArtifacts is the desired artifact set of one reconcile, split by
-// kind: policies are named per Service, bundles are one per namespace.
 type backendTLSArtifacts struct {
 	Policies map[types.NamespacedName]struct{}
 	Bundles  map[types.NamespacedName]struct{}
 }
 
-// backendTLSDesiredArtifacts returns the set recorded earlier in this
-// reconcile; the second result is false when none was, so the collector keeps
-// its default rules.
+// False when none was recorded, so the collector keeps its default rules.
 func backendTLSDesiredArtifacts(rr *odhtypes.ReconciliationRequest) (backendTLSArtifacts, bool) {
 	if rr.Extensions == nil {
 		return backendTLSArtifacts{}, false
@@ -90,8 +84,7 @@ func backendTLSDesiredArtifacts(rr *odhtypes.ReconciliationRequest) (backendTLSA
 	return artifacts, ok
 }
 
-// recordBackendTLSArtifacts stores the artifacts this reconcile wants; no
-// objects means an empty set — everything existing becomes collectable.
+// No objects records an empty set: everything existing becomes collectable.
 func recordBackendTLSArtifacts(rr *odhtypes.ReconciliationRequest, objects ...client.Object) {
 	artifacts := backendTLSArtifacts{
 		Policies: map[types.NamespacedName]struct{}{},
@@ -113,9 +106,7 @@ func recordBackendTLSArtifacts(rr *odhtypes.ReconciliationRequest, objects ...cl
 	rr.Extensions[backendTLSArtifactsKey] = artifacts
 }
 
-// backendTLSArtifactCollectable reports whether resource is an artifact this
-// reconcile no longer wants; false for other objects lets callers use their
-// own rules.
+// The second result is false for other objects, so callers keep their rules.
 func backendTLSArtifactCollectable(
 	rr *odhtypes.ReconciliationRequest,
 	resource unstructured.Unstructured,
@@ -132,8 +123,7 @@ func backendTLSArtifactCollectable(
 
 		return !desired, true
 	case gvk.ConfigMap.GroupKind():
-		// Only the trust bundle ConfigMap belongs to this action; the
-		// operator's namespaces hold many other ConfigMaps.
+		// Only the trust bundle ConfigMap belongs to this action.
 		if resource.GetName() != BackendTLSCABundleConfigMapName {
 			return false, false
 		}
@@ -145,12 +135,11 @@ func backendTLSArtifactCollectable(
 	}
 }
 
-// createBackendTLSPolicies renders a trust-bundle ConfigMap and a
-// BackendTLSPolicy per operator-owned TLS backend; istiod compiles each into
-// a per-host DestinationRule overriding the wildcard insecureSkipVerify rule.
+// createBackendTLSPolicies renders a policy per operator-owned TLS backend;
+// istiod compiles each into a per-host DestinationRule overriding the
+// wildcard insecureSkipVerify rule.
 func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRequest) error {
-	// Gateway API CRDs older than v1.4 do not serve BackendTLSPolicy v1;
-	// rendering would fail deployment.
+	// Older Gateway API CRDs do not serve v1; rendering would fail deployment.
 	served, err := backendTLSPolicyCRDServed(ctx, rr.Client)
 	if err != nil {
 		return fmt.Errorf("failed to check BackendTLSPolicy CRD presence: %w", err)
@@ -175,8 +164,7 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 		return err
 	}
 	if len(backends) == 0 {
-		// Every artifact this operator owns is now stale: no operator-owned
-		// route points at a backend any more.
+		// No operator-owned route points at a backend any more.
 		recordBackendTLSArtifacts(rr)
 
 		return nil
@@ -227,15 +215,13 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 	return nil
 }
 
-// backendTLSPolicyCRDServed reports whether the cluster serves
-// BackendTLSPolicy v1, via the same cluster.HasCRD check the watch uses.
+// Delegates to cluster.HasCRD — the same check the watch uses.
 func backendTLSPolicyCRDServed(ctx context.Context, cli client.Client) (bool, error) {
 	return cluster.HasCRD(ctx, cli, gvk.BackendTLSPolicy)
 }
 
-// fetchServiceCA reads the service CA bundle from the gateway namespace;
-// non-OpenShift clusters have none. Missing on OpenShift is an error — the
-// platform always publishes it.
+// Missing on OpenShift is an error (the platform always publishes it);
+// non-OpenShift clusters have no service CA.
 func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	if cluster.GetClusterInfo().Type != cluster.ClusterTypeOpenShift {
 		return "", nil
@@ -253,9 +239,8 @@ func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	return cm.Data[ServiceCAConfigMapKey], nil
 }
 
-// fetchPlatformIssuerCA resolves the platform issuer CA: absent PKI returns ""
-// without error; an unreadable existing Secret errors (no silent reduced
-// bundle).
+// Absent PKI returns "" without error; an unreadable existing Secret errors
+// (no silent reduced bundle).
 func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
 	issuerName, issuerKind := resolveIssuerRef(certSpec)
 
@@ -286,12 +271,9 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		return "", fmt.Errorf("failed to read CA secret reference from %s %s: %w", issuerKind, issuerName, err)
 	}
 	if !found || secretName == "" {
-		// Not a CA-backed issuer; the platform PKI cannot contribute a CA.
 		return "", nil
 	}
 
-	// Read through the cached client: the cert-manager namespace is part of
-	// the operator's Secret cache.
 	secret := &corev1.Secret{}
 	if err := cli.Get(ctx, types.NamespacedName{
 		Name:      secretName,
@@ -300,8 +282,7 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		if k8serr.IsNotFound(err) {
 			return "", nil
 		}
-		// NotFound is a legitimate skip; any other read error requeues rather
-		// than silently shrinking the bundle.
+		// NotFound is a legitimate skip; other errors requeue rather than shrink the bundle.
 		return "", fmt.Errorf("failed to read the platform issuer CA Secret %s/%s: %w",
 			secretNamespace, secretName, err)
 	}
@@ -316,9 +297,8 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 	return "", nil
 }
 
-// backendTLSAllowedNamespaces returns the namespaces an artifact may live in:
-// gateway and application namespaces — matching the listener's allowedRoutes
-// and the operator's cache.
+// Gateway and application namespaces only, matching the listener's
+// allowedRoutes and the operator's cache.
 func backendTLSAllowedNamespaces() map[string]bool {
 	return map[string]bool{
 		GetGatewayNamespace():             true,
@@ -326,9 +306,8 @@ func backendTLSAllowedNamespaces() map[string]bool {
 	}
 }
 
-// enumerateBackendTLSTargets lists the Service backends referenced by
-// operator-owned HTTPRoutes (part-of label, allowed namespaces) on the named
-// gateways; foreign routes are excluded.
+// Operator-owned means the part-of label plus allowed namespaces; foreign
+// routes are excluded.
 func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayNames []string) ([]backendTLSTarget, error) {
 	if len(gatewayNames) == 0 {
 		return nil, nil
@@ -354,8 +333,6 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 	backends := make(map[backendKey]*backendTLSTarget)
 
 	for _, route := range routeList.Items {
-		// Only operator-rendered routes in managed namespaces may direct
-		// rendering of backend TLS artifacts.
 		if route.Labels[labels.PlatformPartOf] == "" || !allowedNamespaces[route.Namespace] {
 			continue
 		}
@@ -387,8 +364,6 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 			for _, backendRef := range rule.BackendRefs {
 				ref := backendRef.BackendObjectReference
 
-				// Default backendRef kind is Service; only core Service
-				// backends are eligible for a BackendTLSPolicy.
 				if ref.Kind != nil && string(*ref.Kind) != "Service" {
 					continue
 				}
@@ -400,8 +375,6 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 				if ref.Namespace != nil {
 					namespace = string(*ref.Namespace)
 				}
-				// Artifacts live in the backend's namespace; restrict to
-				// namespaces the operator manages and caches.
 				if !allowedNamespaces[namespace] {
 					continue
 				}
@@ -438,9 +411,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 	return result, nil
 }
 
-// buildBackendTLSCABundleConfigMap builds the per-namespace trust bundle; one
-// ConfigMap is shared by every backend (BackendTLSPolicy requires it in the
-// policy's namespace).
+// One per namespace: BackendTLSPolicy requires the ConfigMap in the policy's
+// own namespace.
 func buildBackendTLSCABundleConfigMap(
 	owner *serviceApi.GatewayConfig,
 	namespace, bundle string,
@@ -465,9 +437,8 @@ func buildBackendTLSCABundleConfigMap(
 	return configMap, nil
 }
 
-// buildBackendTLSPolicies builds the policies for one backend: the validation
-// hostname doubles as SNI and expected SAN (authority-derived SANs never match
-// service-DNS certs).
+// The validation hostname doubles as SNI and expected SAN (authority-derived
+// SANs never match service-DNS certs).
 func buildBackendTLSPolicies(
 	ctx context.Context,
 	cli client.Client,
@@ -504,7 +475,6 @@ func buildBackendTLSPolicies(
 	for _, referencedPort := range backend.Ports {
 		portName, ok := portNames[referencedPort]
 		if !ok {
-			// The route references a port the Service does not expose.
 			continue
 		}
 		policy, err := buildBackendTLSPolicy(owner, backend, portName, bundleConfigMapName, cli.Scheme())
@@ -517,8 +487,6 @@ func buildBackendTLSPolicies(
 	return policies, nil
 }
 
-// buildBackendTLSPolicy builds a single policy: an empty sectionName targets
-// the whole Service, otherwise <service>.<sectionName> pins that port.
 func buildBackendTLSPolicy(
 	owner *serviceApi.GatewayConfig,
 	backend backendTLSTarget,
@@ -532,8 +500,7 @@ func buildBackendTLSPolicy(
 	name := backend.Name
 	var targetSectionName *gwapiv1.SectionName
 	if sectionName != "" {
-		// Service names cannot contain dots, so a per-port policy name can
-		// never collide with another Service's policy.
+		// Service names cannot contain dots, so per-port names never collide.
 		name = backend.Name + "." + sectionName
 		targetSectionName = (*gwapiv1.SectionName)(&sectionName)
 	}
@@ -572,14 +539,12 @@ func buildBackendTLSPolicy(
 	return policy, nil
 }
 
-// pemBlockDelimiters bound a single PEM certificate block.
 const (
 	pemBeginBlock = "-----BEGIN CERTIFICATE-----"
 	pemEndBlock   = "-----END CERTIFICATE-----"
 )
 
-// mergePEM concatenates the certificate blocks of the given bundles in order,
-// dropping duplicate blocks and ignoring bundles without complete blocks.
+// Drops duplicate blocks; bundles without complete blocks are ignored.
 func mergePEM(bundles ...string) string {
 	seen := make(map[string]bool)
 	var merged []string
@@ -597,8 +562,6 @@ func mergePEM(bundles ...string) string {
 	return strings.Join(merged, "")
 }
 
-// splitPEMBlocks splits a PEM bundle into its complete certificate blocks,
-// each normalized to end with a newline.
 func splitPEMBlocks(bundle string) []string {
 	var blocks []string
 	current := make([]string, 0, 2)
