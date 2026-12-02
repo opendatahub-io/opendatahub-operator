@@ -334,6 +334,10 @@ func patternCaptures(patterns []*regexp.Regexp, path, wantCapture string) bool {
 // in the cert-manager namespace, so that namespace must be cached or the
 // cached client cannot read it (review DB-12 on PR #4361).
 func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
+	// Pin the env override end to end: both the cache setup and the CA read
+	// resolve the namespace through DefaultBootstrapConfig, and drift between
+	// them would break the cached read again.
+	t.Setenv("RHAI_CA_SECRET_NAMESPACE", "custom-cert-manager-ns")
 	t.Setenv("CI", "true")
 
 	cli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{

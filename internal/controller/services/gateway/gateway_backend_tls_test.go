@@ -172,13 +172,16 @@ func TestBackendTLSPolicyCRDServed(t *testing.T) {
 
 	// Gateway API v1.3 installs BackendTLSPolicy as v1alpha3 only. The gate
 	// must require v1 specifically, not mere CRD existence: the fake mapper's
-	// scheme stands in for the cluster's discovery surface, so a scheme
-	// without the v1 type expresses a cluster that does not serve v1 even
-	// though the CRD object is present.
+	// scheme stands in for the cluster's discovery surface, so registering
+	// only the v1alpha3 type reproduces that discovery surface.
 	t.Run("v1 not served reports false", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		noV1Scheme := runtime.NewScheme()
 		g.Expect(apiextensionsv1.AddToScheme(noV1Scheme)).To(gomega.Succeed())
+		noV1Scheme.AddKnownTypeWithName(
+			schema.GroupVersionKind{Group: gvk.BackendTLSPolicy.Group, Version: "v1alpha3", Kind: gvk.BackendTLSPolicy.Kind},
+			&unstructured.Unstructured{},
+		)
 		cli, err := fakeclient.New(
 			fakeclient.WithScheme(noV1Scheme),
 			fakeclient.WithObjects(backendTLSCRDWithoutV1()),
