@@ -82,9 +82,8 @@ func gatewayRoute(name, namespace string, gatewayName string, backendNamespace, 
 
 var routeGatewayNamespace = "openshift-ingress"
 
-// backendTLSCRD builds the BackendTLSPolicy CRD object as served: Established
-// with a v1 version that is served. Typed so both direct lookups and the
-// RESTMapper-based cluster.HasCRD helper resolve it on the fake client.
+// backendTLSCRD builds the served BackendTLSPolicy CRD (v1, Established),
+// typed so the RESTMapper-based cluster.HasCRD resolves it on the fake client.
 func backendTLSCRD() *apiextensionsv1.CustomResourceDefinition {
 	return &apiextensionsv1.CustomResourceDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: gvk.BackendTLSPolicyCRDName},
@@ -170,10 +169,9 @@ func TestBackendTLSPolicyCRDServed(t *testing.T) {
 		g.Expect(served).To(gomega.BeFalse())
 	})
 
-	// Gateway API v1.3 installs BackendTLSPolicy as v1alpha3 only. The gate
-	// must require v1 specifically, not mere CRD existence: the fake mapper's
-	// scheme stands in for the cluster's discovery surface, so registering
-	// only the v1alpha3 type reproduces that discovery surface.
+	// Gateway API v1.3 installs BackendTLSPolicy as v1alpha3 only. The fake
+	// mapper's scheme stands in for discovery, so registering only the
+	// v1alpha3 type reproduces that cluster.
 	t.Run("v1 not served reports false", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		noV1Scheme := runtime.NewScheme()
@@ -513,10 +511,9 @@ func TestCreateBackendTLSPolicies(t *testing.T) {
 		g := gomega.NewWithT(t)
 		setClusterType(t, cluster.ClusterTypeKubernetes)
 
-		// Resolve the gateway name for the selected cluster type and drop the
-		// hardcoded parentRef namespace so the route attaches to the XKS
-		// gateway; an unattached route would take the no-backends path and
-		// this subtest would pass vacuously.
+		// Resolve the gateway name for the cluster type and drop the hardcoded
+		// parentRef namespace so the route attaches; an unattached route would
+		// take the no-backends path and pass vacuously.
 		route := gatewayRoute("callback-route", GetGatewayNamespace(), GetDefaultGatewayName(), GetGatewayNamespace(), "kube-auth-proxy", 8443)
 		route.Spec.ParentRefs[0].Namespace = nil
 		cli := setupTestClient().WithObjects(backendTLSCRD(), route).Build()
@@ -670,10 +667,9 @@ func TestCreateBackendTLSPolicies(t *testing.T) {
 	})
 }
 
-// TestBackendTLSArtifactCollection covers the interaction between the backend
-// TLS action and the gateway garbage collector: artifacts the latest reconcile
-// does not render any more must become collectable without waiting for a
-// GatewayConfig generation bump (RHAI-19666).
+// TestBackendTLSArtifactCollection covers the backend TLS action and the
+// garbage collector: artifacts the latest reconcile no longer renders must
+// become collectable without a GatewayConfig generation bump.
 func TestBackendTLSArtifactCollection(t *testing.T) {
 	ctx := context.Background()
 	defaultGateway := GetDefaultGatewayName()
@@ -771,9 +767,9 @@ func TestBackendTLSArtifactCollection(t *testing.T) {
 
 	t.Run("leaves the decision to the default rules when artifacts were preserved", func(t *testing.T) {
 		g := gomega.NewWithT(t)
-		// The service CA ConfigMap carries no usable PEM block, so no trust
-		// bundle can be assembled: the action keeps whatever is already
-		// deployed and must not record a desired set that would collect it.
+		// The service CA ConfigMap carries no usable PEM block, so no bundle
+		// can be assembled: the action keeps what is deployed and records no
+		// desired set that would collect it.
 		setClusterType(t, cluster.ClusterTypeOpenShift)
 
 		route := gatewayRoute("callback-route", GetGatewayNamespace(), defaultGateway, GetGatewayNamespace(), "kube-auth-proxy", 8443)
