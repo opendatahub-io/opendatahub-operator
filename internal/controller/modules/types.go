@@ -213,8 +213,10 @@ type ExtraEnvProvider interface {
 // created — and the module is reported NotReady with the DependenciesNotReady
 // reason instead of failing the whole reconcile. A prerequisite that is
 // installed but not yet usable (for example a CRD that is not Established) is
-// reported Unknown. Handlers with no cross-operator prerequisites simply do not
-// implement this interface.
+// reported Unknown. An already-running module is still rendered, but the
+// prerequisite APIs are omitted only from HelmCharts via a post-renderer.
+// Manifests from a ManifestDir handler are applied unchanged. Handlers with no
+// cross-operator prerequisites simply do not implement this interface.
 type ModulePrerequisite interface {
 	GetRequiredAPIs() []monitor.RequiredAPI
 }

@@ -996,11 +996,13 @@ func (e *modulesEvaluation) writeAggregateCondition(conditions *conditions.Manag
 		// Precedence: use the specific DependenciesNotReady reason only when every
 		// not-ready module is blocked solely on an unmet prerequisite (e.g.
 		// cert-manager), so the cause is visible on the Platform CR aggregate. A
-		// mix of prerequisite-blocked and otherwise-not-ready modules keeps the
-		// generic NotReady reason, with the full list preserved in the message.
+		// mix keeps the generic NotReady reason. The prerequisite subset is
+		// appended so that cause stays visible alongside the full module list.
 		if len(e.dependenciesNotReady) > 0 && len(e.dependenciesNotReady) == len(e.notReady) {
 			reason = status.DependenciesNotReadyReason
 			msg = fmt.Sprintf("Modules waiting on prerequisites: %s", strings.Join(e.dependenciesNotReady, ", "))
+		} else if len(e.dependenciesNotReady) > 0 {
+			msg += fmt.Sprintf("; waiting on prerequisites: %s", strings.Join(e.dependenciesNotReady, ", "))
 		}
 		if len(e.degraded) > 0 {
 			msg += fmt.Sprintf("; degraded: %s", strings.Join(e.degraded, ", "))

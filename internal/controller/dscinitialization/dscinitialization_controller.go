@@ -20,7 +20,6 @@ package dscinitialization
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -465,9 +464,9 @@ func certManagerPrerequisiteCondition(result monitor.CheckResult) DSCInitializat
 	case result.ConditionStatus() == metav1.ConditionUnknown:
 		condStatus = metav1.ConditionUnknown
 		msg = "cert-manager APIs required by the monitoring stack are not ready"
-	case strings.Contains(result.Message, "CRD not found"):
+	case result.Kind == monitor.FailureKindCRDNotFound:
 		msg = certManagerCRDNotReadyMessage
-	case strings.Contains(result.Message, "does not serve version"):
+	case result.Kind == monitor.FailureKindCRDUnservedVersion:
 		msg = certManagerAPIUnservedMessage
 	}
 	if result.Message != "" {

@@ -327,6 +327,9 @@ func TestComputeModulesStatusMixedNotReadyUsesGenericReason(t *testing.T) {
 	if ready.Reason != status.NotReadyReason {
 		t.Fatalf("expected mixed not-ready aggregate reason %q, got %q", status.NotReadyReason, ready.Reason)
 	}
+	if !strings.Contains(ready.Message, "waiting on prerequisites: prereq-module") {
+		t.Fatalf("expected the prerequisite subset in the aggregate message, got %q", ready.Message)
+	}
 }
 
 // TestCheckModulePrerequisitesNoInterface verifies handlers that do not declare
