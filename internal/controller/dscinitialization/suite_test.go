@@ -35,6 +35,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -55,6 +56,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	monitoringmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/monitoring"
 	webhookenvtestutil "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/envtestutil"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
 	"github.com/opendatahub-io/opendatahub-operator/v2/tests/envtestutil"
 
@@ -152,6 +154,9 @@ var _ = BeforeSuite(func() {
 
 	k8sClient = cli
 
+	By("installing cert-manager CRDs (monitoring prerequisite)")
+	installCertManagerCRDs(context.Background())
+
 	By("registering monitoring as a DSCI-configured module")
 	modules.Add(monitoringmodule.NewHandler(), modules.WithConfigSource(modules.ConfigFromDSCI))
 
@@ -191,6 +196,51 @@ var _ = AfterSuite(func() {
 	err := testEnv.Stop()
 	Expect(err).NotTo(HaveOccurred())
 })
+
+// mockCertManagerCRD builds a minimal namespaced cert-manager CRD that envtest
+// can establish, so the monitoring prerequisite check treats cert-manager as
+// available.
+func mockCertManagerCRD(name, plural, singular, kind string) *apiextensionsv1.CustomResourceDefinition {
+	preserveUnknownFields := true
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: "cert-manager.io",
+			Names: apiextensionsv1.CustomResourceDefinitionNames{
+				Plural:   plural,
+				Singular: singular,
+				Kind:     kind,
+			},
+			Scope: apiextensionsv1.NamespaceScoped,
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+				Name:    "v1",
+				Served:  true,
+				Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{
+					OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+						Type:                   "object",
+						XPreserveUnknownFields: &preserveUnknownFields,
+					},
+				},
+			}},
+		},
+	}
+}
+
+func installCertManagerCRDs(ctx context.Context) {
+	GinkgoHelper()
+	crds := []*apiextensionsv1.CustomResourceDefinition{
+		mockCertManagerCRD(gvk.CertManagerIssuerCRDName, "issuers", "issuer", gvk.CertManagerIssuer.Kind),
+		mockCertManagerCRD(gvk.CertManagerCertificateCRDName, "certificates", "certificate", gvk.CertManagerCertificate.Kind),
+	}
+	for _, crd := range crds {
+		err := k8sClient.Create(ctx, crd)
+		if err != nil && !k8serr.IsAlreadyExists(err) {
+			Expect(err).NotTo(HaveOccurred())
+		}
+	}
+	Expect(envtest.WaitForCRDs(cfg, crds, envtest.CRDInstallOptions{MaxTime: timeout})).To(Succeed())
+}
 
 func installMonitoringCRD(ctx context.Context) {
 	GinkgoHelper()
