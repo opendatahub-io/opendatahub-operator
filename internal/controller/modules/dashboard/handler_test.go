@@ -11,7 +11,6 @@ import (
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
-	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
@@ -286,22 +285,8 @@ func TestBuildModuleCR_NilDSCReturnsError(t *testing.T) {
 	g.Expect(err.Error()).Should(ContainSubstring("DSC is nil, cannot build Dashboard CR"))
 }
 
-func TestGetOperatorManifests_MissingWriterIdentity(t *testing.T) {
-	g := NewWithT(t)
-	t.Setenv("OPERATOR_NAMESPACE", "custom-operator")
-	t.Setenv("OPERATOR_SERVICE_ACCOUNT", "")
-	h := dashboard.NewHandler()
-	manifests := h.GetOperatorManifests(&modules.PlatformContext{ChartsBasePath: "/opt/charts"})
-	values, err := manifests.HelmCharts[0].Values(t.Context())
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(values["webhook"]).Should(HaveKeyWithValue("enabled", false))
-	g.Expect(values["webhook"]).ShouldNot(HaveKey("namespacedRBACWriters"))
-}
-
 func TestGetOperatorManifests(t *testing.T) {
 	g := NewWithT(t)
-	t.Setenv("OPERATOR_NAMESPACE", "custom-operator-namespace")
-	t.Setenv("OPERATOR_SERVICE_ACCOUNT", "custom-controller-manager")
 	h := dashboard.NewHandler()
 	platform := &modules.PlatformContext{
 		ApplicationsNamespace: "opendatahub",
@@ -320,15 +305,6 @@ func TestGetOperatorManifests(t *testing.T) {
 	g.Expect(err).ShouldNot(HaveOccurred())
 	g.Expect(vals["namespace"]).Should(Equal("opendatahub"))
 	g.Expect(vals["namePrefix"]).Should(Equal(""))
-	webhookValues, ok := vals["webhook"].(map[string]any)
-	g.Expect(ok).Should(BeTrue(), "webhook values missing")
-	g.Expect(webhookValues).Should(HaveKeyWithValue("enabled", false))
-	g.Expect(webhookValues["namespacedRBACWriters"]).Should(ConsistOf(
-		"system:serviceaccount:custom-operator-namespace:custom-controller-manager",
-	))
-	certManagerValues, ok := webhookValues["certManager"].(map[string]any)
-	g.Expect(ok).Should(BeTrue(), "webhook cert-manager values missing")
-	g.Expect(certManagerValues).Should(HaveKeyWithValue("enabled", true))
 
 	relatedImages, ok := vals["relatedImages"].(map[string]any)
 	g.Expect(ok).Should(BeTrue(), "relatedImages values missing")
@@ -447,12 +423,7 @@ func TestBuildModuleCR_ProjectsDefaultedAIHubNamespace(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Removed, "", operatorv1.Managed, componentApi.DefaultModelRegistriesNamespace)
 
-	u, err := h.BuildModuleCR(
-		context.Background(),
-		nil,
-		dscCtx,
-		newModuleCRConfigWithRelease(cluster.SelfManagedRhoai),
-	)
+	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -474,36 +445,6 @@ func TestBuildModuleCR_ProjectsBothNamespaces(t *testing.T) {
 	spec, _ := u.Object["spec"].(map[string]any)
 	g.Expect(spec["notebooksNamespace"]).Should(Equal("rhods-notebooks"))
 	g.Expect(spec["modelRegistryNamespace"]).Should(Equal("rhoai-model-registries"))
-}
-
-func TestBuildModuleCR_OmitsProtectedNamespaces(t *testing.T) {
-	g := NewWithT(t)
-	t.Setenv("OPERATOR_NAMESPACE", "custom-operator")
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "custom-operator", operatorv1.Managed, "openshift")
-
-	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, dscCtx, nil)
-	g.Expect(err).ShouldNot(HaveOccurred())
-	spec, _ := u.Object["spec"].(map[string]any)
-	g.Expect(spec).ShouldNot(HaveKey("notebooksNamespace"))
-	g.Expect(spec).ShouldNot(HaveKey("modelRegistryNamespace"))
-}
-
-func TestBuildModuleCR_MonitoringNamespace(t *testing.T) {
-	g := NewWithT(t)
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "monitoring", operatorv1.Removed, "")
-	dscCtx.DSCI = &dsciv2.DSCInitialization{}
-	dscCtx.DSCI.Spec.Monitoring.Namespace = "monitoring"
-	dscCtx.DSCI.Spec.ApplicationsNamespace = "applications"
-	h := dashboard.NewHandler()
-
-	u, err := h.BuildModuleCR(t.Context(), nil, dscCtx, nil)
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(u.Object["spec"]).ShouldNot(HaveKey("notebooksNamespace"))
-
-	dscCtx.DSCI.Spec.ApplicationsNamespace = "monitoring"
-	u, err = h.BuildModuleCR(t.Context(), nil, dscCtx, nil)
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(u.Object["spec"]).Should(HaveKeyWithValue("notebooksNamespace", "monitoring"))
 }
 
 func TestBuildModuleCR_NilCfgWithWorkbenchesManaged_DefaultsToODH(t *testing.T) {

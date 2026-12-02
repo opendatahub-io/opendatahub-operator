@@ -3,13 +3,10 @@ package dashboard
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
@@ -31,9 +28,6 @@ const (
 	// initContainerName stages the operator image's manifests on a writable
 	// volume before the read-only manager starts.
 	initContainerName = "stage-manifests"
-
-	operatorNamespaceEnv      = "OPERATOR_NAMESPACE"
-	operatorServiceAccountEnv = "OPERATOR_SERVICE_ACCOUNT"
 )
 
 type handler struct {
@@ -54,7 +48,9 @@ func NewHandler() *handler {
 					// "odh-dashboard-operator". Clear it so the Deployment name matches
 					// ReleaseName for module env injection (deploymentNameFromManifests).
 					"namePrefix": "",
-					"webhook":    webhookValues(),
+					// Disable webhook until chart defaults are updated upstream.
+					// CEL on the CRD enforces the singleton constraint.
+					"webhook": map[string]any{"enabled": false},
 					// Override chart :main tag defaults with empty strings so the
 					// dashboard-operator falls back to digest-pinned params.env defaults.
 					"relatedImages": emptyRelatedImageValues(),
@@ -80,30 +76,6 @@ func NewHandler() *handler {
 			},
 		},
 	}
-}
-
-func webhookValues() map[string]any {
-	// The OpenShift chart and image pins must both include odh-dashboard#10716
-	// before enabling enforcement. Enablement also requires the platform issuer
-	// and the exact operator service account. On xKS, users manage the Dashboard
-	// CR directly, so the platform writer restriction does not apply.
-	values := map[string]any{
-		"enabled":     false,
-		"certManager": map[string]any{"enabled": true},
-	}
-	if writers := namespacedRBACWriterUsernames(); len(writers) != 0 {
-		values["namespacedRBACWriters"] = writers
-	}
-	return values
-}
-
-func namespacedRBACWriterUsernames() []string {
-	namespace := os.Getenv(operatorNamespaceEnv)
-	serviceAccount := os.Getenv(operatorServiceAccountEnv)
-	if namespace == "" || serviceAccount == "" {
-		return nil
-	}
-	return []string{fmt.Sprintf("system:serviceaccount:%s:%s", namespace, serviceAccount)}
 }
 
 func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *modules.DSCContext) {
@@ -135,7 +107,7 @@ func (h *handler) IsEnabled(modules *configApi.PlatformModules) bool {
 // fields from DSCContext and ModuleCRConfig onto the module CR.
 // When dscCtx or dscCtx.DSC is nil, returns an error.
 func (h *handler) BuildModuleCR(
-	ctx context.Context,
+	_ context.Context,
 	_ client.Client,
 	dscCtx *modules.DSCContext,
 	cfg *modules.ModuleCRConfig,
@@ -146,19 +118,11 @@ func (h *handler) BuildModuleCR(
 
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
-	operatorNamespace := os.Getenv(operatorNamespaceEnv)
-	for _, target := range []struct{ field, namespace string }{
-		{"notebooksNamespace", resolveNotebooksNamespace(dscCtx, cfg)},
-		{"modelRegistryNamespace", resolveAIHubNamespace(dscCtx)},
-	} {
-		if target.namespace == "" {
-			continue
-		}
-		if isProtectedNamespace(target.namespace, operatorNamespace, dscCtx) {
-			logf.FromContext(ctx).Info("Skipping protected Dashboard namespace", "field", target.field, "namespace", target.namespace)
-			continue
-		}
-		spec[target.field] = target.namespace
+	if ns := resolveNotebooksNamespace(dscCtx, cfg); ns != "" {
+		spec["notebooksNamespace"] = ns
+	}
+	if ns := resolveAIHubNamespace(dscCtx); ns != "" {
+		spec["modelRegistryNamespace"] = ns
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil && cfg.GatewayConfig.Status.Domain != "" {

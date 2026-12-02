@@ -258,9 +258,9 @@ type ModuleCRConfig struct {
 // module enablement into the Platform CR and construct module CRs.
 // Parallels PlatformContext (platform controller).
 //
-// The DSC controller supplies the DSC and may include DSCI as platform
-// configuration for projection. The DSCI controller supplies DSCI only.
-// ConfigFromDSCI handlers (e.g. monitoring) read DSCI. Handlers that depend on a nil field should no-op
+// The DSC controller populates DSC only. The DSCI controller populates DSCI
+// only. ConfigFromDSC handlers read DSC; ConfigFromDSCI handlers (e.g.
+// monitoring) read DSCI. Handlers that depend on a nil field should no-op
 // (for PopulatePlatformModule) or return an error (for BuildModuleCR).
 type DSCContext struct {
 	// DSC is the DataScienceCluster instance. Nil when called from the DSCI controller.

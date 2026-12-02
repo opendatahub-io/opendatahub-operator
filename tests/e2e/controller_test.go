@@ -192,7 +192,7 @@ var (
 			{
 				// This Dashboard test toggles Workbenches. Run after both
 				// component suites and their cleanups have finished.
-				componentApi.DashboardComponentName: dashboardNamespaceOptInTestSuite,
+				componentApi.DashboardComponentName: dashboardNamespaceProjectionTestSuite,
 			},
 		},
 	}

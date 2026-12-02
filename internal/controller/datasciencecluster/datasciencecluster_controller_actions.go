@@ -371,15 +371,10 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		enabledModules[name] = true
 	}
 
-	dsci, err := cluster.GetDSCI(ctx, rr.Client)
+	appNS, err := cluster.ApplicationNamespace(ctx, rr.Client)
 	if err != nil {
-		return fmt.Errorf("get DSCInitialization for module CRs: %w", err)
+		return fmt.Errorf("failed to resolve application namespace: %w", err)
 	}
-	appNS := cluster.GetRHAIApplicationsNamespace()
-	if appNS == "" {
-		appNS = dsci.Spec.ApplicationsNamespace
-	}
-	dscCtx.DSCI = dsci
 
 	gatewayConfig, err := resources.GetGatewayConfig(ctx, rr.Client)
 	if err != nil {

@@ -3,12 +3,10 @@ package e2e_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -133,9 +131,9 @@ func dashboardTestSuite(t *testing.T) {
 	RunTestCases(t, testCases)
 }
 
-// dashboardNamespaceOptInTestSuite exercises DSC projection and namespace
-// attestation in a separate scenario from the Workbenches suite.
-func dashboardNamespaceOptInTestSuite(t *testing.T) {
+// dashboardNamespaceProjectionTestSuite exercises DSC-owned Dashboard
+// namespace fields after the Workbenches suite and its cleanup have finished.
+func dashboardNamespaceProjectionTestSuite(t *testing.T) {
 	t.Helper()
 	skipUnless(t, Smoke, Tier1)
 
@@ -143,75 +141,46 @@ func dashboardNamespaceOptInTestSuite(t *testing.T) {
 	require.NoError(t, err)
 	tc.SkipIfXKSCluster(t)
 
-	const label = "dashboard.opendatahub.io/allow-namespaced-rbac"
-	const owner = "dashboard.opendatahub.io/namespaced-rbac-managed-by"
 	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
 	dsc := tc.EnsureResourceExists(dscRef)
 	name, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "workbenchNamespace")
 	require.NoError(t, err)
 	require.NotEmpty(t, name, "the DSC must default workbenchNamespace on creation")
-	originalState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
+
+	workbenchesState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
 	require.NoError(t, err)
-
-	require.NotEmpty(t, originalState, "the DSC must specify Workbenches managementState")
-	originalDashboardState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "dashboard", "standard", "managementState")
+	require.NotEmpty(t, workbenchesState, "the DSC must specify Workbenches managementState")
+	dashboardState, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "dashboard", "standard", "managementState")
 	require.NoError(t, err)
-	require.NotEmpty(t, originalDashboardState, "the DSC must specify Dashboard standard managementState")
+	require.NotEmpty(t, dashboardState, "the DSC must specify Dashboard standard managementState")
 
-	namespace := &corev1.Namespace{}
-	namespaceKey := client.ObjectKey{Name: name}
-	err = tc.Client().Get(tc.Context(), namespaceKey, namespace)
-	if k8serr.IsNotFound(err) {
-		namespace.Name = name
-		require.NoError(t, tc.Client().Create(tc.Context(), namespace))
-		t.Cleanup(func() {
-			require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
-		})
-	} else {
-		require.NoError(t, err)
-	}
-	if _, labeled := namespace.Labels[label]; labeled && namespace.Annotations[owner] != "opendatahub-operator" {
-		t.Skip("The configured Workbenches namespace has an administrator-owned opt-in label")
-	}
-
-	setWorkbenchesState := func(state string) {
-		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
-			testf.Transform(`.spec.components.workbenches.managementState = %q`, state),
-		)))
-	}
 	t.Cleanup(func() {
 		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
-			testf.Transform(`.spec.components.workbenches.managementState = %q`, originalState),
-			testf.Transform(`.spec.components.dashboard.standard.managementState = %q`, originalDashboardState),
+			testf.Transform(`.spec.components.workbenches.managementState = %q`, workbenchesState),
+			testf.Transform(`.spec.components.dashboard.standard.managementState = %q`, dashboardState),
 		)))
 	})
 	tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
 		testf.Transform(`.spec.components.dashboard.standard.managementState = "Managed"`),
+		testf.Transform(`.spec.components.workbenches.managementState = "Managed"`),
 	)))
-	nsRef := WithMinimalObject(gvk.Namespace, types.NamespacedName{Name: name})
-	noOptIn := And(jq.Match(`.metadata.labels[%q] == null`, label), jq.Match(`.metadata.annotations[%q] == null`, owner))
-	setWorkbenchesState(string(operatorv1.Removed))
-	tc.EnsureResourceExists(nsRef, WithCondition(noOptIn))
-	setWorkbenchesState(string(operatorv1.Managed))
-	tc.EnsureResourceExists(
-		WithMinimalObject(gvk.Dashboard, types.NamespacedName{Name: componentApi.DashboardInstanceName}),
-		WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, name)),
-	)
 
-	tc.EnsureResourceExists(nsRef, WithCondition(And(
-		jq.Match(`.metadata.labels[%q] == "true"`, label),
-		jq.Match(`.metadata.annotations[%q] == "opendatahub-operator"`, owner),
+	dashboardRef := WithMinimalObject(gvk.Dashboard, tc.NamespacedName)
+	projected := WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, name))
+	tc.EnsureResourceExists(dashboardRef, projected)
+
+	// A writer trusted by Kubernetes can edit the Dashboard CR directly.
+	// Clear the field to exercise drift correction without selecting a new namespace.
+	tc.EventuallyResourcePatched(dashboardRef,
+		WithMutateFunc(testf.TransformPipeline(testf.Transform(`del(.spec.notebooksNamespace)`))),
+		WithCondition(jq.Match(`.spec.notebooksNamespace == null`)),
+	)
+	tc.EnsureResourceExists(dashboardRef, projected)
+
+	tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+		testf.Transform(`.spec.components.workbenches.managementState = "Removed"`),
 	)))
-	notOptedIn := jq.Match(`.metadata.labels[%q] == null`, label)
-	tc.EventuallyResourcePatched(
-		nsRef,
-		WithMutateFunc(testf.TransformPipeline(testf.Transform(`del(.metadata.labels[%q])`, label))),
-		WithCondition(notOptedIn),
-	)
-	tc.EnsureResourceExistsConsistently(nsRef, WithCondition(notOptedIn), WithConsistentlyDuration(5*time.Second))
-
-	setWorkbenchesState(string(operatorv1.Removed))
-	tc.EnsureResourceExists(nsRef, WithCondition(noOptIn))
+	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == null`)))
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR
