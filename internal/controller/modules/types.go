@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -216,6 +217,13 @@ type ExtraEnvProvider interface {
 // implement this interface.
 type ModulePrerequisite interface {
 	GetRequiredAPIs() []monitor.RequiredAPI
+// PreviousDefaultResourcesProvider allows a module handler to declare the
+// resource requirements that earlier releases shipped as defaults for its
+// primary operator container. All handlers embedding BaseHandler satisfy this
+// interface automatically; the migration is only active when
+// ModuleConfig.PreviousDefaultResources is non-empty.
+type PreviousDefaultResourcesProvider interface {
+	GetPreviousDefaultResources() []corev1.ResourceRequirements
 }
 
 // ModuleStatus holds the parsed status from a module CR. It includes the
