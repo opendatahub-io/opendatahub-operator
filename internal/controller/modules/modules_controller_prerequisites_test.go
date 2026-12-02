@@ -4,29 +4,42 @@ package modules
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
 	semver "github.com/blang/semver/v4"
 	engineTypes "github.com/k8s-manifest-kit/engine/pkg/types"
+	operatorv1 "github.com/openshift/api/operator/v1"
 	ofversion "github.com/operator-framework/api/pkg/lib/version"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
+	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	conditionstest "github.com/opendatahub-io/opendatahub-operator/v2/internal/testutil/conditions"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/deploy"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/gc"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/conditions"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/envt"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/mocks"
 )
 
 // prereqModuleStub is a provisioningModuleStub that also declares cross-operator
@@ -187,6 +200,181 @@ func TestProvisionModulesKeepsExistingDeploymentWhenPrerequisiteMissing(t *testi
 	if len(kept) != 1 || kept[0].GetKind() != gvk.Deployment.Kind {
 		t.Fatalf("expected only the Deployment to remain, got %#v", kept)
 	}
+}
+
+// TestExistingDeploymentSurvivesGCWhenPrerequisiteMissing verifies the reason
+// the omit post-renderer exists. A running Deployment is owned by the Platform
+// CR and carries its generation. Bumping that generation makes GC delete the
+// Deployment unless this reconcile renders it again and deploy refreshes the
+// annotation. Cert-manager is absent, so the render keeps the Deployment and
+// drops the Issuer and Certificate.
+func TestExistingDeploymentSurvivesGCWhenPrerequisiteMissing(t *testing.T) {
+	withTestRegistry(t)
+
+	envTest, err := envt.New()
+	if err != nil {
+		t.Fatalf("start envtest: %v", err)
+	}
+	t.Cleanup(func() { _ = envTest.Stop() })
+
+	ctx := context.Background()
+	cli := envTest.Client()
+
+	handler := prereqModuleStub{
+		provisioningModuleStub: provisioningModuleStub{moduleName: testProvisioningModuleName, enabled: true},
+		requiredAPIs:           certManagerRequiredAPIs(),
+		helmCharts:             []types.HelmChartInfo{{}},
+	}
+	DefaultRegistry().Add(handler, WithRunlevel(dag.RL(20)))
+	provision.Add(handler.GetName(), provision.KindModule, dag.RL(20))
+
+	if err := cli.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testApplicationsNamespace}}); err != nil {
+		t.Fatalf("create namespace: %v", err)
+	}
+
+	dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: testDSCIName}}
+	dsci.Spec.ApplicationsNamespace = testApplicationsNamespace
+	if err := cli.Create(ctx, dsci); err != nil {
+		t.Fatalf("create DSCI: %v", err)
+	}
+
+	platform := &configApi.Platform{ObjectMeta: metav1.ObjectMeta{Name: configApi.PlatformInstanceName}}
+	if err := cli.Create(ctx, platform); err != nil {
+		t.Fatalf("create Platform: %v", err)
+	}
+
+	release := common.Release{
+		Name:    common.Platform("Open Data Hub"),
+		Version: ofversion.OperatorVersion{Version: semver.MustParse(testProvisioningVersion)},
+	}
+	existing := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      handler.GetDeploymentName(),
+			Namespace: testApplicationsNamespace,
+			Labels:    map[string]string{labels.PlatformPartOf: labels.Platform},
+			Annotations: map[string]string{
+				annotations.InstanceGeneration: strconv.FormatInt(platform.Generation, 10),
+				annotations.InstanceUID:        string(platform.UID),
+				annotations.PlatformType:       string(release.Name),
+				annotations.PlatformVersion:    release.Version.String(),
+			},
+		},
+		Spec: prerequisiteDeploymentSpec(),
+	}
+	if err := controllerutil.SetControllerReference(platform, existing, envTest.Scheme()); err != nil {
+		t.Fatalf("set owner reference: %v", err)
+	}
+	if err := cli.Create(ctx, existing); err != nil {
+		t.Fatalf("create deployment: %v", err)
+	}
+
+	platform.Spec.Modules.Monitoring.ManagementState = operatorv1.Managed
+	if err := cli.Update(ctx, platform); err != nil {
+		t.Fatalf("bump Platform generation: %v", err)
+	}
+	if platform.Generation < 2 {
+		t.Fatalf("expected Platform generation to bump, got %d", platform.Generation)
+	}
+
+	rr := &types.ReconciliationRequest{
+		Client:     cli,
+		Instance:   platform,
+		Release:    release,
+		Conditions: conditionstest.NewManager(platform, status.ConditionTypeModulesReady),
+		Controller: mocks.NewMockController(func(m *mocks.MockController) {
+			m.On("Owns", gvk.Deployment).Return(true)
+			m.On("GetDiscoveryClient").Return(envTest.DiscoveryClient())
+			m.On("GetDynamicClient").Return(envTest.DynamicClient())
+		}),
+	}
+
+	if err := provisionModules(ctx, rr); err != nil {
+		t.Fatalf("provision modules: %v", err)
+	}
+	if len(rr.HelmCharts) != 1 || len(rr.HelmCharts[0].PostRenderers) != 1 {
+		t.Fatalf("expected the omit post-renderer on the existing chart, got %#v", rr.HelmCharts)
+	}
+
+	kept, err := rr.HelmCharts[0].PostRenderers[0](ctx, []unstructured.Unstructured{
+		prerequisiteAPIObject(gvk.CertManagerIssuer, "odh-observability-selfsigned"),
+		prerequisiteDeploymentObject(handler.GetDeploymentName()),
+		prerequisiteAPIObject(gvk.CertManagerCertificate, "odh-observability-webhook-cert"),
+	})
+	if err != nil {
+		t.Fatalf("post-renderer: %v", err)
+	}
+	if len(kept) != 1 || kept[0].GetKind() != gvk.Deployment.Kind {
+		t.Fatalf("expected only the Deployment to be deployed, got %#v", kept)
+	}
+
+	// Helm render sets Generated when it produces objects. GC returns
+	// immediately when it is false, which would hide a stale annotation.
+	rr.Resources = kept
+	rr.Generated = true
+
+	if err := deploy.NewAction()(ctx, rr); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	if err := gc.NewAction(
+		gc.InNamespace(testApplicationsNamespace),
+		gc.WithTypePredicate(func(request *types.ReconciliationRequest, objGVK schema.GroupVersionKind) (bool, error) {
+			return request.Controller.Owns(objGVK), nil
+		}),
+	)(ctx, rr); err != nil {
+		t.Fatalf("gc: %v", err)
+	}
+
+	got := &appsv1.Deployment{}
+	if err := cli.Get(ctx, client.ObjectKeyFromObject(existing), got); err != nil {
+		t.Fatalf("GC collected the deployment while cert-manager is missing: %v", err)
+	}
+	if got.DeletionTimestamp != nil {
+		t.Fatal("deployment is terminating")
+	}
+	wantGeneration := strconv.FormatInt(platform.Generation, 10)
+	if got.Annotations[annotations.InstanceGeneration] != wantGeneration {
+		t.Fatalf("generation annotation = %q, want refreshed value %q", got.Annotations[annotations.InstanceGeneration], wantGeneration)
+	}
+}
+
+func prerequisiteDeploymentSpec() appsv1.DeploymentSpec {
+	return appsv1.DeploymentSpec{
+		Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "test"}},
+		Template: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "test"}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name:  "manager",
+				Image: "example.com/manager:latest",
+			}}},
+		},
+	}
+}
+
+func prerequisiteDeploymentObject(name string) unstructured.Unstructured {
+	obj := unstructured.Unstructured{}
+	obj.SetGroupVersionKind(gvk.Deployment)
+	obj.SetNamespace(testApplicationsNamespace)
+	obj.SetName(name)
+	obj.Object["spec"] = map[string]any{
+		"selector": map[string]any{"matchLabels": map[string]any{"app": "test"}},
+		"template": map[string]any{
+			"metadata": map[string]any{"labels": map[string]any{"app": "test"}},
+			"spec": map[string]any{
+				"containers": []any{map[string]any{
+					"name":  "manager",
+					"image": "example.com/manager:latest",
+				}},
+			},
+		},
+	}
+	return obj
+}
+
+func prerequisiteAPIObject(kind schema.GroupVersionKind, name string) unstructured.Unstructured {
+	obj := unstructured.Unstructured{}
+	obj.SetGroupVersionKind(kind)
+	obj.SetName(name)
+	return obj
 }
 
 // TestProvisionModulesProvisionsModuleWhenPrerequisiteMet verifies that once the

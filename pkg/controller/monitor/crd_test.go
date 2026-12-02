@@ -143,6 +143,23 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			expectedStatus: metav1.ConditionTrue,
 		},
 		{
+			name: "missing CRD outranks an unserved version",
+			objects: []client.Object{newTestCRD(testOtherRequiredCRDName,
+				[]apiextensionsv1.CustomResourceDefinitionCondition{crdCondition(apiextensionsv1.Established, apiextensionsv1.ConditionTrue)},
+				servedVersion("v1alpha1", true),
+			)},
+			apis: []monitor.RequiredAPI{
+				{CRDName: testOtherRequiredCRDName, GVK: testOtherRequiredGVK},
+				{CRDName: testRequiredCRDName, GVK: testRequiredGVK},
+			},
+			expectedStatus: metav1.ConditionFalse,
+			expectedKind:   monitor.FailureKindCRDNotFound,
+			expectedMsgContains: []string{
+				testOtherRequiredCRDName + ": CRD does not serve version v1",
+				testRequiredCRDName + ": CRD not found",
+			},
+		},
+		{
 			name: "failure and indeterminate together report False with both findings",
 			objects: []client.Object{newTestCRD(testOtherRequiredCRDName,
 				nil,
