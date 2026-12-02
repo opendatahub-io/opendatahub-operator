@@ -1,6 +1,7 @@
 package v3_test
 
 import (
+	"context"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -162,6 +163,14 @@ func TestDefaultDSCFromSampleAdmittedByAPIServer(t *testing.T) {
 		"defaulting must preserve the explicit AIHub.instancesNamespace from the sample")
 	g.Expect(fetched.Spec.Components.Kserve.NIM.ManagementState).To(Equal(operatorv1.Managed),
 		"Kserve.NIM should remain Managed (the sample sets it, and the webhook only defaults it when empty)")
+
+	validateDCHSampleConfiguration(t, ctx, env.Client(), fetched)
+}
+
+func validateDCHSampleConfiguration(t *testing.T, ctx context.Context, cli client.Client, fetched *dscApi.DataScienceCluster) {
+	t.Helper()
+	g := NewWithT(t)
+
 	// The schema supplies the namespace even while DCH is Removed. The
 	// webhook only fills empty namespaces when Managed, so this also proves
 	// that the distribution-specific API default is present in the CRD.
@@ -176,21 +185,21 @@ func TestDefaultDSCFromSampleAdmittedByAPIServer(t *testing.T) {
 	dch.ManagementState = operatorv1.Managed
 	dch.Gateway = expectedGateway
 	dch.TokenReviewAudiences = []string{"https://issuer.example"}
-	g.Expect(env.Client().Patch(ctx, fetched, client.MergeFrom(before))).To(Succeed())
+	g.Expect(cli.Patch(ctx, fetched, client.MergeFrom(before))).To(Succeed())
 	updated := &dscApi.DataScienceCluster{}
-	g.Expect(env.Client().Get(ctx, client.ObjectKeyFromObject(fetched), updated)).To(Succeed())
+	g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(fetched), updated)).To(Succeed())
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(componentApi.DefaultDataConnectHubNamespace))
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(expectedGateway))
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal([]string{"https://issuer.example"}))
 	invalid := updated.DeepCopy()
 	invalid.Spec.Components.Data.DataConnectHub.Namespace = "other-dch-infra"
-	err = env.Client().Update(ctx, invalid)
+	err := cli.Update(ctx, invalid)
 	g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "CEL must reject a DCH namespace change while Managed: %v", err)
 	g.Expect(err.Error()).To(ContainSubstring("DCH namespace is immutable while Managed"))
 	invalid = updated.DeepCopy()
 	invalid.Spec.Components.Data.DataConnectHub.Gateway.Namespace = ""
-	g.Expect(env.Client().Update(ctx, invalid)).NotTo(Succeed(), "DCH Gateway namespace must not be empty")
+	g.Expect(cli.Update(ctx, invalid)).NotTo(Succeed(), "DCH Gateway namespace must not be empty")
 	for _, whitespace := range []string{" ", "\t\n", "\u00a0", "\u3000"} {
 		for _, field := range []string{"gateway name", "gateway namespace", "audience"} {
 			invalid := updated.DeepCopy()
@@ -203,7 +212,7 @@ func TestDefaultDSCFromSampleAdmittedByAPIServer(t *testing.T) {
 			case "audience":
 				dch.TokenReviewAudiences = []string{whitespace}
 			}
-			err := env.Client().Update(ctx, invalid)
+			err := cli.Update(ctx, invalid)
 			g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "v3 must reject blank %s %q: %v", field, whitespace, err)
 		}
 	}
@@ -222,12 +231,12 @@ func TestDefaultDSCFromSampleAdmittedByAPIServer(t *testing.T) {
 		dch := &updated.Spec.Components.Data.DataConnectHub
 		dch.ManagementState = transition.state
 		dch.Namespace = transition.namespace
-		g.Expect(env.Client().Update(ctx, updated)).To(Succeed(), transition.name)
-		g.Expect(env.Client().Get(ctx, client.ObjectKeyFromObject(updated), updated)).To(Succeed())
+		g.Expect(cli.Update(ctx, updated)).To(Succeed(), transition.name)
+		g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(updated), updated)).To(Succeed())
 		g.Expect(updated.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(transition.namespace))
 	}
 	invalid = updated.DeepCopy()
 	invalid.Spec.Components.Data.DataConnectHub.Namespace = ""
-	err = env.Client().Update(ctx, invalid)
+	err = cli.Update(ctx, invalid)
 	g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "clearing a Managed override must not relocate DCH to the default: %v", err)
 }

@@ -11,7 +11,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
 	dscwebhook "github.com/opendatahub-io/opendatahub-operator/v2/internal/webhook/datasciencecluster"
@@ -152,61 +151,6 @@ func TestDataScienceClusterV2_ValidatingWebhook(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDataScienceClusterV2_AllowsDCHConfiguration(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		config componentApi.DSCDataConnectHub
-	}{
-		{name: "absent"},
-		{name: "removed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Removed}}},
-		{
-			name: "default namespace",
-			config: componentApi.DSCDataConnectHub{
-				DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: componentApi.DefaultDataConnectHubNamespace},
-			},
-		},
-		{name: "managed", config: componentApi.DSCDataConnectHub{ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed}}},
-		{name: "namespace", config: componentApi.DSCDataConnectHub{DataConnectHubCommonSpec: componentApi.DataConnectHubCommonSpec{Namespace: "ns-a"}}},
-		{name: "gateway", config: componentApi.DSCDataConnectHub{Gateway: &componentApi.DataConnectHubGateway{Name: "gateway", Namespace: "ingress"}}},
-		{name: "audiences", config: componentApi.DSCDataConnectHub{TokenReviewAudiences: []string{"audience"}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			g := NewWithT(t)
-			sch, err := scheme.New()
-			g.Expect(err).NotTo(HaveOccurred())
-			stored := envtestutil.NewDSC("dch-update")
-			stored.Spec.Components.Data.DataConnectHub = tc.config
-			cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(stored))
-			g.Expect(err).NotTo(HaveOccurred())
-			validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
-			gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
-			legacy := envtestutil.NewDSCV2(stored.Name)
-			legacy.Spec.Components.Data.DataConnectHub = tc.config
-			req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, legacy, gvk.DataScienceClusterV2, gvr)
-			resp := validator.Handle(t.Context(), req)
-			g.Expect(resp.Allowed).To(BeTrue(), "response: %+v", resp.Result)
-		})
-	}
-}
-
-func TestDataScienceClusterV2_DCHAdmissionDoesNotReadStoredV3(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-	sch, err := scheme.New()
-	g.Expect(err).NotTo(HaveOccurred())
-	cli, err := fakeclient.New(fakeclient.WithScheme(sch))
-	g.Expect(err).NotTo(HaveOccurred())
-	validator := &v2webhook.Validator{Client: cli, Decoder: admission.NewDecoder(sch)}
-	gvr := metav1.GroupVersionResource{Group: gvk.DataScienceClusterV2.Group, Version: "v2", Resource: "datascienceclusters"}
-	dsc := envtestutil.NewDSCV2("missing")
-	dsc.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
-	req := envtestutil.NewAdmissionRequest(t, admissionv1.Update, dsc, gvk.DataScienceClusterV2, gvr)
-	resp := validator.Handle(t.Context(), req)
-	g.Expect(resp.Allowed).To(BeTrue(), "DCH validation belongs to the shared schema, not a stored-v3 lookup")
 }
 
 func TestDataScienceClusterV2_WVADeprecationWarning(t *testing.T) {

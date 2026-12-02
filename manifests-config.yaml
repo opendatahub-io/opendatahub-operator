@@ -183,10 +183,9 @@ componentCharts:
       ref: main@24e0bb8b1d543a7111cfbc0b91ad4535a543334e
       sourcePath: config/chart
     rhoai:
-      # Temporary Feast #61 CI input until the downstream source/image sync lands.
-      # Replace with the accepted downstream branch/SHA and matching image before merge.
-      repo: opendatahub-io/feast-module-operator
-      ref: HEAD@db95c80324495b540ced75ecfc919f6630752db6
+      # Refresh DCH source/image pins in a follow-up after downstream sync.
+      repo: red-hat-data-services/feast-module-operator
+      ref: rhoai-3.7-ea.1@b65225dff5a06135bd21ad3dcae4325c4076fa64
       sourcePath: config/chart
   databaseservice:
     odh:
@@ -393,10 +392,8 @@ imageOverrides:
       # Published multi-architecture image for the merged Feast chart revision.
       digest: "sha256:a0c6e82b885a0fbb5810089588fc8bcc4171b6a3088b4d8aaa0a1b570a13d5b6"
     rhoai:
-      # Temporary CI image; replace with the matching accepted downstream artifact.
-      base: "quay.io/opendatahub/odh-feast-module-operator"
-      digest: "sha256:0e6bb7779bebda4613af522fdbed4f7d3b83d18963053659908632cd98694d5b"
-      pinned: true
+      base: "quay.io/rhoai/odh-feast-module-operator-rhel9"
+      digest: "sha256:fb1d7ec1c6027eac0c65bf499124e1a3fe785a26f3da424199588f4e24edef65"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_OPERATOR_IMAGE:
     component: mcplifecycleoperator
     source: "csv"

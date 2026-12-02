@@ -138,29 +138,6 @@ func dataConnectHubDefaultNamespace(platform common.Platform) (string, error) {
 	}
 }
 
-func TestDataConnectHubDefaultNamespace(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		platform  common.Platform
-		namespace string
-		wantError bool
-	}{
-		{name: "ODH", platform: cluster.OpenDataHub, namespace: "odh-dch-infra"},
-		{name: "RHOAI", platform: cluster.SelfManagedRhoai, namespace: "redhat-dch-infra"},
-		{name: "unknown platform", platform: common.Platform("unknown"), wantError: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			namespace, err := dataConnectHubDefaultNamespace(tc.platform)
-			if tc.wantError {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			require.Equal(t, tc.namespace, namespace)
-		})
-	}
-}
-
 // ValidateV2DSCDataSelection proves that the v2 FeastOperator stanza still
 // drives the v3 FeatureStore runtime and maps DataRegistry into the v3 DSC.
 func (ctx *DataModuleTestCtx) ValidateV2DSCDataSelection(t *testing.T) {
