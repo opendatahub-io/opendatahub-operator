@@ -37,6 +37,7 @@ import (
 	"time"
 
 	oauthv1 "github.com/openshift/api/oauth/v1"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -48,6 +49,7 @@ import (
 
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
 )
@@ -316,16 +318,26 @@ func oauthClientBaselineEntries(oauthClient *oauthv1.OAuthClient) map[string]str
 	}
 }
 
-// credentialsSecretBaselineEntries renders the credentials Secret's values as
-// per-key SHA-256 digests, plus its full sorted key-name set (names only,
-// never values) so the PostUpgrade key-set comparison checks against what
-// was captured rather than a hardcoded list. The caller must ensure the
-// secret was fetched and carries the expected keys; only digests and key
-// names are returned, never values.
+// credentialsSecretBaselineEntries renders the kube-auth-proxy credentials
+// Secret as baseline entries: EVERY key's value as a SHA-256 digest —
+// required and extra keys alike, so the rotation of an extra key cannot
+// hide behind the required-key set — plus the sorted key-name list the
+// key-set comparison uses. The required keys are always digested, even
+// when absent at capture (empty value), so the completeness schema
+// derived from an empty Secret keeps requiring them; the PreUpgrade test
+// asserts the required keys are present and non-empty beforehand, so a
+// captured empty digest means something already failed loudly. Digests
+// only; raw values never enter the baseline or failure messages.
 func credentialsSecretBaselineEntries(credentialsSecret *corev1.Secret) map[string]string {
-	entries := make(map[string]string, len(upgradeCredentialsSecretKeys)+1)
+	entries := make(map[string]string, len(credentialsSecret.Data)+1)
+	for key, value := range credentialsSecret.Data {
+		entries[baselineKeyPrefixCredsSecret+key+"Digest"] = sha256Hex(string(value))
+	}
 	for _, key := range upgradeCredentialsSecretKeys {
-		entries[baselineKeyPrefixCredsSecret+key+"Digest"] = sha256Hex(string(credentialsSecret.Data[key]))
+		entryKey := baselineKeyPrefixCredsSecret + key + "Digest"
+		if _, captured := entries[entryKey]; !captured {
+			entries[entryKey] = sha256Hex("")
+		}
 	}
 	entries[baselineKeyPrefixCredsSecret+"keyNames"] = strings.Join(secretKeyNames(credentialsSecret.Data), ",")
 	return entries
@@ -439,27 +451,41 @@ func authProxyContainer(deployment *appsv1.Deployment) *corev1.Container {
 	return nil
 }
 
+// authProviderIsOIDC reads the kube-auth-proxy provider mode from the
+// Deployment's container args, distinguishing a failed read from a
+// successful one. Skip decisions must retry on error: a transient read
+// failure on a BYOIDC cluster must not read as integrated-OAuth and send
+// the probe down the wrong path.
+func authProviderIsOIDC(ctx context.Context, c client.Client) (bool, error) {
+	deployment := &appsv1.Deployment{}
+	if err := c.Get(ctx, types.NamespacedName{Name: upgradeAuthProxyName, Namespace: upgradeAuthNamespace}, deployment); err != nil {
+		return false, fmt.Errorf("get Deployment %s/%s: %w", upgradeAuthNamespace, upgradeAuthProxyName, err)
+	}
+	container := authProxyContainer(deployment)
+	if container == nil {
+		return false, fmt.Errorf("Deployment %s/%s has no %s container", upgradeAuthNamespace, upgradeAuthProxyName, upgradeAuthProxyName)
+	}
+	return slices.Contains(container.Args, "--provider=oidc"), nil
+}
+
 // clusterAuthUsesOIDC reports whether the platform auth stack runs in
 // external-OIDC mode: the kube-auth-proxy container carries the
 // --provider=oidc arg. It backs the OAuthClient test's OIDC skip; on
 // integrated-OAuth clusters the proxy runs --provider=openshift and the
-// OAuthClient must exist. Probe failures are logged and treated as
-// not-OIDC — the safe direction: the caller's OAuthClient Get then fails
-// loudly instead of silently passing.
+// OAuthClient must exist. Read failures are logged and treated as
+// not-OIDC — the safe direction for that caller, whose subsequent
+// OAuthClient Get then fails loudly instead of silently passing. Callers
+// that branch on the mode to skip work (rather than to keep asserting)
+// must use authProviderIsOIDC with retries instead.
 func clusterAuthUsesOIDC(t *testing.T, ctx context.Context, c client.Client) bool {
 	t.Helper()
 
-	deployment := &appsv1.Deployment{}
-	if err := c.Get(ctx, types.NamespacedName{Name: upgradeAuthProxyName, Namespace: upgradeAuthNamespace}, deployment); err != nil {
-		t.Logf("OIDC probe: get Deployment %s/%s failed: %v", upgradeAuthNamespace, upgradeAuthProxyName, err)
+	usesOIDC, err := authProviderIsOIDC(ctx, c)
+	if err != nil {
+		t.Logf("OIDC probe: %v", err)
 		return false
 	}
-	container := authProxyContainer(deployment)
-	if container == nil {
-		t.Logf("OIDC probe: Deployment %s/%s has no %s container", upgradeAuthNamespace, upgradeAuthProxyName, upgradeAuthProxyName)
-		return false
-	}
-	return slices.Contains(container.Args, "--provider=oidc")
+	return usesOIDC
 }
 
 // TestPreUpgradeGatewayConfigExists verifies that the GatewayConfig driving
@@ -931,6 +957,26 @@ func TestCredentialsSecretBaselineEntriesKeyNames(t *testing.T) {
 	require.Equal(t,
 		strings.Join(secretKeyNames(secret.Data), ","),
 		entries[baselineKeyPrefixCredsSecret+"keyNames"])
+	// Every key's value is digested — extras included, so an extra key's
+	// rotation cannot hide behind the required-key set.
+	for key, value := range secret.Data {
+		require.Equal(t, sha256Hex(string(value)),
+			entries[baselineKeyPrefixCredsSecret+key+"Digest"],
+			"key %q must be digest-captured", key)
+	}
+	require.Len(t, entries, len(secret.Data)+1,
+		"one digest per key plus the key-name list, nothing else")
+
+	// The required keys are digested even when absent at capture, so the
+	// completeness schema derived from an empty Secret keeps requiring
+	// them — an absent required key digests the empty string and any
+	// post-upgrade materialization then fails loudly.
+	empty := credentialsSecretBaselineEntries(&corev1.Secret{})
+	for _, key := range upgradeCredentialsSecretKeys {
+		require.Equal(t, sha256Hex(""), empty[baselineKeyPrefixCredsSecret+key+"Digest"],
+			"required key %q must always produce a digest entry", key)
+	}
+	require.Empty(t, empty[baselineKeyPrefixCredsSecret+"keyNames"])
 }
 
 // PostUpgrade phase: the seven preservation tests. Each loads the baseline
@@ -962,13 +1008,17 @@ func requirePostUpgradeBaseline(t *testing.T, ctx context.Context, c client.Clie
 // requireBaselineEntry returns baseline[key], hard-failing when the entry is
 // absent: a PostUpgrade comparison must never silently skip a subject whose
 // baseline entry is missing — an incomplete PreUpgrade capture is a failure,
-// not a pass.
+// not a pass. The guidance deliberately avoids telling the operator to
+// re-run the PreUpgrade phase: on the already-upgraded cluster that would
+// overwrite the original baseline, so the only sound recovery is
+// restarting the qualification from the pre-upgrade state.
 func requireBaselineEntry(t *testing.T, baseline map[string]string, key string) string {
 	t.Helper()
 	value, exists := baseline[key]
 	require.True(t, exists,
 		"baseline entry %q is missing from ConfigMap %s/%s: the PreUpgrade capture is incomplete; "+
-			"re-run the full PreUpgrade phase before the PostUpgrade phase",
+			"restart the upgrade qualification from the pre-upgrade state (re-running PreUpgrade now "+
+			"would overwrite the original baseline on the already-upgraded cluster)",
 		key, upgradeBaselineNamespace, upgradeBaselineCMName)
 	return value
 }
@@ -1074,15 +1124,19 @@ var gatewayConfigJSONBaselineKeys = map[string]struct{}{
 // *testing.T) is what lets the unit tests below pin the failure branches
 // through failureRecorder without a cluster.
 func requireSettingsEntriesPreserved(t require.TestingT, resource string, baseline, current map[string]string) {
+	markerKeys, err := gatewayConfigMarkerEncodedKeys()
+	require.NoError(t, err, "should derive the GatewayConfig marker-encoded keys")
 	for key, baselineValue := range baseline {
 		if _, isJSON := gatewayConfigJSONBaselineKeys[key]; isJSON {
 			requireJSONSettingPreserved(t, resource, key, baselineValue, current[key])
 			continue
 		}
-		if baselineValue == baselineUnset {
+		if _, isMarkerKey := markerKeys[key]; baselineValue == baselineUnset && isMarkerKey {
 			// The field was nil at capture: the upgrade introducing a
 			// value for it is allowed (the newly-introduced-field
-			// allowance above), so any current value passes.
+			// allowance above), so any current value passes. Only
+			// marker-encoded keys earn this skip — see
+			// gatewayConfigMarkerEncodedKeys.
 			continue
 		}
 		currentValue, exists := current[key]
@@ -1090,6 +1144,29 @@ func requireSettingsEntriesPreserved(t require.TestingT, resource string, baseli
 		require.Equal(t, baselineValue, currentValue,
 			"%s setting %q changed after the upgrade", resource, key)
 	}
+}
+
+// gatewayConfigMarkerEncodedKeys returns the GatewayConfig baseline keys
+// whose encoders emit baselineUnset for an absent field. The set is
+// derived by rendering an all-absent GatewayConfig, so a newly added
+// optional field joins it automatically instead of relying on a
+// hand-maintained list that a schema change could silently desync. Only
+// these keys honor the unset-marker skip in requireSettingsEntriesPreserved:
+// a raw-string field (e.g. providerCASecretName) whose value happens to
+// equal the marker — a CA Secret literally named "unset" — must compare
+// exactly, or a changed value would silently pass.
+func gatewayConfigMarkerEncodedKeys() (map[string]struct{}, error) {
+	entries, err := gatewayConfigBaselineEntries(&serviceApi.GatewayConfig{})
+	if err != nil {
+		return nil, fmt.Errorf("render all-absent GatewayConfig baseline: %w", err)
+	}
+	markerKeys := make(map[string]struct{}, len(entries))
+	for key, value := range entries {
+		if value == baselineUnset {
+			markerKeys[key] = struct{}{}
+		}
+	}
+	return markerKeys, nil
 }
 
 // settingsComparisonFails reports whether requireSettingsEntriesPreserved
@@ -1150,6 +1227,14 @@ func TestRequireSettingsEntriesPreserved(t *testing.T) {
 			baseline: map[string]string{"gatewayconfig.oidc": `{"issuer":"https://sso.example.com"}`},
 			current:  map[string]string{"gatewayconfig.oidc": `{"issuer":"https://sso.example.com","newField":true}`},
 		},
+		{
+			// providerCASecretName is captured as the raw string with no
+			// absence encoding, so a CA Secret literally named "unset" must
+			// still compare exactly — only marker-encoded keys may skip.
+			name:     "raw-string field whose value collides with the unset marker compares exactly when unchanged",
+			baseline: map[string]string{"gatewayconfig.providerCASecretName": baselineUnset},
+			current:  map[string]string{"gatewayconfig.providerCASecretName": baselineUnset},
+		},
 	}
 
 	for _, tt := range passCases {
@@ -1187,6 +1272,13 @@ func TestRequireSettingsEntriesPreserved(t *testing.T) {
 			name:     "nested JSON scalar setting changed",
 			baseline: map[string]string{"gatewayconfig.oidc": `{"issuer":"https://old.example.com"}`},
 			current:  map[string]string{"gatewayconfig.oidc": `{"issuer":"https://new.example.com"}`},
+		},
+		{
+			// The mirror of the pass case above: a CA Secret named "unset"
+			// changing to another secret must fail, not silently skip.
+			name:     "raw-string field whose value collides with the unset marker fails when changed",
+			baseline: map[string]string{"gatewayconfig.providerCASecretName": baselineUnset},
+			current:  map[string]string{"gatewayconfig.providerCASecretName": "other-ca"},
 		},
 	}
 
@@ -1343,13 +1435,24 @@ func TestPostUpgradeOAuthRedirectContinuity(t *testing.T) {
 	ctx := tc.Context()
 	baseline := requirePostUpgradeBaseline(t, ctx, tc.Client())
 
+	// Determine the provider mode with retries: a transient Deployment read
+	// must not read as integrated-OAuth and send a BYOIDC cluster down the
+	// probe path — the read error surfaces instead.
+	var usesOIDC bool
+	g := NewWithT(t)
+	g.Eventually(func(g Gomega) {
+		mode, err := authProviderIsOIDC(ctx, tc.Client())
+		g.Expect(err).NotTo(HaveOccurred(), "reading the kube-auth-proxy provider mode")
+		usesOIDC = mode
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
+
 	// On BYOIDC clusters the redirect targets the external identity
 	// provider, not the integrated OpenShift OAuth server, so the probe
 	// cannot assert on oauth/authorize. The skip is licensed only by a
 	// recorded absence, mirroring TestPostUpgradeOAuthClientRegistration
 	// Preserved: a provider switch from OpenShift OAuth to oidc during the
 	// upgrade is a default-ingress auth regression, not a skip.
-	if clusterAuthUsesOIDC(t, ctx, tc.Client()) {
+	if usesOIDC {
 		_, absentAtCapture := baseline[baselineKeyOAuthOIDCAbsent]
 		require.True(t, absentAtCapture,
 			"kube-auth-proxy runs --provider=oidc after the upgrade but the baseline carries an "+
@@ -1371,8 +1474,10 @@ func TestPostUpgradeOAuthRedirectContinuity(t *testing.T) {
 	probeURL := "https://" + hostname + "/"
 
 	probe := oauthProbeClient()
-	var lastErr error
-	require.Eventually(t, func() bool {
+	// EventuallyWithT collects the last attempt's assertion failures, so a
+	// timeout reports the actual probe result — status, Location validation
+	// or transport error — instead of a bare "never became true".
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		// The router or Envoy can briefly serve errors right after the
 		// operator upgrade while backends settle; each attempt gets its own
 		// bounded context so one hung connection cannot stall the probe.
@@ -1380,19 +1485,20 @@ func TestPostUpgradeOAuthRedirectContinuity(t *testing.T) {
 		defer cancel()
 		statusCode, location, err := probeOAuthRedirect(probeCtx, probe, probeURL)
 		if err != nil {
-			lastErr = err
-			return false
+			assert.NoError(ct, err, "probe attempt failed")
+			return
 		}
-		lastErr = oauthRedirectError(statusCode, location)
-		return lastErr == nil
+		assert.NoError(ct, oauthRedirectError(statusCode, location), "redirect validation failed")
 	}, 5*time.Minute, 10*time.Second,
 		"GET %s must redirect to the cluster OAuth server with the platform OAuth client id; "+
-			"the default ingress authentication flow is broken after the upgrade: %v", probeURL, lastErr)
+			"the default ingress authentication flow is broken after the upgrade", probeURL)
 }
 
 // TestPostUpgradeCredentialsSecretKeysPreserved verifies that the
-// kube-auth-proxy credentials Secret still exists with the same key set it
-// carried before the upgrade (client ID, client secret, cookie secret).
+// kube-auth-proxy credentials Secret still exists and that every key
+// captured before the upgrade (client ID, client secret, cookie secret and
+// any extras) is still present: key additions are allowed as introductions,
+// removals fail, and values are digest-compared separately.
 func TestPostUpgradeCredentialsSecretKeysPreserved(t *testing.T) {
 	skipUnlessUpgradePhase(t, PostUpgrade)
 
@@ -1410,19 +1516,28 @@ func TestPostUpgradeCredentialsSecretKeysPreserved(t *testing.T) {
 	// never reach a failure message (CWE-532).
 	currentKeys := secretKeyNames(credentialsSecret.Data)
 
-	// The three required keys must still be captured, and the key set
-	// compares against the names the PreUpgrade phase recorded — so a key
-	// added or dropped by the upgrade registers instead of comparing
-	// against a hardcoded list that would false-fail on an extra key or
-	// miss a dropped one.
+	// The three required keys must still be captured: their digests are
+	// static schema entries, so a baseline without them is an incomplete
+	// capture, not a legitimately smaller secret.
 	for _, key := range upgradeCredentialsSecretKeys {
 		requireBaselineEntry(t, baseline, baselineKeyPrefixCredsSecret+key+"Digest")
 	}
 	capturedKeyNames := requireBaselineEntry(t, baseline, baselineKeyPrefixCredsSecret+"keyNames")
 
-	require.Equal(t, strings.Split(capturedKeyNames, ","), currentKeys,
-		"credentials Secret %s/%s key set changed after the upgrade: current keys %v, captured keys %v",
-		upgradeAuthNamespace, upgradeCredentialsSecretName, currentKeys, capturedKeyNames)
+	// Subset semantics, mirroring the suite's newly-introduced-field
+	// allowance: the upgrade may add keys (captured ⊆ current), but a
+	// captured key that disappeared fails — additions are not rotations,
+	// and the added keys' values are digest-compared separately by
+	// TestPostUpgradeCookieSecretNotRotated.
+	var capturedKeys []string
+	if capturedKeyNames != "" {
+		capturedKeys = strings.Split(capturedKeyNames, ",")
+	}
+	for _, captured := range capturedKeys {
+		require.Contains(t, currentKeys, captured,
+			"credentials Secret %s/%s key %q was removed after the upgrade: current keys %v, captured keys %v",
+			upgradeAuthNamespace, upgradeCredentialsSecretName, captured, currentKeys, capturedKeys)
+	}
 }
 
 // TestPostUpgradeCookieSecretNotRotated verifies that the credentials
@@ -1443,17 +1558,25 @@ func TestPostUpgradeCookieSecretNotRotated(t *testing.T) {
 	require.NoError(t, tc.Client().Get(ctx, secretKey, credentialsSecret),
 		"credentials Secret %s/%s should still exist after the upgrade", upgradeAuthNamespace, upgradeCredentialsSecretName)
 
+	// Iterate the BASELINE digest entries, not the current rendering: a key
+	// the upgrade introduced has no baseline entry (allowed), while every
+	// captured key — required or extra — must keep its digest. A key whose
+	// current digest is missing entirely (removed) also lands here; the
+	// key-set test names removals precisely.
 	currentDigests := credentialsSecretBaselineEntries(credentialsSecret)
 	rotatedKeys := make([]string, 0)
-	for entryKey, currentDigest := range currentDigests {
-		if requireBaselineEntry(t, baseline, entryKey) != currentDigest {
+	for entryKey, baselineDigest := range baseline {
+		if !strings.HasPrefix(entryKey, baselineKeyPrefixCredsSecret) || !strings.HasSuffix(entryKey, "Digest") {
+			continue
+		}
+		if currentDigests[entryKey] != baselineDigest {
 			rotatedKeys = append(rotatedKeys,
 				strings.TrimSuffix(strings.TrimPrefix(entryKey, baselineKeyPrefixCredsSecret), "Digest"))
 		}
 	}
 	slices.Sort(rotatedKeys)
 	require.Empty(t, rotatedKeys,
-		"credentials Secret %s/%s values were rotated during the upgrade "+
+		"credentials Secret %s/%s values were rotated (or a captured key removed) during the upgrade "+
 			"(sha256 digest mismatch; keys affected: %v)",
 		upgradeAuthNamespace, upgradeCredentialsSecretName, rotatedKeys)
 }
@@ -1562,4 +1685,51 @@ func TestPostUpgradeKubeAuthProxyAvailableAfterUpgrade(t *testing.T) {
 			deployment.Status.UpdatedReplicas, deployment.Status.AvailableReplicas,
 			deployment.Status.Replicas, desiredReplicas)
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
+}
+
+// TestAuthProviderIsOIDC pins the provider-mode reader behind the BYOIDC
+// skip decisions: a successful read reports the container's provider flag,
+// while a failed read (missing Deployment, missing container) surfaces as
+// an error callers must retry or fail on — never a silent not-OIDC, which
+// would send a BYOIDC cluster down the integrated-OAuth probe path. No
+// cluster access: reads run against a fake client.
+func TestAuthProviderIsOIDC(t *testing.T) {
+	oidcDeployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: upgradeAuthProxyName, Namespace: upgradeAuthNamespace},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{Name: upgradeAuthProxyName, Args: []string{"--provider=oidc", "--other-flag"}},
+					},
+				},
+			},
+		},
+	}
+	openshiftDeployment := oidcDeployment.DeepCopy()
+	openshiftDeployment.Spec.Template.Spec.Containers[0].Args = []string{"--provider=openshift"}
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(oidcDeployment))
+	require.NoError(t, err)
+	usesOIDC, err := authProviderIsOIDC(t.Context(), cli)
+	require.NoError(t, err)
+	require.True(t, usesOIDC, "the kube-auth-proxy container carries --provider=oidc")
+
+	cli, err = fakeclient.New(fakeclient.WithObjects(openshiftDeployment))
+	require.NoError(t, err)
+	usesOIDC, err = authProviderIsOIDC(t.Context(), cli)
+	require.NoError(t, err)
+	require.False(t, usesOIDC, "the kube-auth-proxy container carries --provider=openshift")
+
+	cli, err = fakeclient.New()
+	require.NoError(t, err)
+	_, err = authProviderIsOIDC(t.Context(), cli)
+	require.Error(t, err, "a missing Deployment must surface as a read error, not a not-OIDC answer")
+
+	noProxyContainer := oidcDeployment.DeepCopy()
+	noProxyContainer.Spec.Template.Spec.Containers[0].Name = "some-other-container"
+	cli, err = fakeclient.New(fakeclient.WithObjects(noProxyContainer))
+	require.NoError(t, err)
+	_, err = authProviderIsOIDC(t.Context(), cli)
+	require.Error(t, err, "a Deployment without the proxy container must surface as a read error")
 }

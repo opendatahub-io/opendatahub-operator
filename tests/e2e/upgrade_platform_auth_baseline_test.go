@@ -59,18 +59,26 @@ const (
 // requireBaselineSchemaVersion fails unless the loaded baseline was captured
 // by this suite's baseline schema: an old baseline (different or missing
 // schema version) must never silently compare against the wrong schema —
-// the documented same-suite-version contract, enforced at load time.
+// the documented same-suite-version contract, enforced at load time. The
+// failure guidance never suggests re-running the PreUpgrade phase against
+// the already-upgraded cluster: that would overwrite the original baseline
+// and void the comparison. The only sound recoveries are re-running this
+// PostUpgrade phase with the suite version that captured the baseline, or
+// restarting the upgrade qualification from the pre-upgrade state.
 func requireBaselineSchemaVersion(t require.TestingT, baseline map[string]string) {
 	version, exists := baseline[baselineKeySchemaVersion]
 	require.True(t, exists,
 		"baseline entry %q is missing from ConfigMap %s/%s: the baseline predates baseline provenance "+
-			"or the PreUpgrade capture is incomplete; re-run the full PreUpgrade phase with the same "+
-			"test-suite version as this PostUpgrade run",
+			"or the PreUpgrade capture is incomplete; re-run this PostUpgrade phase with the test-suite "+
+			"version that captured the baseline, or restart the upgrade qualification from the "+
+			"pre-upgrade state (re-running PreUpgrade now would overwrite the original baseline)",
 		baselineKeySchemaVersion, upgradeBaselineNamespace, upgradeBaselineCMName)
 	require.Equal(t, platformAuthBaselineSchemaVersion, version,
 		"baseline in ConfigMap %s/%s was captured by suite schema version %q but this PostUpgrade run "+
-			"implements %q: the baseline schema and the comparison code can skew; re-run the full PreUpgrade "+
-			"phase with the same test-suite version as this PostUpgrade run",
+			"implements %q: the baseline schema and the comparison code can skew; re-run this PostUpgrade "+
+			"phase with the test-suite version that captured the baseline, or restart the upgrade "+
+			"qualification from the pre-upgrade state (re-running PreUpgrade now would overwrite the "+
+			"original baseline)",
 		upgradeBaselineNamespace, upgradeBaselineCMName, version, platformAuthBaselineSchemaVersion)
 }
 

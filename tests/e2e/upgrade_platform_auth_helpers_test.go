@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 )
 
 // transportTLSArgs is the set of transport-level TLS argument flags whose
@@ -454,9 +456,15 @@ func TestSecretDataDigests(t *testing.T) {
 }
 
 // oauthProbeClient builds the HTTP client for the OAuth continuity probe.
-// TLS verification is skipped — the route certificate is the cluster
-// ingress's, not something the test trusts — and redirects are not followed,
-// so the probe can inspect the redirect's Location header directly.
+// TLS verification is skipped deliberately: the probe asserts the redirect
+// shape (status, authorize path, client id), not the server's identity, and
+// the route certificate is the cluster ingress's own, not something the
+// test trusts — the same posture as the suite's other HTTP probes (see
+// createHTTPClient in gateway_test.go). Loading the cluster ingress CA
+// instead would couple the helper to cluster-specific CA discovery and
+// forfeit the cluster-free unit coverage of the probe's HTTP mechanics.
+// Redirects are not followed, so the probe can inspect the redirect's
+// Location header directly.
 func oauthProbeClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
@@ -489,25 +497,43 @@ func probeOAuthRedirect(ctx context.Context, client *http.Client, url string) (i
 
 // oauthRedirectError reports why a probe response is not the expected
 // integrated-OAuth redirect, or nil when it is: a 3xx redirect whose
-// Location targets the cluster OAuth authorize endpoint with the platform
-// OAuth client id. On external-OIDC clusters the redirect targets the IdP
+// Location is an absolute URL on the cluster OAuth authorize path and
+// carries exactly one client_id equal to the platform OAuth client id.
+// The Location is parsed rather than substring-matched so a
+// client_id=data-science-evil or a duplicate client_id fails; the
+// authority is deliberately not pinned to a derived cluster host because
+// the OAuth server URL is customizable via the cluster OAuth CR. On
+// external-OIDC clusters the redirect targets the identity provider
 // instead; callers skip the probe there rather than relax this check.
 func oauthRedirectError(statusCode int, location string) error {
 	if statusCode < 300 || statusCode > 399 {
 		return fmt.Errorf("expected a 3xx redirect to the cluster OAuth server, got status %d", statusCode)
 	}
-	if !strings.Contains(location, "oauth/authorize") {
+	parsed, err := url.Parse(location)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("redirect Location %q is not an absolute URL", location)
+	}
+	if parsed.Path != "/oauth/authorize" {
 		return fmt.Errorf("redirect Location %q does not target the cluster OAuth authorize endpoint", location)
 	}
-	if !strings.Contains(location, "client_id=data-science") {
-		return fmt.Errorf("redirect Location %q does not carry the platform OAuth client id", location)
+	clientIDs := parsed.Query()["client_id"]
+	if len(clientIDs) != 1 {
+		return fmt.Errorf("redirect Location %q must carry exactly one client_id, got %d", location, len(clientIDs))
+	}
+	if clientIDs[0] != gateway.AuthClientID {
+		return fmt.Errorf("redirect Location carries client_id %q, want the platform OAuth client id %q",
+			clientIDs[0], gateway.AuthClientID)
 	}
 	return nil
 }
 
 // TestOAuthRedirectError pins the redirect validation behind the OAuth
-// continuity probe: only a 3xx redirect to the cluster OAuth authorize
-// endpoint carrying the platform client id passes. No cluster access.
+// continuity probe: only a 3xx redirect whose Location is an absolute URL
+// targeting the cluster OAuth authorize path and carrying exactly one
+// client_id equal to the platform OAuth client id passes. Substring
+// matching would accept client_id=data-science-evil; the authority is
+// deliberately not pinned because the OAuth server URL is customizable
+// via the cluster OAuth CR. No cluster access.
 func TestOAuthRedirectError(t *testing.T) {
 	const oauthLocation = "https://oauth-openshift.apps.example.com/oauth/authorize" +
 		"?approval_prompt=force&client_id=data-science&redirect_uri=https%3A%2F%2Frh-ai.apps.example.com%2Foauth2%2Fcallback"
@@ -541,15 +567,39 @@ func TestOAuthRedirectError(t *testing.T) {
 			wantFails:  true,
 		},
 		{
-			name:       "302 to OAuth without the platform client id",
+			name:       "302 to OAuth with a prefix-similar client id",
+			statusCode: http.StatusFound,
+			location:   "https://oauth-openshift.apps.example.com/oauth/authorize?client_id=data-science-evil",
+			wantFails:  true,
+		},
+		{
+			name:       "302 to OAuth with a different client id",
 			statusCode: http.StatusFound,
 			location:   "https://oauth-openshift.apps.example.com/oauth/authorize?client_id=other",
+			wantFails:  true,
+		},
+		{
+			name:       "302 to OAuth with two client_id values",
+			statusCode: http.StatusFound,
+			location:   "https://oauth-openshift.apps.example.com/oauth/authorize?client_id=data-science&client_id=other",
+			wantFails:  true,
+		},
+		{
+			name:       "302 to a wrong path under a similar host",
+			statusCode: http.StatusFound,
+			location:   "https://oauth-openshift.apps.example.com/oauth2/authorize?client_id=data-science",
 			wantFails:  true,
 		},
 		{
 			name:       "302 without a Location header",
 			statusCode: http.StatusFound,
 			location:   "",
+			wantFails:  true,
+		},
+		{
+			name:       "302 with a relative Location",
+			statusCode: http.StatusFound,
+			location:   "/oauth/authorize?client_id=data-science",
 			wantFails:  true,
 		},
 	}
