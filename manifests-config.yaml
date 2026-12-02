@@ -178,14 +178,13 @@ componentCharts:
       ref: rhoai-3.7-ea.1@e3e4973e1406d8316faa5c80a8a162d0deb0ef58
       sourcePath: charts/operator
   data:
-    # Temporary CI validation against Feast #61. Before merging, restore the
-    # upstream/downstream branches and pin accepted source and image revisions.
-    # HEAD is a tracking label; the downloader fetches the exact SHA after @.
     odh:
       repo: opendatahub-io/feast-module-operator
-      ref: HEAD@db95c80324495b540ced75ecfc919f6630752db6
+      ref: main@24e0bb8b1d543a7111cfbc0b91ad4535a543334e
       sourcePath: config/chart
     rhoai:
+      # Temporary Feast #61 CI input until the downstream source/image sync lands.
+      # Replace with the accepted downstream branch/SHA and matching image before merge.
       repo: opendatahub-io/feast-module-operator
       ref: HEAD@db95c80324495b540ced75ecfc919f6630752db6
       sourcePath: config/chart
@@ -389,12 +388,12 @@ imageOverrides:
   RELATED_IMAGE_ODH_FEAST_MODULE_OPERATOR_IMAGE:
     component: data
     tagTemplate: "{SHA}"
-    # Source-matched Feast #61 Konflux PR image, for CI only.
     odh:
       base: "quay.io/opendatahub/odh-feast-module-operator"
-      digest: "sha256:0e6bb7779bebda4613af522fdbed4f7d3b83d18963053659908632cd98694d5b"
-      pinned: true
+      # Published multi-architecture image for the merged Feast chart revision.
+      digest: "sha256:a0c6e82b885a0fbb5810089588fc8bcc4171b6a3088b4d8aaa0a1b570a13d5b6"
     rhoai:
+      # Temporary CI image; replace with the matching accepted downstream artifact.
       base: "quay.io/opendatahub/odh-feast-module-operator"
       digest: "sha256:0e6bb7779bebda4613af522fdbed4f7d3b83d18963053659908632cd98694d5b"
       pinned: true
