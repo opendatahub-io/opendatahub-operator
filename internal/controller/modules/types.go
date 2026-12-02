@@ -217,6 +217,8 @@ type ExtraEnvProvider interface {
 // implement this interface.
 type ModulePrerequisite interface {
 	GetRequiredAPIs() []monitor.RequiredAPI
+}
+
 // PreviousDefaultResourcesProvider allows a module handler to declare the
 // resource requirements that earlier releases shipped as defaults for its
 // primary operator container. All handlers embedding BaseHandler satisfy this
