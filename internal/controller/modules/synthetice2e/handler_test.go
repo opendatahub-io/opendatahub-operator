@@ -24,6 +24,7 @@ func TestHandler(t *testing.T) {
 	cr, err := h.BuildModuleCR(context.Background(), nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{synthetice2e.RelatedImageSyntheticOperand}, h.GetRelatedImages())
+
 	assert.Equal(t, synthetice2e.CRName, cr.GetName())
 	assert.Equal(t, "synthetic.platform.opendatahub.io/v1alpha1", cr.GetAPIVersion())
 	assert.Equal(t, "SyntheticModule", cr.GetKind())

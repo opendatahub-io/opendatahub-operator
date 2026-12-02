@@ -14,7 +14,7 @@ func TestVerdictCommandPreservesPolicyExitCode(t *testing.T) {
 	cmd := NewVerdictCommand()
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
-	cmd.SetArgs([]string{"--core-exit=0", "--dag-exit=7"})
+	cmd.SetArgs([]string{"--core-exit=0", "--integration-exit=0", "--dag-exit=7"})
 
 	err := cmd.Execute()
 	var exitErr *ExitError

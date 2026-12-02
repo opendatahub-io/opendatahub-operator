@@ -35,7 +35,7 @@ For OpenShift tests additionally:
 
 ## Understanding the Test Suites
 
-The OpenShift E2E suite uses one shared Go harness with separate execution profiles. The default target runs the core and synthetic platform contract first, then invokes the production-module DAG separately.
+The OpenShift E2E suite uses one shared Go harness with separate execution profiles. The default target runs dependency-free core and synthetic contracts, dependency-backed integration tests, then the production-module DAG.
 
 - **`make e2e-test-xks`** — xKS-compatible operator and gateway service tests on KinD / vanilla Kubernetes.
   This is the CI-equivalent E2E for KinD (see `.github/workflows/test-kind-odh-e2e.yaml`).
@@ -43,10 +43,11 @@ The OpenShift E2E suite uses one shared Go harness with separate execution profi
   enabling KServe through the `Platform` CR to exercise runlevel behavior; it does not run
   the full DSC-based OpenShift production-module DAG.
 
-- **`make e2e-test`** — Run core/synthetic and DAG as separate invocations with a final summary.
-- **`make e2e-test-core`** — Run blocking operator-owned coverage, including the synthetic module contract.
+- **`make e2e-test`** — Run core/synthetic, integration, and DAG as separate invocations with a final summary.
+- **`make e2e-test-core`** — Run dependency-free operator-owned coverage, including the synthetic module contract.
+- **`make e2e-test-integration`** — Install prerequisites and run real-service, resilience, and deletion coverage.
 - **`make e2e-test-dag`** — Run only the full production-module DAG integration against an existing core baseline.
-- **`make e2e-test-run E2E_TEST_PROFILE=<profile>`** — Low-level single invocation for `core`, `synthetic`, `dag`, or `full`.
+- **`make e2e-test-run E2E_TEST_PROFILE=<profile>`** — Low-level single invocation for `core`, `integration`, `synthetic`, `dag`, or `full`.
 
 ### Gateway service fixtures
 
@@ -318,8 +319,8 @@ kubectl patch deployment opendatahub-operator-controller-manager \
      -n opendatahub-operator-system --timeout=600s
    ```
 
-4. **Run separated core and DAG E2E tests**: `make e2e-test`
-   - Both invocations set `E2E_TEST_DELETION_POLICY=never`, so the singleton DSC and DSCI are preserved.
+4. **Run separated core, integration, and DAG E2E tests**: `make e2e-test`
+   - Core and DAG preserve the singleton DSC/DSCI; integration installs prerequisites and runs destructive deletion coverage.
 
 5. **Run a single phase**:
    - `make e2e-test-core`
@@ -437,8 +438,9 @@ done
 | `make deploy-ccm-local-azure` | Deploy Cloud Manager with local image pull policy |
 | `make deploy-rhaii-local` | Deploy operator in XKS mode (KServe module + gateway service enabled) |
 | `make e2e-test-xks` | Run xKS-compatible checks; skip synthetic and exercise KServe runlevel behavior through `Platform` instead of the full OpenShift DAG |
-| `make e2e-test` | Run core/synthetic, then the production DAG, with a combined summary |
-| `make e2e-test-core` | Run operator-owned core and synthetic coverage |
+| `make e2e-test` | Run core/synthetic, integration, then production DAG, with a combined summary |
+| `make e2e-test-core` | Run dependency-free operator-owned core and synthetic coverage |
+| `make e2e-test-integration` | Run dependency-backed services, resilience, and deletion coverage |
 | `make e2e-test-dag` | Run the production-module DAG integration |
 | `make e2e-test-run E2E_TEST_PROFILE=<profile>` | Run one low-level profile invocation |
 | `make e2e-test-single TEST="<path>"` | Run a single E2E test |
@@ -455,7 +457,7 @@ done
 | `KIND_CLUSTER_NAME` | `kind-odh` | KinD cluster name (used by `image-kind-load`) |
 | `KIND_CONFIG_PATH` | `config/kind/kind-config.yaml` | KinD cluster config |
 | `PULL_SECRET` | *(required)* | Path to container registry auth config |
-| `E2E_TEST_PROFILE` | `full` | Execution profile: `core`, `synthetic`, `dag`, or `full` |
+| `E2E_TEST_PROFILE` | `full` | Execution profile: `core`, `integration`, `synthetic`, `dag`, or `full` |
 | `E2E_TEST_SERVICES` | `true` | Enable/disable service tests |
 | `E2E_TEST_CONVERSION_WEBHOOK` | auto | Conversion webhook scenarios run in full OpenShift `All`/`Tier3` suites. Set `true` to include them in a targeted run or `false` to disable them. DSC scenarios delete `default-dsc`; enable DSCI/DSC backup and restore for non-disposable clusters. |
 | `E2E_TEST_CONVERSION_WEBHOOK_DSC` | `true` | Include DSC conversion scenarios when conversion tests run. Set `false` for Platform-only conversion tests. |
@@ -468,7 +470,7 @@ done
 | `E2E_TEST_DEPENDANT_OPERATORS_MANAGEMENT` | `true` | Enable/disable dependent operator management |
 | `E2E_TEST_OPERATOR_CONTROLLER` | `true` | Enable/disable operator controller tests |
 | `E2E_TEST_OPERATOR_V2TOV3UPGRADE` | `true` | Enable/disable v2-to-v3 upgrade tests |
-| `E2E_TEST_DELETION_POLICY` | `always` | Low-level deletion policy for test resources (`never`, `always`, `on-failure`); `make e2e-test` overrides it to `never` |
+| `E2E_TEST_DELETION_POLICY` | `always` | Low-level deletion policy for test resources (`never`, `always`, `on-failure`); the default flow uses `never` for core, `always` for integration, and `never` for DAG |
 | `E2E_AUTO_RESOLVE` | `false` | When `true`, narrow currently supported service selection from changed files. Profile/module-aware resolution is planned with the registered-module contract runner. |
 
 ### Path-based test scoping

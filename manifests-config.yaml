@@ -207,11 +207,11 @@ componentCharts:
   synthetice2e:
     odh:
       repo: opendatahub-io/synthetic-e2e
-      ref: main@f3006c3b3bb296013672bca873674599b52406b0
+      ref: main@b38717bac2ac5e28f8354c13cf01b1c903ad303d
       sourcePath: charts/synthetice2e
     rhoai:
       repo: opendatahub-io/synthetic-e2e
-      ref: main@f3006c3b3bb296013672bca873674599b52406b0
+      ref: main@b38717bac2ac5e28f8354c13cf01b1c903ad303d
       sourcePath: charts/synthetice2e
 # Image overrides — pinned operator image digests, keyed by RELATED_IMAGE_* env var name.
 # Local directories symlinked into opt/manifests/ during development.

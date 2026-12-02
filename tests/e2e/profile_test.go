@@ -75,18 +75,33 @@ func TestApplyTestProfile(t *testing.T) {
 		Services.enabled = true
 	}
 
-	t.Run("core excludes DAG and forces synthetic coverage", func(t *testing.T) {
+	t.Run("core isolates dependency-free platform coverage", func(t *testing.T) {
 		reset()
-		testOpts.tag = string(Smoke)
+		testOpts.tag = string(All)
 		testOpts.syntheticModuleTest = false
 		require.NoError(t, applyTestProfile(ProfileCore))
-		assert.Equal(t, string(Tier1), testOpts.tag)
+		assert.Equal(t, string(All), testOpts.tag)
 		assert.False(t, testOpts.dagOrderingTest)
 		assert.False(t, testOpts.dependantOperatorsManagementTest)
-		assert.True(t, testOpts.syntheticModuleTest)
+		assert.False(t, testOpts.syntheticModuleTest)
 		assert.True(t, testOpts.dscManagementTest)
-		assert.False(t, testOpts.conversionWebhookDSC)
+		assert.True(t, testOpts.conversionWebhookDSC)
 		assert.True(t, testOpts.conversionWebhookPlatform)
+		assert.False(t, testOpts.operatorResilienceTest)
+		assert.False(t, Services.enabled)
+	})
+
+	t.Run("integration runs dependency-backed coverage", func(t *testing.T) {
+		reset()
+		require.NoError(t, applyTestProfile(ProfileIntegration))
+		assert.True(t, testOpts.dependantOperatorsManagementTest)
+		assert.True(t, testOpts.dscManagementTest)
+		assert.False(t, testOpts.dscValidationTest)
+		assert.False(t, testOpts.operatorControllerTest)
+		assert.True(t, testOpts.operatorResilienceTest)
+		assert.False(t, testOpts.conversionWebhookTest)
+		assert.False(t, testOpts.syntheticModuleTest)
+		assert.False(t, testOpts.dagOrderingTest)
 		assert.True(t, Services.enabled)
 	})
 
@@ -101,11 +116,11 @@ func TestApplyTestProfile(t *testing.T) {
 		assert.False(t, Services.enabled)
 	})
 
-	t.Run("dag isolates full integration and forces its required tag", func(t *testing.T) {
+	t.Run("dag isolates full integration without changing tag selection", func(t *testing.T) {
 		reset()
-		testOpts.tag = string(Smoke)
+		testOpts.tag = string(All)
 		require.NoError(t, applyTestProfile(ProfileDAG))
-		assert.Equal(t, string(Tier2), testOpts.tag)
+		assert.Equal(t, string(All), testOpts.tag)
 		assert.True(t, testOpts.dagOrderingTest)
 		assert.True(t, testOpts.dependantOperatorsManagementTest)
 		assert.False(t, testOpts.syntheticModuleTest)

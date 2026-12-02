@@ -42,10 +42,11 @@ type TestFn func(t *testing.T)
 type TestProfile string
 
 const (
-	ProfileFull      TestProfile = "full"
-	ProfileCore      TestProfile = "core"
-	ProfileSynthetic TestProfile = "synthetic"
-	ProfileDAG       TestProfile = "dag"
+	ProfileFull        TestProfile = "full"
+	ProfileCore        TestProfile = "core"
+	ProfileIntegration TestProfile = "integration"
+	ProfileSynthetic   TestProfile = "synthetic"
+	ProfileDAG         TestProfile = "dag"
 )
 
 // DeletionPolicy type representing the deletion policy.
@@ -566,14 +567,23 @@ func applyTestProfile(profile TestProfile) error {
 	case ProfileFull:
 		return nil
 	case ProfileCore:
-		// The synthetic contract is a Tier1 test and is mandatory for core.
-		testOpts.tag = string(Tier1)
 		testOpts.dependantOperatorsManagementTest = false
+		testOpts.operatorResilienceTest = false
 		testOpts.dagOrderingTest = false
-		testOpts.syntheticModuleTest = true
-		// DSC conversion scenarios delete the singleton DSC. Keep Platform
-		// conversion coverage in core while preserving the baseline for DAG.
+		Services.enabled = false
+		return nil
+	case ProfileIntegration:
+		testOpts.dependantOperatorsManagementTest = true
+		testOpts.dscValidationTest = false
+		testOpts.operatorControllerTest = false
+		testOpts.conversionWebhookTest = false
 		testOpts.conversionWebhookDSC = false
+		testOpts.conversionWebhookPlatform = false
+		testOpts.dagOrderingTest = false
+		testOpts.syntheticModuleTest = false
+		testOpts.v2tov3upgradeTest = false
+		testOpts.cleanUpPreviousResources = false
+		Services.enabled = true
 		return nil
 	case ProfileSynthetic:
 		testOpts.dependantOperatorsManagementTest = false
@@ -591,9 +601,6 @@ func applyTestProfile(profile TestProfile) error {
 		Services.enabled = false
 		return nil
 	case ProfileDAG:
-		// The DAG suite is a Tier2 test. Override inherited tag selection so the
-		// profile cannot report success after skipping its only authoritative suite.
-		testOpts.tag = string(Tier2)
 		// Production modules require their external operators (for example
 		// cert-manager and JobSet); dependency setup belongs to the DAG phase.
 		testOpts.dependantOperatorsManagementTest = true
@@ -610,7 +617,7 @@ func applyTestProfile(profile TestProfile) error {
 		Services.enabled = false
 		return nil
 	default:
-		return fmt.Errorf("unknown E2E test profile %q; valid profiles are: %s, %s, %s, %s", profile, ProfileCore, ProfileSynthetic, ProfileDAG, ProfileFull)
+		return fmt.Errorf("unknown E2E test profile %q; valid profiles are: %s, %s, %s, %s, %s", profile, ProfileCore, ProfileIntegration, ProfileSynthetic, ProfileDAG, ProfileFull)
 	}
 }
 
@@ -658,7 +665,7 @@ func TestMain(m *testing.M) {
 	viper.SetDefault("operandReadinessTimeout", "2m")   // Operand deployments reaching ready state (P99=56s, outliers at 90s).
 
 	// Flags
-	pflag.String("test-profile", string(ProfileFull), "E2E execution profile: core, synthetic, dag, or full")
+	pflag.String("test-profile", string(ProfileFull), "E2E execution profile: core, integration, synthetic, dag, or full")
 	checkEnvVarBindingError(viper.BindEnv("test-profile", viper.GetEnvPrefix()+"_PROFILE"))
 	pflag.String("operator-namespace", "opendatahub-operator-system", "Namespace where the odh operator is deployed")
 	checkEnvVarBindingError(viper.BindEnv("operator-namespace", viper.GetEnvPrefix()+"_OPERATOR_NAMESPACE"))

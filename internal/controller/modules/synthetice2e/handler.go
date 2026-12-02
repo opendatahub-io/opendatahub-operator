@@ -2,6 +2,7 @@ package synthetice2e
 
 import (
 	"context"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -12,10 +13,10 @@ import (
 )
 
 const (
-	ModuleName                   = "synthetice2e"
-	CRName                       = "default-synthetic"
-	DeploymentName               = "synthetic-module-operator"
-	ControllerImage              = "RELATED_IMAGE_ODH_SYNTHETIC_MODULE_OPERATOR_IMAGE"
+	ModuleName     = "synthetice2e"
+	CRName         = "default-synthetic"
+	DeploymentName = "synthetic-module-operator"
+
 	RelatedImageSyntheticOperand = "RELATED_IMAGE_SYNTHETIC_OPERAND"
 
 	FaultAnnotationKey            = "test.synthetic.platform.opendatahub.io/fault"
@@ -38,15 +39,15 @@ type handler struct {
 
 func NewHandler() *handler {
 	return &handler{BaseHandler: modules.BaseHandler{Config: modules.ModuleConfig{
-		Name:              ModuleName,
-		CRName:            CRName,
-		ReleaseName:       DeploymentName,
-		ChartDir:          ModuleName,
-		NamespaceValueKey: "namespace",
-		DeploymentName:    DeploymentName,
-		GVK:               moduleGVK,
-		ControllerImage:   ControllerImage,
-		RelatedImages:     []string{RelatedImageSyntheticOperand},
+		Name:                ModuleName,
+		CRName:              CRName,
+		ReleaseName:         DeploymentName,
+		ChartDir:            ModuleName,
+		NamespaceValueKey:   "namespace",
+		DeploymentName:      DeploymentName,
+		GVK:                 moduleGVK,
+		CleanupRequeueAfter: 5 * time.Second,
+		RelatedImages:       []string{RelatedImageSyntheticOperand},
 	}}}
 }
 

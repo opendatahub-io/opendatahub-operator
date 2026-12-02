@@ -835,7 +835,7 @@ ifneq (,$(wildcard cmd/mcp-server/Makefile))
 include cmd/mcp-server/Makefile
 endif
 
-.PHONY: e2e-test e2e-test-core e2e-test-dag e2e-test-run e2e e2e-artifacts-init e2e-artifacts-clean
+.PHONY: e2e-test e2e-test-core e2e-test-integration e2e-test-dag e2e-test-run e2e e2e-artifacts-init e2e-artifacts-clean
 e2e: e2e-test ## Alias for e2e-test
 
 E2E_REPO_ROOT := $(CURDIR)
@@ -865,8 +865,8 @@ e2e-artifacts-clean:
 	fi
 	@mkdir -p "$${ARTIFACT_DIR}"
 
-# The default E2E entrypoint runs operator-owned coverage and the production
-# module DAG as separate invocations. Failed DAG runs are non-blocking only
+# The default E2E entrypoint runs core, dependency-backed integration, and the
+# production module DAG as separate invocations. Failed DAG runs are non-blocking only
 # when an explicit report attributes every failure to module configuration.
 e2e-test: e2e-artifacts-clean
 	@set +e; \
@@ -882,27 +882,43 @@ e2e-test: e2e-artifacts-clean
 	if [ -n "$$dag_report_path" ]; then dag_report_path=$$(repo_path "$$dag_report_path"); fi; \
 	$(MAKE) e2e-test-core; core_status=$$?; \
 	if [ $$core_status -ne 0 ]; then \
-		verdict_args=(verdict "--core-exit=$$core_status" --dag-exit=-1); \
+		verdict_args=(verdict "--core-exit=$$core_status" --integration-exit=-1 --dag-exit=-1); \
 		if [ -n "$$summary_path" ]; then verdict_args+=("--output=$$summary_path"); fi; \
 		go run -C ./cmd/test-retry . "$${verdict_args[@]}" || true; \
 		exit $$core_status; \
 	fi; \
+	$(MAKE) e2e-test-integration; integration_status=$$?; \
+	if [ $$integration_status -ne 0 ]; then \
+		verdict_args=(verdict --core-exit=0 "--integration-exit=$$integration_status" --dag-exit=-1); \
+		if [ -n "$$summary_path" ]; then verdict_args+=("--output=$$summary_path"); fi; \
+		go run -C ./cmd/test-retry . "$${verdict_args[@]}" || true; \
+		exit $$integration_status; \
+	fi; \
 	$(MAKE) e2e-test-dag; dag_status=$$?; \
-	verdict_args=(verdict --core-exit=0 "--dag-exit=$$dag_status"); \
+	verdict_args=(verdict --core-exit=0 --integration-exit=0 "--dag-exit=$$dag_status"); \
 	if [ -n "$$dag_report_path" ]; then verdict_args+=("--dag-report=$$dag_report_path"); fi; \
 	if [ -n "$$summary_path" ]; then verdict_args+=("--output=$$summary_path"); fi; \
 	verdict_status=0; \
 	go run -C ./cmd/test-retry . "$${verdict_args[@]}" || verdict_status=$$?; \
 	exit $$verdict_status
 
-# Core leaves DSC/DSCI in place for the following DAG invocation.
+# Core is dependency-free and leaves DSC/DSCI for the following phases.
 e2e-test-core: e2e-artifacts-init
 	@$(MAKE) e2e-test-run \
 		-e "E2E_TEST_PROFILE=core" \
 		-e "E2E_TEST_DELETION_POLICY=never" \
 		-e "JUNIT_OUTPUT_PATH=$${ARTIFACT_DIR}/junit-core-$${E2E_RUN_ID}.xml"
 
-# DAG reuses the baseline established by core when present, creates DSCI/DSC
+# Integration installs dependent operators and runs real-service, resilience,
+# and destructive deletion coverage.
+e2e-test-integration: e2e-artifacts-init
+	@$(MAKE) e2e-test-run \
+		-e "E2E_TEST_PROFILE=integration" \
+		-e "E2E_TEST_CLEAN_UP_PREVIOUS_RESOURCES=false" \
+		-e "E2E_TEST_DELETION_POLICY=always" \
+		-e "JUNIT_OUTPUT_PATH=$${ARTIFACT_DIR}/junit-integration-$${E2E_RUN_ID}.xml"
+
+# DAG reuses the baseline established by earlier phases when present, creates DSCI/DSC
 # when invoked directly, and owns module cleanup.
 e2e-test-dag: e2e-artifacts-init
 	@rm -f "$${E2E_DAG_REPORT_PATH}"

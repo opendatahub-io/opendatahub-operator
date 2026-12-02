@@ -134,15 +134,15 @@ mkdir -p "$RESULTS_DIR"
 
 MODE="${E2E_TEST_MODE:-all}"
 case "${1:-}" in
-  core|dag|all)
+  core|integration|dag|all)
     MODE="$1"
     shift
     ;;
 esac
 
 case "$MODE" in
-  core|dag|all) ;;
-  *) echo "Error: E2E test mode must be core, dag, or all; got '$MODE'" >&2; exit 1 ;;
+  core|integration|dag|all) ;;
+  *) echo "Error: E2E test mode must be core, integration, dag, or all; got '$MODE'" >&2; exit 1 ;;
 esac
 
 JUNIT_FILE=""
@@ -308,26 +308,32 @@ fi
 
 run_verdict() {
   local core_exit=$1
-  local dag_exit=$2
-  local verdict_mode=${3:-all}
+  local integration_exit=$2
+  local dag_exit=$3
+  local verdict_mode=${4:-all}
 
   if ! command -v test-retry >/dev/null 2>&1; then
     echo "Warning: test-retry not found; policy verdict and summary are unavailable" >&2
-    if [ "$verdict_mode" != "dag" ] && [ "$core_exit" -ne 0 ]; then
+    if [ "$verdict_mode" != "integration" ] && [ "$verdict_mode" != "dag" ] && [ "$core_exit" -ne 0 ]; then
       return "$core_exit"
+    fi
+    if [ "$verdict_mode" != "core" ] && [ "$verdict_mode" != "dag" ] && [ "$integration_exit" -ne 0 ]; then
+      return "$integration_exit"
     fi
     if [ "$dag_exit" -gt 0 ]; then
       return "$dag_exit"
     fi
-    if [ "$dag_exit" -lt 0 ] && [ "$verdict_mode" != "core" ]; then
+    if [ "$dag_exit" -lt 0 ] && [ "$verdict_mode" != "core" ] && [ "$verdict_mode" != "integration" ]; then
       return 1
     fi
     return 0
   fi
 
-  local -a args=(--core-exit="$core_exit" --dag-exit="$dag_exit" --output="$SUMMARY_PATH")
+  local -a args=(--core-exit="$core_exit" --integration-exit="$integration_exit" --dag-exit="$dag_exit" --output="$SUMMARY_PATH")
   if [ "$verdict_mode" = "core" ]; then
     args+=(--core-only)
+  elif [ "$verdict_mode" = "integration" ]; then
+    args+=(--integration-only)
   elif [ "$verdict_mode" = "dag" ]; then
     args+=(--dag-only)
   fi
@@ -337,14 +343,25 @@ run_verdict() {
   test-retry verdict "${args[@]}"
 }
 
-core_status=0
+core_status=-1
+integration_status=-1
 dag_status=-1
 
 if [ "$MODE" = "core" ] || [ "$MODE" = "all" ]; then
-  run_profile core core "$@" || core_status=$?
+  core_status=0
+  E2E_TEST_DEPENDANT_OPERATORS_MANAGEMENT=false E2E_TEST_DELETION_POLICY=never run_profile core core "$@" || core_status=$?
   if [ "$core_status" -ne 0 ]; then
-    run_verdict "$core_status" -1 "$MODE" || true
+    run_verdict "$core_status" -1 -1 "$MODE" || true
     exit "$core_status"
+  fi
+fi
+
+if [ "$MODE" = "integration" ] || [ "$MODE" = "all" ]; then
+  integration_status=0
+  E2E_TEST_DEPENDANT_OPERATORS_MANAGEMENT=true E2E_TEST_DELETION_POLICY=always run_profile integration integration "$@" || integration_status=$?
+  if [ "$integration_status" -ne 0 ]; then
+    run_verdict "$core_status" "$integration_status" -1 "$MODE" || true
+    exit "$integration_status"
   fi
 fi
 
@@ -352,17 +369,22 @@ if [ "$MODE" = "dag" ] || [ "$MODE" = "all" ]; then
   rm -f "$DAG_REPORT_PATH"
   export E2E_DAG_REPORT_PATH="$DAG_REPORT_PATH"
   dag_status=0
-  run_profile dag dag "$@" || dag_status=$?
+  E2E_TEST_DEPENDANT_OPERATORS_MANAGEMENT=true E2E_TEST_DELETION_POLICY=never run_profile dag dag "$@" || dag_status=$?
 fi
 
 if [ "$MODE" = "core" ]; then
-  run_verdict 0 -1 core
+  run_verdict 0 -1 -1 core
+  exit $?
+fi
+
+if [ "$MODE" = "integration" ]; then
+  run_verdict -1 "$integration_status" -1 integration
   exit $?
 fi
 
 if [ "$MODE" = "dag" ]; then
-  run_verdict -1 "$dag_status" dag
+  run_verdict -1 -1 "$dag_status" dag
   exit $?
 fi
 
-run_verdict 0 "$dag_status"
+run_verdict 0 0 "$dag_status"

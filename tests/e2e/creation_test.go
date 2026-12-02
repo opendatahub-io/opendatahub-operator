@@ -56,8 +56,9 @@ func dependantOperatorsManagementTestSuite(t *testing.T) {
 func dscManagementTestSuite(t *testing.T) {
 	t.Helper()
 
-	// disruptive tests are only supported on tier3 clusters
-	skipUnless(t, Tier3)
+	// Creation is idempotent and provides the baseline required by core Tier1
+	// suites. Tier3 continues to exercise the same setup before destructive tests.
+	skipUnless(t, Tier1, Tier3)
 
 	// Initialize the test context.
 	tc, err := NewTestContext(t)

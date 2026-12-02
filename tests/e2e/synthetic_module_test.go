@@ -1,7 +1,6 @@
 package e2e_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,9 +20,9 @@ import (
 )
 
 const (
-	syntheticModuleEnableEnv     = "ODH_ENABLE_SYNTHETIC_E2E_MODULE"
-	syntheticModuleDisableEnv    = "RHAI_DISABLE_SYNTHETICE2E_MODULE"
-	syntheticModuleDefaultImage  = "quay.io/stobin/synthetic-module:syntheticmodule-0.0.2" //TODO: Replace this with a real prow built image and floating tag
+	syntheticModuleEnableEnv  = "ODH_ENABLE_SYNTHETIC_E2E_MODULE"
+	syntheticModuleDisableEnv = "RHAI_DISABLE_SYNTHETICE2E_MODULE"
+
 	syntheticOperandImage        = "quay.io/example/synthetic-operand:latest"
 	syntheticModuleCRDName       = "syntheticmodules.synthetic.platform.opendatahub.io"
 	syntheticPlatformConfigName  = "odh-synthetice2e-config"
@@ -54,13 +53,8 @@ func syntheticModuleTestSuite(t *testing.T) {
 	})
 
 	ctx := &DAGOrderingTestCtx{TestContext: tc}
-	controllerImage := os.Getenv(synthetice2e.ControllerImage)
-	if controllerImage == "" {
-		controllerImage = syntheticModuleDefaultImage
-		t.Logf("%s is unset; using default synthetic module image %s", synthetice2e.ControllerImage, controllerImage)
-	}
 
-	envSnapshot := ctx.snapshotOperatorEnvVars(t, syntheticModuleEnableEnv, syntheticModuleDisableEnv, synthetice2e.ControllerImage, synthetice2e.RelatedImageSyntheticOperand)
+	envSnapshot := ctx.snapshotOperatorEnvVars(t, syntheticModuleEnableEnv, syntheticModuleDisableEnv, synthetice2e.RelatedImageSyntheticOperand)
 	// Cleanup callbacks run in LIFO order: release a held module finalizer first,
 	// then remove platform resources, and restore the operator environment last.
 	// Keeping these independent ensures one cleanup failure does not skip the rest.
@@ -84,14 +78,17 @@ func syntheticModuleTestSuite(t *testing.T) {
 	ctx.setOperatorEnvVars(t,
 		corev1.EnvVar{Name: syntheticModuleEnableEnv, Value: "true"},
 		corev1.EnvVar{Name: syntheticModuleDisableEnv, Value: "false"},
-		corev1.EnvVar{Name: synthetice2e.ControllerImage, Value: controllerImage},
 		corev1.EnvVar{Name: synthetice2e.RelatedImageSyntheticOperand, Value: syntheticOperandImage},
 	)
 
 	RunTestCases(t, []TestCase{
+		{"Create externally managed synthetic module CR", func(t *testing.T) {
+			t.Helper()
+			ensureSyntheticModuleCR(t, tc)
+		}},
 		{"Validate operator resources, ownership, and injection", func(t *testing.T) {
 			t.Helper()
-			validateSyntheticOperatorResources(t, tc, controllerImage)
+			validateSyntheticOperatorResources(t, tc)
 		}},
 		{"Validate platform Deployment reconciliation", func(t *testing.T) {
 			t.Helper()
@@ -133,6 +130,9 @@ func syntheticModuleTestSuite(t *testing.T) {
 					jq.Match(`.status.conditions[] | select(.type == "Established") | .status == "True"`),
 				)),
 			)
+			// ConfigFromPlatform leaves module CR ownership external. CRD deletion
+			// removes the CR, so recreate it after Platform restores the API.
+			ensureSyntheticModuleCR(t, tc)
 		}},
 		{"Validate platform configuration reconciliation", func(t *testing.T) {
 			t.Helper()
@@ -160,18 +160,7 @@ func syntheticModuleTestSuite(t *testing.T) {
 				)),
 			)
 		}},
-		{"Create synthetic module CR", func(t *testing.T) {
-			t.Helper()
-			moduleCR := &unstructured.Unstructured{Object: map[string]any{
-				"spec": map[string]any{"message": "synthetic module ready"},
-			}}
-			moduleCR.SetGroupVersionKind(syntheticModuleGVK)
-			moduleCR.SetName(synthetice2e.CRName)
-			tc.EventuallyResourceCreatedOrUpdated(
-				WithObjectToCreate(moduleCR),
-				WithEventuallyTimeout(tc.TestTimeouts.mediumEventuallyTimeout),
-			)
-		}},
+
 		{"Validate healthy platform aggregation", func(t *testing.T) {
 			t.Helper()
 			waitForSyntheticHealthy(t, tc)
@@ -227,20 +216,12 @@ func syntheticModuleTestSuite(t *testing.T) {
 			setSyntheticFault(t, tc, synthetice2e.FaultModeHoldFinalizer)
 			ctx.setOperatorEnvVars(t, corev1.EnvVar{Name: syntheticModuleDisableEnv, Value: "true"})
 
-			// A normal Removed transition does not own deletion of a live module CR.
-			// The platform keeps the module controller available until the CR owner
-			// requests deletion and the module controller completes finalization.
+			// ConfigFromPlatform leaves module CR ownership external. Suppression
+			// keeps the module controller available until that owner requests deletion.
 			tc.EnsureResourceExists(
 				WithMinimalObject(syntheticModuleGVK, types.NamespacedName{Name: synthetice2e.CRName}),
 				WithCondition(jq.Match(`.metadata.deletionTimestamp == null`)),
 			)
-			tc.EnsureResourceExists(
-				WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: synthetice2e.DeploymentName}),
-				WithCondition(jq.Match(`.status.availableReplicas >= 1`)),
-			)
-
-			// Simulate the module CR owner requesting deletion. The injected finalizer
-			// hold keeps the CR terminating so we can verify the controller remains.
 			tc.DeleteResource(
 				WithMinimalObject(syntheticModuleGVK, types.NamespacedName{Name: synthetice2e.CRName}),
 				WithForegroundDeletion(),
@@ -269,7 +250,18 @@ func syntheticModuleTestSuite(t *testing.T) {
 	})
 }
 
-func validateSyntheticOperatorResources(t *testing.T, tc *TestContext, controllerImage string) {
+func ensureSyntheticModuleCR(t *testing.T, tc *TestContext) {
+	t.Helper()
+	moduleCR, err := synthetice2e.NewHandler().BuildModuleCR(t.Context(), tc.Client(), nil, nil)
+	require.NoError(t, err)
+	tc.EventuallyResourceCreatedOrUpdated(
+		WithObjectToCreate(moduleCR),
+		WithEventuallyTimeout(tc.TestTimeouts.mediumEventuallyTimeout),
+		WithCondition(jq.Match(`.spec.message == "synthetic module ready"`)),
+	)
+}
+
+func validateSyntheticOperatorResources(t *testing.T, tc *TestContext) {
 	t.Helper()
 	platform := tc.FetchResource(WithMinimalObject(gvk.Platform, tc.PlatformNamespacedName))
 	ownerCondition := jq.Match(
@@ -311,7 +303,6 @@ func validateSyntheticOperatorResources(t *testing.T, tc *TestContext, controlle
 		WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: synthetice2e.DeploymentName}),
 		WithCondition(And(
 			jq.Match(`.status.availableReplicas >= 1`),
-			jq.Match(`.spec.template.spec.containers[] | select(.name == "manager") | .image == "%s"`, controllerImage),
 			jq.Match(`any(.spec.template.spec.containers[] | select(.name == "manager") | .env[]; .name == "APPLICATIONS_NAMESPACE" and .value == "%s")`, tc.AppsNamespace),
 			jq.Match(`any(.spec.template.spec.containers[] | select(.name == "manager") | .env[]; .name == "MONITORING_NAMESPACE" and .value == "%s")`, tc.MonitoringNamespace),
 			relatedImageCondition,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,7 @@ type DAGOrderingTestCtx struct {
 	*TestContext
 
 	dagClassificationReportWritten bool
+	dagUnattributedFailure         bool
 	dagLaterStagesSucceeded        bool
 	dagCleanupSucceeded            bool
 }
@@ -389,12 +391,16 @@ func (tc *DAGOrderingTestCtx) runOpenShiftTestCases(t *testing.T) {
 		{"Validate in-tree gates block and unblock provisioning", tc.ValidateInTreeGates},
 		{"Validate admin ack gates block and unblock provisioning", tc.ValidateAdminAckGates},
 	})
+	if t.Failed() {
+		tc.dagUnattributedFailure = true
+	}
 
-	// Phase 2: deploy + gating with version upgrade
-	RunTestCases(t, []TestCase{
-		{"Validate partial enablement", tc.ValidatePartialEnablement},
-		{"Validate runlevel gating and convergence", tc.ValidateRunlevelGatingAndConvergence},
-	})
+	// Phase 2: deploy + gating with version upgrade. Track partial enablement
+	// independently so a later module-attributed failure cannot hide it.
+	if !tc.runTrackedDAGStage(t, "Validate partial enablement", tc.ValidatePartialEnablement) {
+		tc.dagUnattributedFailure = true
+	}
+	tc.runTrackedDAGStage(t, "Validate runlevel gating and convergence", tc.ValidateRunlevelGatingAndConvergence)
 
 	tc.dagLaterStagesSucceeded = tc.runTrackedDAGStage(t, "Restore operator and validate Phase 3", func(t *testing.T) {
 		t.Helper()
@@ -1520,6 +1526,11 @@ type operatorEnvSnapshot struct {
 	missing []string
 }
 
+type operatorEnvPatchResult struct {
+	found   bool
+	changed bool
+}
+
 func (tc *DAGOrderingTestCtx) snapshotOperatorEnvVars(t *testing.T, names ...string) operatorEnvSnapshot {
 	t.Helper()
 
@@ -1563,21 +1574,27 @@ func (tc *DAGOrderingTestCtx) snapshotOperatorEnvVars(t *testing.T, names ...str
 func (tc *DAGOrderingTestCtx) restoreOperatorEnvVars(t *testing.T, snapshot operatorEnvSnapshot) {
 	t.Helper()
 
+	generation := tc.operatorDeploymentGeneration(t)
+	var changed bool
 	if sub := tc.findSubscription(t); sub != nil {
 		if sub.Spec.Config == nil {
 			sub.Spec.Config = &ofapi.SubscriptionConfig{}
 		}
+		before := slices.Clone(sub.Spec.Config.Env)
 		names := append(envVarNames(snapshot.values), snapshot.missing...)
 		sub.Spec.Config.Env = slices.DeleteFunc(sub.Spec.Config.Env, func(env corev1.EnvVar) bool {
 			return slices.Contains(names, env.Name)
 		})
 		sub.Spec.Config.Env = append(sub.Spec.Config.Env, snapshot.values...)
-		require.NoError(t, tc.Client().Update(tc.Context(), sub), "Failed to restore Subscription %s environment", sub.Name)
+		changed = !reflect.DeepEqual(before, sub.Spec.Config.Env)
+		if changed {
+			require.NoError(t, tc.Client().Update(tc.Context(), sub), "Failed to restore Subscription %s environment", sub.Name)
+		}
 	} else {
-		tc.patchDeploymentEnvVars(t, snapshot.values, snapshot.missing)
+		changed = tc.patchDeploymentEnvVars(t, snapshot.values, snapshot.missing)
 	}
 
-	tc.waitForOperatorReady(t)
+	tc.waitForOperatorReady(t, generation, changed)
 }
 
 // setOperatorEnvVars sets environment variables on the operator, triggering
@@ -1586,14 +1603,16 @@ func (tc *DAGOrderingTestCtx) restoreOperatorEnvVars(t *testing.T, snapshot oper
 func (tc *DAGOrderingTestCtx) setOperatorEnvVars(t *testing.T, envs ...corev1.EnvVar) {
 	t.Helper()
 
-	if tc.patchSubscriptionEnvVars(t, envs) {
+	generation := tc.operatorDeploymentGeneration(t)
+	result := tc.patchSubscriptionEnvVars(t, envs)
+	if result.found {
 		t.Logf("Patched Subscription to set env vars: %v", envVarNames(envs))
 	} else {
 		t.Logf("No OLM Subscription found, patching Deployment directly")
-		tc.patchDeploymentEnvVars(t, envs, nil)
+		result.changed = tc.patchDeploymentEnvVars(t, envs, nil)
 	}
 
-	tc.waitForOperatorReady(t)
+	tc.waitForOperatorReady(t, generation, result.changed)
 }
 
 // removeOperatorEnvVars removes environment variables from the operator
@@ -1601,30 +1620,33 @@ func (tc *DAGOrderingTestCtx) setOperatorEnvVars(t *testing.T, envs ...corev1.En
 func (tc *DAGOrderingTestCtx) removeOperatorEnvVars(t *testing.T, envNames ...string) {
 	t.Helper()
 
-	if tc.patchSubscriptionEnvVarRemovals(t, envNames) {
+	generation := tc.operatorDeploymentGeneration(t)
+	result := tc.patchSubscriptionEnvVarRemovals(t, envNames)
+	if result.found {
 		t.Logf("Patched Subscription to remove env vars: %v", envNames)
 	} else {
 		t.Logf("No OLM Subscription found, patching Deployment directly")
-		tc.patchDeploymentEnvVars(t, nil, envNames)
+		result.changed = tc.patchDeploymentEnvVars(t, nil, envNames)
 	}
 
-	tc.waitForOperatorReady(t)
+	tc.waitForOperatorReady(t, generation, result.changed)
 }
 
 // patchSubscriptionEnvVars patches the operator Subscription to set env vars
 // via spec.config.env. OLM propagates this to the CSV and Deployment.
 // Returns false if no Subscription is found (non-OLM install).
-func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVars(t *testing.T, envs []corev1.EnvVar) bool {
+func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVars(t *testing.T, envs []corev1.EnvVar) operatorEnvPatchResult {
 	t.Helper()
 
 	sub := tc.findSubscription(t)
 	if sub == nil {
-		return false
+		return operatorEnvPatchResult{}
 	}
 
 	if sub.Spec.Config == nil {
 		sub.Spec.Config = &ofapi.SubscriptionConfig{}
 	}
+	before := slices.Clone(sub.Spec.Config.Env)
 
 	for _, env := range envs {
 		sub.Spec.Config.Env = slices.DeleteFunc(sub.Spec.Config.Env, func(e corev1.EnvVar) bool {
@@ -1633,25 +1655,29 @@ func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVars(t *testing.T, envs []core
 		sub.Spec.Config.Env = append(sub.Spec.Config.Env, env)
 	}
 
-	err := tc.Client().Update(tc.Context(), sub)
-	require.NoError(t, err, "Failed to update Subscription %s", sub.Name)
+	changed := !reflect.DeepEqual(before, sub.Spec.Config.Env)
+	if changed {
+		err := tc.Client().Update(tc.Context(), sub)
+		require.NoError(t, err, "Failed to update Subscription %s", sub.Name)
+	}
 
-	return true
+	return operatorEnvPatchResult{found: true, changed: changed}
 }
 
 // patchSubscriptionEnvVarRemovals patches the operator Subscription to remove
 // env vars. Returns false if no Subscription is found (non-OLM install).
-func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVarRemovals(t *testing.T, envNames []string) bool {
+func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVarRemovals(t *testing.T, envNames []string) operatorEnvPatchResult {
 	t.Helper()
 
 	sub := tc.findSubscription(t)
 	if sub == nil {
-		return false
+		return operatorEnvPatchResult{}
 	}
 
 	if sub.Spec.Config == nil {
-		return true
+		return operatorEnvPatchResult{found: true}
 	}
+	before := slices.Clone(sub.Spec.Config.Env)
 
 	for _, name := range envNames {
 		sub.Spec.Config.Env = slices.DeleteFunc(sub.Spec.Config.Env, func(e corev1.EnvVar) bool {
@@ -1659,10 +1685,13 @@ func (tc *DAGOrderingTestCtx) patchSubscriptionEnvVarRemovals(t *testing.T, envN
 		})
 	}
 
-	err := tc.Client().Update(tc.Context(), sub)
-	require.NoError(t, err, "Failed to update Subscription %s", sub.Name)
+	changed := !reflect.DeepEqual(before, sub.Spec.Config.Env)
+	if changed {
+		err := tc.Client().Update(tc.Context(), sub)
+		require.NoError(t, err, "Failed to update Subscription %s", sub.Name)
+	}
 
-	return true
+	return operatorEnvPatchResult{found: true, changed: changed}
 }
 
 // findFirstCRName lists CRs of the given GVK and returns the name of the first one.
@@ -1723,7 +1752,7 @@ func (tc *DAGOrderingTestCtx) findSubscription(t *testing.T) *ofapi.Subscription
 
 // patchDeploymentEnvVars patches the operator Deployment to add/remove env vars
 // in a single mutation. toSet are added/updated, toRemove are removed by name.
-func (tc *DAGOrderingTestCtx) patchDeploymentEnvVars(t *testing.T, toSet []corev1.EnvVar, toRemove []string) {
+func (tc *DAGOrderingTestCtx) patchDeploymentEnvVars(t *testing.T, toSet []corev1.EnvVar, toRemove []string) bool {
 	t.Helper()
 
 	removeSet := make(map[string]bool, len(toRemove))
@@ -1734,6 +1763,7 @@ func (tc *DAGOrderingTestCtx) patchDeploymentEnvVars(t *testing.T, toSet []corev
 		removeSet[env.Name] = true
 	}
 
+	changed := false
 	tc.EventuallyResourcePatched(
 		WithMinimalObject(gvk.Deployment, tc.operatorDeploymentNN()),
 		WithMutateFunc(func(obj *unstructured.Unstructured) error {
@@ -1750,12 +1780,14 @@ func (tc *DAGOrderingTestCtx) patchDeploymentEnvVars(t *testing.T, toSet []corev
 			if err != nil {
 				return err
 			}
+			changed = !reflect.DeepEqual(env, filtered)
 
 			container["env"] = filtered
 			containers[0] = container
 			return unstructured.SetNestedSlice(obj.Object, containers, "spec", "template", "spec", "containers")
 		}),
 	)
+	return changed
 }
 
 func mergeDeploymentEnvVars(existing []any, toSet []corev1.EnvVar, removeSet map[string]bool) ([]any, error) {
@@ -1788,13 +1820,31 @@ func envVarNames(envs []corev1.EnvVar) []string {
 	return names
 }
 
-// waitForOperatorReady waits for the operator deployment to have all replicas ready.
-func (tc *DAGOrderingTestCtx) waitForOperatorReady(t *testing.T) {
+func (tc *DAGOrderingTestCtx) operatorDeploymentGeneration(t *testing.T) int64 {
+	t.Helper()
+	return tc.EnsureResourceExists(
+		WithMinimalObject(gvk.Deployment, tc.operatorDeploymentNN()),
+	).GetGeneration()
+}
+
+// waitForOperatorReady waits for the operator deployment rollout triggered by
+// an environment change. Idempotent patches only require the current rollout.
+func (tc *DAGOrderingTestCtx) waitForOperatorReady(t *testing.T, previousGeneration int64, changed bool) {
 	t.Helper()
 
+	minimumGeneration := previousGeneration
+	if changed {
+		minimumGeneration++
+	}
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.Deployment, tc.operatorDeploymentNN()),
-		WithCondition(jq.Match(`.status.readyReplicas == .status.replicas and .status.updatedReplicas == .status.replicas`)),
+		WithCondition(jq.Match(
+			`.metadata.generation >= %d and `+
+				`.status.observedGeneration >= .metadata.generation and `+
+				`.status.readyReplicas == .status.replicas and `+
+				`.status.updatedReplicas == .status.replicas`,
+			minimumGeneration,
+		)),
 		WithEventuallyTimeout(5*time.Minute),
 		WithEventuallyPollingInterval(10*time.Second),
 	)
@@ -1921,6 +1971,7 @@ func finalizeDAGClassificationReport(t *testing.T, tc *DAGOrderingTestCtx) {
 	t.Helper()
 	if shouldPreserveDAGClassificationReport(
 		tc.dagClassificationReportWritten,
+		tc.dagUnattributedFailure,
 		tc.dagLaterStagesSucceeded,
 		tc.dagCleanupSucceeded,
 	) {
@@ -1946,8 +1997,8 @@ func shouldWriteDAGClassificationReport(failed, reportWritten bool) bool {
 	return failed && !reportWritten
 }
 
-func shouldPreserveDAGClassificationReport(reportWritten, laterStagesSucceeded, cleanupSucceeded bool) bool {
-	return reportWritten && laterStagesSucceeded && cleanupSucceeded
+func shouldPreserveDAGClassificationReport(reportWritten, unattributedFailure, laterStagesSucceeded, cleanupSucceeded bool) bool {
+	return reportWritten && !unattributedFailure && laterStagesSucceeded && cleanupSucceeded
 }
 
 func shouldApplyTentativeModuleAttribution(category, module string) bool {

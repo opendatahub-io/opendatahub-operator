@@ -156,6 +156,7 @@ if [ "$status" -ne 1 ]; then
   exit 1
 fi
 if ! grep -q -- '--core-exit=-1' "$TMP_DIR/verdict-args" || \
+   ! grep -q -- '--integration-exit=-1' "$TMP_DIR/verdict-args" || \
    ! grep -q -- '--dag-exit=0' "$TMP_DIR/verdict-args" || \
    ! grep -q -- '--dag-only' "$TMP_DIR/verdict-args"; then
   echo "unexpected DAG-only verdict arguments: $(cat "$TMP_DIR/verdict-args")" >&2
@@ -170,6 +171,7 @@ mkdir -p "$RESULTS_DIR"
 status=0
 PATH="$NO_TEST_RETRY_BIN" \
 FAKE_CORE_EXIT=0 \
+FAKE_TEST_EXIT=0 \
 FAKE_DAG_EXIT=7 \
 FAKE_JQ_EXIT=0 \
 E2E_RESULTS_DIR="$RESULTS_DIR" \
@@ -185,8 +187,9 @@ if [ "$status" -ne 7 ]; then
   exit 1
 fi
 if [ ! -s "$RESULTS_DIR/junit-core-runner-all-id.xml" ] || \
+   [ ! -s "$RESULTS_DIR/junit-integration-runner-all-id.xml" ] || \
    [ ! -s "$RESULTS_DIR/junit-dag-runner-all-id.xml" ]; then
-  echo "expected both run-specific JUnit reports before missing-verdict fallback" >&2
+  echo "expected all run-specific JUnit reports before missing-verdict fallback" >&2
   exit 1
 fi
 

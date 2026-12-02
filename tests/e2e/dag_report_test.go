@@ -60,11 +60,13 @@ func TestDAGClassificationReportWriteGuard(t *testing.T) {
 func TestDAGClassificationReportFinalization(t *testing.T) {
 	tests := []struct {
 		name                 string
+		unattributedFailure  bool
 		laterStagesSucceeded bool
 		cleanupSucceeded     bool
 		wantPreserved        bool
 	}{
 		{name: "original attributed failure only", laterStagesSucceeded: true, cleanupSucceeded: true, wantPreserved: true},
+		{name: "earlier unattributed failure", unattributedFailure: true, laterStagesSucceeded: true, cleanupSucceeded: true},
 		{name: "later restoration or Phase 3 failure", cleanupSucceeded: true},
 		{name: "cleanup failure", laterStagesSucceeded: true},
 		{name: "later and cleanup failure"},
@@ -78,11 +80,13 @@ func TestDAGClassificationReportFinalization(t *testing.T) {
 
 			tc := &DAGOrderingTestCtx{
 				dagClassificationReportWritten: true,
+				dagUnattributedFailure:         tt.unattributedFailure,
 				dagLaterStagesSucceeded:        tt.laterStagesSucceeded,
 				dagCleanupSucceeded:            tt.cleanupSucceeded,
 			}
 			assert.Equal(t, tt.wantPreserved, shouldPreserveDAGClassificationReport(
 				tc.dagClassificationReportWritten,
+				tc.dagUnattributedFailure,
 				tc.dagLaterStagesSucceeded,
 				tc.dagCleanupSucceeded,
 			))

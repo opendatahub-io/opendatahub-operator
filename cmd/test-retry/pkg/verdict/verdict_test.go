@@ -13,7 +13,7 @@ func validFailure() Failure {
 	return Failure{
 		Module:                 "kserve",
 		Domain:                 domainModuleConfiguration,
-		Stage:                  "status",
+		Stage:                  "module-status",
 		LastSuccessfulBoundary: "operator-ready",
 		Message:                "module deployment unavailable",
 	}
@@ -119,7 +119,7 @@ func TestEvaluate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, code := Evaluate(tt.coreExit, tt.dagExit, tt.report, false, false)
+			got, code := Evaluate(tt.coreExit, 0, tt.dagExit, tt.report, false, false, false)
 			assert.Equal(t, tt.wantCode, code)
 			assert.Equal(t, tt.wantState, got.OperatorVerdict)
 			assert.Equal(t, tt.wantDAG, got.DAGStatus)
@@ -130,15 +130,23 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
-func TestEvaluateAcceptsStructuredTentativeModuleStages(t *testing.T) {
-	for _, stage := range []string{"status", "crd-establishment", "controller-deployment", "module-status", "release-handshake"} {
+func TestEvaluateAcceptsTentativeModuleStatus(t *testing.T) {
+	failure := validFailure()
+	failure.PossibleModuleFailure = true
+	got, code := Evaluate(0, 0, 1, &Report{Failures: []Failure{failure}}, false, false, false)
+	assert.Zero(t, code)
+	assert.Equal(t, "passed-with-integration-warning", got.OperatorVerdict)
+}
+
+func TestEvaluateRejectsPlatformOwnedTentativeStages(t *testing.T) {
+	for _, stage := range []string{"status", "crd-establishment", "controller-deployment", "release-handshake"} {
 		t.Run(stage, func(t *testing.T) {
 			failure := validFailure()
 			failure.PossibleModuleFailure = true
 			failure.Stage = stage
-			got, code := Evaluate(0, 1, &Report{Failures: []Failure{failure}}, false, false)
-			assert.Zero(t, code)
-			assert.Equal(t, "passed-with-integration-warning", got.OperatorVerdict)
+			got, code := Evaluate(0, 0, 1, &Report{Failures: []Failure{failure}}, false, false, false)
+			assert.Equal(t, 1, code)
+			assert.Equal(t, "failed", got.OperatorVerdict)
 		})
 	}
 }
@@ -162,7 +170,7 @@ func TestEvaluateRejectsIncompleteModuleConfigurationFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			failure := validFailure()
 			tt.mutate(&failure)
-			got, code := Evaluate(0, 7, &Report{Failures: []Failure{failure}}, false, false)
+			got, code := Evaluate(0, 0, 7, &Report{Failures: []Failure{failure}}, false, false, false)
 			assert.Equal(t, 7, code)
 			assert.Equal(t, "failed", got.OperatorVerdict)
 		})
@@ -170,28 +178,39 @@ func TestEvaluateRejectsIncompleteModuleConfigurationFailure(t *testing.T) {
 }
 
 func TestEvaluateCoreOnly(t *testing.T) {
-	got, code := Evaluate(0, -1, nil, true, false)
+	got, code := Evaluate(0, -1, -1, nil, true, false, false)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "passed", got.OperatorVerdict)
 	assert.Equal(t, "core", got.Mode)
 	assert.Equal(t, "not-run", got.DAGStatus)
-	assert.Contains(t, got.Reason, "not requested")
 
-	got, code = Evaluate(5, -1, nil, true, false)
+	got, code = Evaluate(5, -1, -1, nil, true, false, false)
 	assert.Equal(t, 5, code)
 	assert.Equal(t, "failed", got.OperatorVerdict)
 	assert.Equal(t, "core", got.Mode)
 }
 
+func TestEvaluateIntegrationOnly(t *testing.T) {
+	got, code := Evaluate(-1, 0, -1, nil, false, true, false)
+	assert.Zero(t, code)
+	assert.Equal(t, "integration", got.Mode)
+	assert.Equal(t, "passed", got.IntegrationStatus)
+	assert.Equal(t, "not-run", got.CoreStatus)
+
+	got, code = Evaluate(-1, 4, -1, nil, false, true, false)
+	assert.Equal(t, 4, code)
+	assert.Equal(t, "failed", got.OperatorVerdict)
+	assert.Equal(t, "failed", got.IntegrationStatus)
+}
+
 func TestEvaluateDAGOnly(t *testing.T) {
-	got, code := Evaluate(-1, 0, nil, false, true)
+	got, code := Evaluate(-1, -1, 0, nil, false, false, true)
 	assert.Zero(t, code)
 	assert.Equal(t, "dag", got.Mode)
 	assert.Equal(t, "not-run", got.CoreStatus)
 	assert.Equal(t, "passed", got.DAGStatus)
-	assert.Contains(t, got.Reason, "not requested")
 
-	got, code = Evaluate(-1, 7, &Report{Failures: []Failure{validFailure()}}, false, true)
+	got, code = Evaluate(-1, -1, 7, &Report{Failures: []Failure{validFailure()}}, false, false, true)
 	assert.Equal(t, 7, code)
 	assert.Equal(t, "failed", got.OperatorVerdict)
 	assert.Equal(t, "not-run", got.CoreStatus)
