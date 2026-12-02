@@ -1,30 +1,28 @@
 package e2e_test
 
 // RHOAIENG-101897: pre-upgrade capture of the platform default-ingress auth
-// stack. The five PreUpgrade tests assert the auth stack is healthy before
-// the cluster upgrade and capture its auth-relevant state into the baseline
-// ConfigMap consumed by the PostUpgrade tests: gatewayconfig.<field> entries
-// for the default-gateway GatewayConfig, gateway.identity and gateway.uid for
-// the data-science-gateway Gateway, oauthclient.* for the data-science
-// OAuthClient (including its grantMethod), credssecret.<key>Digest entries
-// for the kube-auth-proxy-creds Secret and kubeauthproxy.* entries for the
-// kube-auth-proxy Deployment (including its UID, so a delete-and-recreate
-// during the upgrade is detectable). Raw secret values never enter the
-// baseline or the logs (CWE-532): the OAuthClient secret and every
-// credentials-Secret value are stored as SHA-256 digests, and container args
-// carrying secret-like flags are refused outright by argDigestEntries.
+// stack. The five PreUpgrade tests assert the stack is healthy before the
+// cluster upgrade and capture its state into the baseline ConfigMap the
+// PostUpgrade tests compare against: the default-gateway GatewayConfig spec,
+// the Gateway's identity and UID, the data-science OAuthClient, the
+// kube-auth-proxy credentials Secret (key set, SHA-256 digests) and the
+// kube-auth-proxy Deployment (args, image, UID). Raw secret values never
+// enter the baseline or the logs (CWE-532); secret-like args are refused
+// outright.
 //
-// Baseline assembly: Go runs the tests of one binary sequentially in source
-// order, so each test asserts its subject and records its entries into the
-// package-level platformAuthBaseline map, and the final test
-// (TestPreUpgradeKubeAuthProxyAvailable) persists the complete map exactly
-// once via saveUpgradeBaseline. No test calls t.Parallel, so the map needs
-// no synchronization. Before persisting, the final test enforces completeness
-// (requireCompletePlatformAuthBaseline): every static schema key must be
-// present — except the oauthclient.* keys on the OIDC skip path — so a
-// failed earlier test or a -run filter cannot save a partial baseline that
-// the PostUpgrade phase would silently accept. The PreUpgrade phase is
-// meaningful only when run as a whole:
+// Out of scope are the artifacts the operator renders from that state —
+// the EnvoyFilter (data-science-authn-filter), the proxy container env and
+// secret refs, the TLS cert/key Secret and the HTTPRoutes: they carry no
+// source-of-truth config of their own, so an upgrade changing them while
+// the captured state is unchanged is a controller regression covered by the
+// ordinary e2e suite; the PostUpgrade identity, rollout and OAuth-redirect
+// checks verify the rendered stack still serves the auth flow.
+//
+// Tests run sequentially in source order (no t.Parallel): each records its
+// entries into the package-level platformAuthBaseline map and the final
+// test (TestPreUpgradeKubeAuthProxyAvailable) persists the complete map
+// once, after requireCompletePlatformAuthBaseline refuses a partial
+// capture. Run the phase as a whole:
 //
 //	E2E_TEST_TAG=PreUpgrade go test ./tests/e2e/ -run 'TestPreUpgrade' -v -count=1
 
@@ -639,17 +637,10 @@ func TestPreUpgradeKubeAuthProxyAvailable(t *testing.T) {
 		deployment := &appsv1.Deployment{}
 		g.Expect(tc.Client().Get(ctx, deploymentKey, deployment)).To(Succeed(),
 			"Deployment %s/%s should exist before the upgrade", upgradeAuthNamespace, upgradeAuthProxyName)
-		g.Expect(deploymentAvailable(deployment)).To(BeTrue(),
-			"Deployment %s/%s should be Available before the upgrade", upgradeAuthNamespace, upgradeAuthProxyName)
-		desiredReplicas := int32(1)
-		if deployment.Spec.Replicas != nil {
-			desiredReplicas = *deployment.Spec.Replicas
-		}
-		g.Expect(desiredReplicas).To(BeNumerically(">", 0),
-			"Deployment %s/%s must not be scaled to zero before the upgrade", upgradeAuthNamespace, upgradeAuthProxyName)
-		g.Expect(deployment.Status.ReadyReplicas).To(Equal(desiredReplicas),
-			"Deployment %s/%s should have all %d replicas ready before the upgrade",
-			upgradeAuthNamespace, upgradeAuthProxyName, desiredReplicas)
+		g.Expect(deploymentRolledOut(deployment)).To(BeTrue(),
+			"Deployment %s/%s should be fully rolled out before the upgrade (current generation observed, "+
+				"not scaled to zero, all desired replicas updated and available)",
+			upgradeAuthNamespace, upgradeAuthProxyName)
 		captured = deployment
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
 
@@ -895,6 +886,11 @@ func TestEffectiveAuthProxyTimeout(t *testing.T) {
 			config: &serviceApi.GatewayConfig{},
 			want:   "5s",
 		},
+		{
+			name:   "nil config falls back to the default",
+			config: nil,
+			want:   "5s",
+		},
 	}
 
 	for _, tt := range tests {
@@ -959,6 +955,7 @@ func requirePostUpgradeBaseline(t *testing.T, ctx context.Context, c client.Clie
 	require.NoError(t, err,
 		"should load the platform-auth baseline ConfigMap %s/%s captured by the PreUpgrade phase",
 		upgradeBaselineNamespace, upgradeBaselineCMName)
+	requireBaselineSchemaVersion(t, baseline)
 	return baseline
 }
 
@@ -996,8 +993,7 @@ func imageRepository(image string) string {
 // upgrade are allowed inside existing settings), scalars and lists must
 // match exactly. Failure messages name the setting path and the missing
 // keys, never values.
-func assertSettingsSubset(t *testing.T, resource, settingPath string, baseline, current any) {
-	t.Helper()
+func assertSettingsSubset(t require.TestingT, resource, settingPath string, baseline, current any) {
 	baselineMap, baselineIsMap := baseline.(map[string]any)
 	if !baselineIsMap {
 		require.Equal(t, baseline, current, "%s setting %q changed after the upgrade", resource, settingPath)
@@ -1030,16 +1026,15 @@ func assertSettingsSubset(t *testing.T, resource, settingPath string, baseline, 
 // Otherwise both sides must unmarshal and assertSettingsSubset applies the
 // recursive subset comparison (new nested fields introduced by the upgrade
 // are allowed, dropped or changed ones are not).
-func requireJSONSettingPreserved(t *testing.T, resource, key, baselineValue, currentValue string) {
-	t.Helper()
+func requireJSONSettingPreserved(t require.TestingT, resource, key, baselineValue, currentValue string) {
 	if baselineValue == baselineUnset {
 		return
 	}
-	if currentValue == baselineUnset {
-		require.NotEqual(t, baselineUnset, currentValue,
-			"%s setting %q was removed after the upgrade", resource, key)
-		return
-	}
+	// A concrete baseline value may not become unset: this is the
+	// JSON-comparison's removed-setting branch, kept as one unconditional
+	// check instead of an if-block around a constant-failing assertion.
+	require.NotEqual(t, baselineUnset, currentValue,
+		"%s setting %q was removed after the upgrade", resource, key)
 	var baselineJSON, currentJSON any
 	require.NoError(t, json.Unmarshal([]byte(baselineValue), &baselineJSON),
 		"baseline entry %q should be valid JSON or %q", key, baselineUnset)
@@ -1075,9 +1070,10 @@ var gatewayConfigJSONBaselineKeys = map[string]struct{}{
 //
 // The capture-time completeness guard guarantees a same-version baseline
 // carries the full schema, so baseline-side iteration does not weaken the
-// missing-baseline-entry hard-fail rule.
-func requireSettingsEntriesPreserved(t *testing.T, resource string, baseline, current map[string]string) {
-	t.Helper()
+// missing-baseline-entry hard-fail rule. The TestingT parameter (not
+// *testing.T) is what lets the unit tests below pin the failure branches
+// through failureRecorder without a cluster.
+func requireSettingsEntriesPreserved(t require.TestingT, resource string, baseline, current map[string]string) {
 	for key, baselineValue := range baseline {
 		if _, isJSON := gatewayConfigJSONBaselineKeys[key]; isJSON {
 			requireJSONSettingPreserved(t, resource, key, baselineValue, current[key])
@@ -1098,18 +1094,14 @@ func requireSettingsEntriesPreserved(t *testing.T, resource string, baseline, cu
 
 // settingsComparisonFails reports whether requireSettingsEntriesPreserved
 // fails on the given maps, without failing the caller's test: the
-// comparison runs against a throwaway *testing.T in a separate goroutine —
-// require's FailNow (runtime.Goexit) then terminates only that goroutine —
-// and the deferred report is read after the goroutine ends. This pins the
-// comparison's failure branches in unit tests that never touch a cluster.
+// comparison runs against a failureRecorder, which implements
+// require.TestingT, collects the failure messages and never terminates the
+// test. This pins the comparison's failure branches in unit tests that
+// never touch a cluster.
 func settingsComparisonFails(baseline, current map[string]string) bool {
-	throwaway := &testing.T{}
-	failed := make(chan bool, 1)
-	go func() {
-		defer func() { failed <- throwaway.Failed() }()
-		requireSettingsEntriesPreserved(throwaway, "GatewayConfig default-gateway", baseline, current)
-	}()
-	return <-failed
+	recorder := &failureRecorder{}
+	requireSettingsEntriesPreserved(recorder, "GatewayConfig default-gateway", baseline, current)
+	return len(recorder.failures) > 0
 }
 
 // TestRequireSettingsEntriesPreserved pins the subset semantics of the
@@ -1333,6 +1325,69 @@ func TestPostUpgradeOAuthClientRegistrationPreserved(t *testing.T) {
 		require.Equal(t, requireBaselineEntry(t, baseline, comparison.key), currentEntries[comparison.key],
 			"OAuthClient %s %s", upgradeOAuthClientName, comparison.msg)
 	}
+}
+
+// TestPostUpgradeOAuthRedirectContinuity probes the upgrade's actual
+// user-facing behavior instead of another captured object: a GET on the default
+// ingress must still redirect to the cluster OAuth server's authorize
+// endpoint with the platform OAuth client id. Every other PostUpgrade test
+// compares digests of captured objects; this one proves those objects still
+// add up to a working default-ingress authentication flow — if the upgrade
+// broke routing, the TLS secret wiring or the OAuth client registration in
+// a way digests cannot see, the browser never reaches a login page.
+func TestPostUpgradeOAuthRedirectContinuity(t *testing.T) {
+	skipUnlessUpgradePhase(t, PostUpgrade)
+
+	tc, err := NewTestContext(t)
+	require.NoError(t, err)
+	ctx := tc.Context()
+	baseline := requirePostUpgradeBaseline(t, ctx, tc.Client())
+
+	// On BYOIDC clusters the redirect targets the external identity
+	// provider, not the integrated OpenShift OAuth server, so the probe
+	// cannot assert on oauth/authorize. The skip is licensed only by a
+	// recorded absence, mirroring TestPostUpgradeOAuthClientRegistration
+	// Preserved: a provider switch from OpenShift OAuth to oidc during the
+	// upgrade is a default-ingress auth regression, not a skip.
+	if clusterAuthUsesOIDC(t, ctx, tc.Client()) {
+		_, absentAtCapture := baseline[baselineKeyOAuthOIDCAbsent]
+		require.True(t, absentAtCapture,
+			"kube-auth-proxy runs --provider=oidc after the upgrade but the baseline carries an "+
+				"OpenShift OAuth capture: the upgrade switched the default ingress off the integrated "+
+				"OAuth server")
+		t.Skipf(
+			"kube-auth-proxy runs --provider=oidc and the PreUpgrade phase recorded the absence: " +
+				"this cluster authenticates via an external OIDC provider instead of the integrated " +
+				"OpenShift OAuth server, so the redirect targets the identity provider (expected " +
+				"skip on BYOIDC clusters)",
+		)
+	}
+
+	gatewayConfig := &serviceApi.GatewayConfig{}
+	require.NoError(t, tc.Client().Get(ctx, types.NamespacedName{Name: upgradeGatewayConfigName}, gatewayConfig),
+		"GatewayConfig %s should still exist after the upgrade", upgradeGatewayConfigName)
+	hostname, err := gateway.GetFQDN(ctx, tc.Client(), gatewayConfig)
+	require.NoError(t, err, "should resolve the default ingress hostname from GatewayConfig %s", upgradeGatewayConfigName)
+	probeURL := "https://" + hostname + "/"
+
+	probe := oauthProbeClient()
+	var lastErr error
+	require.Eventually(t, func() bool {
+		// The router or Envoy can briefly serve errors right after the
+		// operator upgrade while backends settle; each attempt gets its own
+		// bounded context so one hung connection cannot stall the probe.
+		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		statusCode, location, err := probeOAuthRedirect(probeCtx, probe, probeURL)
+		if err != nil {
+			lastErr = err
+			return false
+		}
+		lastErr = oauthRedirectError(statusCode, location)
+		return lastErr == nil
+	}, 5*time.Minute, 10*time.Second,
+		"GET %s must redirect to the cluster OAuth server with the platform OAuth client id; "+
+			"the default ingress authentication flow is broken after the upgrade: %v", probeURL, lastErr)
 }
 
 // TestPostUpgradeCredentialsSecretKeysPreserved verifies that the

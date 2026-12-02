@@ -1,9 +1,13 @@
 package e2e_test
 
 import (
+	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -85,9 +89,17 @@ const bareFlagMarker = "\x00bare"
 
 // effectiveAuthProxyTimeout resolves the auth timeout the gateway controller
 // applies: the deprecated authTimeout string wins over authProxyTimeout,
-// with 5s as the default — mirroring getGatewayAuthProxyTimeout in
-// internal/controller/services/gateway.
+// with 5s as the default and a nil config falling back to the default — the
+// same resolution order as getGatewayAuthProxyTimeout in
+// internal/controller/services/gateway. One deliberate divergence: the
+// controller returns the legacy authTimeout string verbatim, while this
+// helper normalizes it through time.Duration.String() ("60s" → "1m0s"), so
+// a legacy value and an equivalent migrated authProxyTimeout capture the
+// same effective timeout and remain comparable across the upgrade.
 func effectiveAuthProxyTimeout(config *serviceApi.GatewayConfig) string {
+	if config == nil {
+		return "5s"
+	}
 	if config.Spec.AuthTimeout != "" {
 		// Normalize through time.Duration.String() so a legacy "60s" and a
 		// migrated authProxyTimeout of 1m capture the same effective timeout.
@@ -439,4 +451,145 @@ func TestSecretDataDigests(t *testing.T) {
 	t.Run("secret with no data yields no digests", func(t *testing.T) {
 		assert.Empty(t, secretDataDigests(&corev1.Secret{}))
 	})
+}
+
+// oauthProbeClient builds the HTTP client for the OAuth continuity probe.
+// TLS verification is skipped — the route certificate is the cluster
+// ingress's, not something the test trusts — and redirects are not followed,
+// so the probe can inspect the redirect's Location header directly.
+func oauthProbeClient() *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				// #nosec G402 -- e2e probe of a cluster ingress route with its own self-signed certificate
+				InsecureSkipVerify: true,
+			},
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// probeOAuthRedirect performs a GET against url and returns the response
+// status and Location header without following the redirect. The caller
+// bounds the probe with the context.
+func probeOAuthRedirect(ctx context.Context, client *http.Client, url string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, "", fmt.Errorf("build probe request for %s: %w", url, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", fmt.Errorf("probe %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location"), nil
+}
+
+// oauthRedirectError reports why a probe response is not the expected
+// integrated-OAuth redirect, or nil when it is: a 3xx redirect whose
+// Location targets the cluster OAuth authorize endpoint with the platform
+// OAuth client id. On external-OIDC clusters the redirect targets the IdP
+// instead; callers skip the probe there rather than relax this check.
+func oauthRedirectError(statusCode int, location string) error {
+	if statusCode < 300 || statusCode > 399 {
+		return fmt.Errorf("expected a 3xx redirect to the cluster OAuth server, got status %d", statusCode)
+	}
+	if !strings.Contains(location, "oauth/authorize") {
+		return fmt.Errorf("redirect Location %q does not target the cluster OAuth authorize endpoint", location)
+	}
+	if !strings.Contains(location, "client_id=data-science") {
+		return fmt.Errorf("redirect Location %q does not carry the platform OAuth client id", location)
+	}
+	return nil
+}
+
+// TestOAuthRedirectError pins the redirect validation behind the OAuth
+// continuity probe: only a 3xx redirect to the cluster OAuth authorize
+// endpoint carrying the platform client id passes. No cluster access.
+func TestOAuthRedirectError(t *testing.T) {
+	const oauthLocation = "https://oauth-openshift.apps.example.com/oauth/authorize" +
+		"?approval_prompt=force&client_id=data-science&redirect_uri=https%3A%2F%2Frh-ai.apps.example.com%2Foauth2%2Fcallback"
+
+	cases := []struct {
+		name       string
+		statusCode int
+		location   string
+		wantFails  bool
+	}{
+		{
+			name:       "302 to the cluster OAuth authorize endpoint with the platform client id",
+			statusCode: http.StatusFound,
+			location:   oauthLocation,
+		},
+		{
+			name:       "307 redirect with the same properties passes",
+			statusCode: http.StatusTemporaryRedirect,
+			location:   oauthLocation,
+		},
+		{
+			name:       "200 is not a redirect",
+			statusCode: http.StatusOK,
+			location:   "",
+			wantFails:  true,
+		},
+		{
+			name:       "302 to a different endpoint",
+			statusCode: http.StatusFound,
+			location:   "https://rh-ai.apps.example.com/",
+			wantFails:  true,
+		},
+		{
+			name:       "302 to OAuth without the platform client id",
+			statusCode: http.StatusFound,
+			location:   "https://oauth-openshift.apps.example.com/oauth/authorize?client_id=other",
+			wantFails:  true,
+		},
+		{
+			name:       "302 without a Location header",
+			statusCode: http.StatusFound,
+			location:   "",
+			wantFails:  true,
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			err := oauthRedirectError(tt.statusCode, tt.location)
+			if tt.wantFails {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestProbeOAuthRedirect pins the probe's HTTP mechanics against a local
+// TLS test server with an untrusted certificate: the client must accept the
+// certificate, return the redirect's status and Location, and never follow
+// the redirect (a followed redirect would report the target's response
+// instead of the auth redirect itself). No cluster access.
+func TestProbeOAuthRedirect(t *testing.T) {
+	const location = "https://oauth-openshift.apps.example.com/oauth/authorize?client_id=data-science"
+	followed := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth2/callback" {
+			followed = true
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Location", location)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer server.Close()
+
+	statusCode, gotLocation, err := probeOAuthRedirect(t.Context(), oauthProbeClient(), server.URL+"/")
+	require.NoError(t, err, "the probe must accept the server's untrusted certificate")
+	require.Equal(t, http.StatusFound, statusCode)
+	require.Equal(t, location, gotLocation)
+	require.False(t, followed, "the probe client must not follow redirects")
+
+	_, _, err = probeOAuthRedirect(t.Context(), oauthProbeClient(), "http://127.0.0.1:1/")
+	require.Error(t, err, "a refused connection must surface as an error, not a silent pass")
 }

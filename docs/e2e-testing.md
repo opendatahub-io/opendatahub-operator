@@ -96,7 +96,7 @@ The `E2E_TEST_TAG` variable (or `--tag` flag) selects which tests run:
 
 | Tag | Description |
 |-----|-------------|
-| `All` | Run every test (default) |
+| `All` | Run every test except the upgrade-phase tests (default) |
 | `Smoke` | Smoke-tier tests |
 | `Tier1` | Tier 1 tests |
 | `Tier2` | Tier 2 tests |
