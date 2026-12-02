@@ -27,7 +27,13 @@ const (
 	RayKind         = "Ray"
 )
 
-type RayCommonSpec struct{}
+type RayCommonSpec struct {
+	// PodMonitorEnabled controls automatic UWM monitoring for Ray workloads.
+	// Disabling it removes existing owned PodMonitors and metrics ingress policies.
+	// +kubebuilder:default=true
+	// +optional
+	PodMonitorEnabled *bool `json:"podMonitorEnabled,omitempty"`
+}
 
 // RayCommonStatus defines the shared observed state of Ray
 type RayCommonStatus struct {

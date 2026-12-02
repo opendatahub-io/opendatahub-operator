@@ -135,6 +135,49 @@ func rayTestSuite(t *testing.T) {
 				)),
 			)
 		}},
+		{"Validate global PodMonitor toggle", func(t *testing.T) {
+			t.Helper()
+			skipUnless(t, Tier1)
+
+			original := true
+			if enabled := tc.FetchDataScienceCluster().Spec.Components.Ray.PodMonitorEnabled; enabled != nil {
+				original = *enabled
+			}
+			setEnabled := func(enabled bool) {
+				tc.EventuallyResourcePatched(
+					WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
+					WithMutateFunc(testf.Transform(`.spec.components.ray.podMonitorEnabled = %t`, enabled)),
+					WithCondition(jq.Match(`.spec.components.ray.podMonitorEnabled == %t`, enabled)),
+				)
+			}
+			t.Cleanup(func() { setEnabled(original) })
+
+			for _, enabled := range []bool{false, true} {
+				setEnabled(enabled)
+				tc.EnsureResourceExists(
+					WithMinimalObject(moduleGVK, moduleCRNN),
+					WithCondition(jq.Match(`.spec.podMonitorEnabled == %t`, enabled)),
+					WithCustomErrorMsg("Ray module CR must preserve podMonitorEnabled=%t; check the installed module CRD schema", enabled),
+				)
+				tc.EnsureResourceExists(
+					WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: "kuberay-operator"}),
+					WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
+					WithCondition(And(
+						jq.Match(`
+							.spec.template.spec.containers[] | select(.name == "kuberay-operator")
+							| .args[] | select(startswith("--feature-gates="))
+							| ltrimstr("--feature-gates=") | split(",") | index("RayClusterPodMonitor=%t") != null
+						`, enabled),
+						jq.Match(`
+							.status.observedGeneration == .metadata.generation
+							and .status.updatedReplicas == .spec.replicas
+							and .status.readyReplicas == .spec.replicas
+							and .status.replicas == .spec.replicas
+						`),
+					)),
+				)
+			}
+		}},
 		{"Validate releases mirrored to DSC", func(t *testing.T) {
 			t.Helper()
 			skipUnless(t, Tier1)

@@ -6,6 +6,7 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
@@ -100,6 +101,30 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	g.Expect(spec).ShouldNot(HaveKey("managementState"),
 		"managementState is a DSC-level field and must not be projected into the component CR")
 	g.Expect(spec["applicationsNamespace"]).Should(Equal(testAppsNS))
+}
+
+func TestBuildModuleCR_PodMonitorEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled *bool
+	}{
+		{name: "default"}, {name: "enabled", enabled: new(true)}, {name: "disabled", enabled: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enabled := tc.enabled
+			g := NewWithT(t)
+			dscCtx := newDSCContext(operatorv1.Managed)
+			dscCtx.DSC.Spec.Components.Ray.PodMonitorEnabled = enabled
+			u, err := ray.NewHandler().BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfig())
+			g.Expect(err).ShouldNot(HaveOccurred())
+			value, found, err := unstructured.NestedBool(u.Object, "spec", "podMonitorEnabled")
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(found).Should(Equal(enabled != nil))
+			if enabled != nil {
+				g.Expect(value).Should(Equal(*enabled))
+			}
+		})
+	}
 }
 
 func TestBuildModuleCR_NilDSCContextReturnsError(t *testing.T) {

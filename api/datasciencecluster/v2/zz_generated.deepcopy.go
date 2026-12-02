@@ -33,7 +33,7 @@ func (in *Components) DeepCopyInto(out *Components) {
 	in.AIPipelines.DeepCopyInto(&out.AIPipelines)
 	in.Kserve.DeepCopyInto(&out.Kserve)
 	in.Kueue.DeepCopyInto(&out.Kueue)
-	out.Ray = in.Ray
+	in.Ray.DeepCopyInto(&out.Ray)
 	out.TrustyAI = in.TrustyAI
 	out.ModelRegistry = in.ModelRegistry
 	out.TrainingOperator = in.TrainingOperator
