@@ -54,17 +54,9 @@ func gatewayAuthState(rr *odhtypes.ReconciliationRequest) map[string]authProxyRe
 	return state
 }
 
-// gatewayResourceCollectable decides whether the gateway garbage collector may
-// delete one of the operator's own resources.
-//
-// Backend TLS artifacts (RHAI-19666) are decided by the desired set recorded
-// during this reconcile rather than by the instance generation: a route
-// removal is a watch event, so waiting for a generation bump would orphan the
-// policy and its trust bundle forever. Everything else keeps the standard
-// rules, with one exception: a target whose authentication preparation failed
-// this pass preserves its existing stack. Kind and name are matched so
-// unrelated resources, and removed targets, still use normal garbage
-// collection.
+// gatewayResourceCollectable decides whether the gateway garbage collector
+// may delete one of the operator's resources: backend TLS artifacts follow
+// the desired set recorded this reconcile; failed-auth targets keep their stack.
 func gatewayResourceCollectable(rr *odhtypes.ReconciliationRequest, resource unstructured.Unstructured) (bool, error) {
 	if collectable, decided := backendTLSArtifactCollectable(rr, resource); decided {
 		return collectable, nil

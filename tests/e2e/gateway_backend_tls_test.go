@@ -40,19 +40,13 @@ const (
 	backendTLSTrustedPath = "/backend-tls-trusted"
 	backendTLSPort        = int32(8443)
 
-	// backendTLSEnvoyConfigMapName names the shared Envoy bootstrap ConfigMap
-	// both static backends run. backendTLSTokenExpiration bounds the probe
-	// token lifetime (seconds).
 	backendTLSEnvoyConfigMapName = "backend-tls-envoy-config"
 	backendTLSTokenExpiration    = int64(3600)
 )
 
 // backendTLSEnvoyBootstrap is the Envoy configuration both backends run: a
-// static HTTPS server that answers 200 to every request with whichever
-// certificate is mounted at /etc/tls/private. It has no other behaviour, so
-// the gateway's response reflects only whether upstream TLS verification
-// passed. The Envoy v3 configuration API is stable across Envoy releases,
-// unlike the flag surface of an auth proxy bent into a static server.
+// static HTTPS server answering 200 with the mounted certificate — the
+// gateway's response reflects only whether upstream TLS verification passed.
 const backendTLSEnvoyBootstrap = `admin:
   address: { socket_address: { address: 127.0.0.1, port_value: 9901 } }
 static_resources:
@@ -88,9 +82,9 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 `
 
-// skipUnlessBackendTLSPolicyV1Served skips the test when the cluster does not
-// serve BackendTLSPolicy v1 (Gateway API < v1.4, or a terminating CRD): the
-// operator's gate keeps verification off and backends keep the wildcard rule.
+// skipUnlessBackendTLSPolicyV1Served skips when the cluster does not serve
+// BackendTLSPolicy v1 (Gateway API < v1.4, or a terminating CRD) — the
+// operator's gate keeps verification off.
 func (tc *GatewayTestCtx) skipUnlessBackendTLSPolicyV1Served(t *testing.T) {
 	t.Helper()
 
@@ -103,11 +97,9 @@ func (tc *GatewayTestCtx) skipUnlessBackendTLSPolicyV1Served(t *testing.T) {
 	}
 }
 
-// ValidateBackendTLSPolicies verifies that the operator renders the trust-bundle
-// ConfigMap and BackendTLSPolicies for its own gateway backends (RHAI-19666).
-// The oauth-callback route backend (kube-auth-proxy) is rendered by the
-// controller in every auth mode, so its policy is always expected. Its Service
-// exposes two ports, so the policy is scoped to the routed https port.
+// ValidateBackendTLSPolicies verifies the trust-bundle ConfigMap and policies
+// rendered for the operator's own backends (the always-rendered oauth-callback
+// route is the expected case).
 func (tc *GatewayTestCtx) ValidateBackendTLSPolicies(t *testing.T) {
 	t.Helper()
 
@@ -153,13 +145,9 @@ func (tc *GatewayTestCtx) ValidateBackendTLSPolicies(t *testing.T) {
 	t.Log("BackendTLSPolicy and trust bundle rendering verified")
 }
 
-// ValidateBackendTLSRejectsUntrustedCertificate proves certificate verification
-// is enforced (RHAI-19666 AC3). Two identical Envoy backends ride the gateway
-// through operator-owned routes: a trusted one whose certificate is issued by
-// the platform service CA, and a hostile one with a self-signed certificate.
-// The trusted twin must serve traffic (non-503) while the hostile twin is
-// rejected with a 503 — together the two distinguish certificate rejection
-// from a dead upstream. Removing the routes garbage-collects the policies.
+// ValidateBackendTLSRejectsUntrustedCertificate proves enforcement: identical
+// twins ride the gateway, service-CA-signed serves while the self-signed 503s;
+// removing a route garbage-collects its policy.
 func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testing.T) {
 	t.Helper()
 
@@ -169,9 +157,8 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 
 	ctx := tc.Context()
 
-	// The backends reuse the Envoy image the operator's own gateway pods run:
-	// it is pullable wherever the gateway is deployed, mirrored registries
-	// included, and needs no configuration beyond a static bootstrap.
+	// The backends reuse the Envoy image the gateway pods run: pullable
+	// wherever the gateway is deployed, mirrored registries included.
 	envoyImage := tc.getGatewayImage(t)
 	if envoyImage == "" {
 		t.Skip("no gateway pods found; backend TLS verification needs the gateway's Envoy image")
@@ -188,25 +175,22 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 	}
 	err := tc.Client().Create(ctx, envoyConfig)
 	tc.g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
-	// A closure, not a bare defer of the Expect call: defer evaluates call
-	// arguments at defer time, so the Delete itself must live inside the
-	// deferred function or it would run immediately.
+	// A closure, not a bare defer: defer evaluates arguments at defer time,
+	// so the Delete must live inside the deferred function.
 	defer func() {
 		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, envoyConfig))).To(Succeed())
 	}()
 
-	// Register cleanup before setup: a readiness failure inside the setup
-	// helper aborts the test's deferred calls, so a defer registered after a
-	// failed create would leak the backend objects. The cleanup tolerates
-	// resources that were never created.
+	// Register cleanup before setup: a setup failure aborts deferred calls,
+	// so a later defer would leak the objects.
 	defer tc.deleteBackendTLSBackend(t, backendTLSTrustedName, appsNamespace)
 	tc.createBackendTLSStaticBackend(t, envoyImage, backendTLSTrustedName, appsNamespace, true)
 	defer tc.deleteBackendTLSBackend(t, backendTLSHostileName, appsNamespace)
 	tc.createBackendTLSStaticBackend(t, envoyImage, backendTLSHostileName, appsNamespace, false)
 
-	// A route that never attached to the gateway would send the probe to the
-	// catch-all backend instead of ours: assert acceptance so a routing
-	// failure cannot masquerade as a TLS verdict.
+	// A route that never attached would send the probe to the catch-all
+	// backend: assert acceptance so a routing failure cannot masquerade as a
+	// TLS verdict.
 	for _, backend := range []string{backendTLSTrustedName, backendTLSHostileName} {
 		backendName := backend
 		tc.g.Eventually(func(g Gomega) {
@@ -240,9 +224,8 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 
 	httpClient := &http.Client{
 		Timeout: 30 * time.Second,
-		// Redirects are never followed: a followed redirect would report the
-		// destination's status (the OAuth login page answers 200) and weaken
-		// every probe against it.
+		// Redirects are never followed: a followed one would report the login
+		// page's 200 and weaken every probe.
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -254,9 +237,8 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 		},
 	}
 
-	// Trusted twin: the service-CA-signed backend must answer with the
-	// static body itself. This is the positive control that makes the
-	// hostile twin's 503 meaningful.
+	// Trusted twin: the service-CA-signed backend must answer with the static
+	// body — the positive control that makes the hostile twin's 503 meaningful.
 	tc.g.Eventually(func(g Gomega) {
 		status, body := tc.probeBackendTLSPath(g, ctx, httpClient, gatewayURL+backendTLSTrustedPath, token)
 		g.Expect(status).To(Equal(http.StatusOK),
@@ -316,9 +298,8 @@ func (tc *GatewayTestCtx) probeBackendTLSPath(g Gomega, ctx context.Context, htt
 	return resp.StatusCode, string(body)
 }
 
-// getGatewayImage returns the image the operator's gateway pods run, or ""
-// when no gateway pod exists. The static TLS backends reuse it: it is pullable
-// on the cluster by definition, including disconnected mirrors.
+// getGatewayImage returns the image the gateway pods run, or "" when none
+// exists (the static backends reuse it — pullable on-cluster by definition).
 func (tc *GatewayTestCtx) getGatewayImage(t *testing.T) string {
 	t.Helper()
 
@@ -343,11 +324,9 @@ func (tc *GatewayTestCtx) getGatewayImage(t *testing.T) string {
 	return ""
 }
 
-// createBackendTLSStaticBackend deploys a static-200 HTTPS backend (Envoy with
-// the shared bootstrap) plus an operator-owned HTTPRoute on the default
-// gateway. When trusted is true the Service carries the OpenShift serving-cert
-// annotation, so the platform issues a service-CA-signed certificate;
-// otherwise a self-signed certificate is generated and mounted.
+// createBackendTLSStaticBackend deploys a static-200 HTTPS backend plus an
+// operator-owned HTTPRoute; trusted=true adds the serving-cert annotation,
+// else a self-signed certificate is mounted.
 func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, name, namespace string, trusted bool) {
 	t.Helper()
 
@@ -447,11 +426,8 @@ func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, nam
 		},
 		Spec: gwapiv1.HTTPRouteSpec{
 			CommonRouteSpec: gwapiv1.CommonRouteSpec{
-				// Group and kind default to Gateway in
-				// gateway.networking.k8s.io for parentRefs. The namespace is
-				// set explicitly: Gateway API resolves an unset one to the
-				// route's own namespace, where no gateway exists, and the
-				// route would never attach.
+				// The namespace is explicit: an unset one resolves to the
+				// route's own namespace, where no gateway exists.
 				ParentRefs: []gwapiv1.ParentReference{{
 					Name:      gwapiv1.ObjectName(tc.gatewayName()),
 					Namespace: (*gwapiv1.Namespace)(&gatewayNamespace),
@@ -478,9 +454,8 @@ func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, nam
 	err = tc.Client().Create(ctx, route)
 	tc.g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
 
-	// Wait for the backend to serve TLS before probing through the gateway,
-	// so the verification result is about the certificate, not a missing
-	// endpoint.
+	// Wait for the backend to serve TLS before probing, so the result is
+	// about the certificate, not a missing endpoint.
 	tc.g.Eventually(func(g Gomega) bool {
 		ready := &appsv1.Deployment{}
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
@@ -505,9 +480,9 @@ func (tc *GatewayTestCtx) deleteBackendTLSBackend(t *testing.T, name, namespace 
 	}
 }
 
-// createBackendTLSTestToken returns a service-account bearer token that
-// kube-auth-proxy accepts (Kubernetes TokenReview); unauthenticated requests
-// are redirected before reaching the routed backend.
+// createBackendTLSTestToken returns a service-account bearer token
+// kube-auth-proxy accepts (TokenReview); unauthenticated requests are
+// redirected before reaching the backend.
 func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace string) string {
 	t.Helper()
 
@@ -532,8 +507,7 @@ func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace stri
 }
 
 // generateBackendTLSHostileCert creates a self-signed certificate for the
-// given DNS name. It is deliberately not signed by any CA in the operator
-// trust bundle.
+// given DNS name — deliberately not signed by any CA in the trust bundle.
 func generateBackendTLSHostileCert(dnsName string) ([]byte, []byte, error) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
