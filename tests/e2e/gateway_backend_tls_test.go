@@ -89,12 +89,8 @@ static_resources:
 `
 
 // skipUnlessBackendTLSPolicyV1Served skips the test when the cluster does not
-// serve BackendTLSPolicy v1. The operator's CRD gate deliberately keeps
-// backend TLS verification off on such clusters — Gateway API installs older
-// than v1.4 (for example OCP 4.20's v1alpha3-only CRDs) — and every backend
-// keeps flowing through the wildcard insecureSkipVerify rule, so there is
-// nothing to assert here. Uses the operator's own gate (cluster.HasCRD via
-// backendTLSPolicyCRDServed) instead of assuming unconditional rendering.
+// serve BackendTLSPolicy v1 (Gateway API < v1.4, or a terminating CRD): the
+// operator's gate keeps verification off and backends keep the wildcard rule.
 func (tc *GatewayTestCtx) skipUnlessBackendTLSPolicyV1Served(t *testing.T) {
 	t.Helper()
 
@@ -103,7 +99,7 @@ func (tc *GatewayTestCtx) skipUnlessBackendTLSPolicyV1Served(t *testing.T) {
 		t.Fatalf("failed to check whether BackendTLSPolicy v1 is served: %v", err)
 	}
 	if !served {
-		t.Skip("BackendTLSPolicy v1 is not served (Gateway API < v1.4); backend TLS verification is disabled by design on this cluster")
+		t.Skip("BackendTLSPolicy v1 is not served or its CRD is terminating; backend TLS verification is disabled by design on this cluster")
 	}
 }
 
