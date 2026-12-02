@@ -846,7 +846,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
-| `podMonitor` _[PodMonitorState](#podmonitorstate)_ | PodMonitor controls automatic UWM monitoring for Ray workloads.<br />Disabled removes existing owned PodMonitors and metrics ingress policies.<br />Defaults to Enabled when omitted. | Enabled | Enum: [Enabled Disabled] <br /> |
+| `podMonitor` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | PodMonitor controls automatic UWM monitoring for Ray workloads.<br />Removed deletes existing owned PodMonitors and metrics ingress policies.<br />Defaults to Managed when omitted. | Managed | Enum: [Managed Removed] <br /> |
 
 
 #### DSCRayStatus
@@ -1672,25 +1672,6 @@ _Appears in:_
 
 
 
-#### PodMonitorState
-
-_Underlying type:_ _string_
-
-PodMonitorState controls automatic PodMonitor management for Ray workloads.
-
-_Validation:_
-- Enum: [Enabled Disabled]
-
-_Appears in:_
-- [DSCRay](#dscray)
-- [RayCommonSpec](#raycommonspec)
-
-| Field | Description |
-| --- | --- |
-| `Enabled` |  |
-| `Disabled` |  |
-
-
 #### RawServiceConfig
 
 _Underlying type:_ _string_
@@ -1725,7 +1706,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `podMonitor` _[PodMonitorState](#podmonitorstate)_ | PodMonitor controls automatic UWM monitoring for Ray workloads.<br />Disabled removes existing owned PodMonitors and metrics ingress policies.<br />Defaults to Enabled when omitted. | Enabled | Enum: [Enabled Disabled] <br /> |
+| `podMonitor` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | PodMonitor controls automatic UWM monitoring for Ray workloads.<br />Removed deletes existing owned PodMonitors and metrics ingress policies.<br />Defaults to Managed when omitted. | Managed | Enum: [Managed Removed] <br /> |
 
 
 #### RayCommonStatus

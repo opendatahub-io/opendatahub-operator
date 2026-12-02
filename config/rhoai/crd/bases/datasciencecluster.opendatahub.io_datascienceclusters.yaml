@@ -654,14 +654,15 @@ spec:
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                       podMonitor:
-                        default: Enabled
+                        default: Managed
                         description: |-
                           PodMonitor controls automatic UWM monitoring for Ray workloads.
-                          Disabled removes existing owned PodMonitors and metrics ingress policies.
-                          Defaults to Enabled when omitted.
+                          Removed deletes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Managed when omitted.
                         enum:
-                        - Enabled
-                        - Disabled
+                        - Managed
+                        - Removed
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
                   sparkoperator:
@@ -2331,14 +2332,15 @@ spec:
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                       podMonitor:
-                        default: Enabled
+                        default: Managed
                         description: |-
                           PodMonitor controls automatic UWM monitoring for Ray workloads.
-                          Disabled removes existing owned PodMonitors and metrics ingress policies.
-                          Defaults to Enabled when omitted.
+                          Removed deletes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Managed when omitted.
                         enum:
-                        - Enabled
-                        - Disabled
+                        - Managed
+                        - Removed
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
                   sparkoperator:

@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"testing"
 
+	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -141,9 +142,9 @@ func rayTestSuite(t *testing.T) {
 
 			original := tc.FetchDataScienceCluster().Spec.Components.Ray.PodMonitor
 			if original == "" {
-				original = componentApi.PodMonitorEnabled
+				original = operatorv1.Managed
 			}
-			setState := func(state componentApi.PodMonitorState) {
+			setState := func(state operatorv1.ManagementState) {
 				tc.EventuallyResourcePatched(
 					WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 					WithMutateFunc(testf.Transform(`.spec.components.ray.podMonitor = "%s"`, state)),
@@ -152,7 +153,7 @@ func rayTestSuite(t *testing.T) {
 			}
 			t.Cleanup(func() { setState(original) })
 
-			for _, state := range []componentApi.PodMonitorState{componentApi.PodMonitorDisabled, componentApi.PodMonitorEnabled} {
+			for _, state := range []operatorv1.ManagementState{operatorv1.Removed, operatorv1.Managed} {
 				setState(state)
 				tc.EnsureResourceExists(
 					WithMinimalObject(moduleGVK, moduleCRNN),
@@ -167,7 +168,7 @@ func rayTestSuite(t *testing.T) {
 							.spec.template.spec.containers[] | select(.name == "kuberay-operator")
 							| .args[] | select(startswith("--feature-gates="))
 							| ltrimstr("--feature-gates=") | split(",") | index("RayClusterPodMonitor=%t") != null
-						`, state != componentApi.PodMonitorDisabled),
+						`, state != operatorv1.Removed),
 						jq.Match(`
 							.status.observedGeneration == .metadata.generation
 							and .status.updatedReplicas == .spec.replicas

@@ -106,9 +106,9 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 func TestBuildModuleCR_PodMonitor(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		state componentApi.PodMonitorState
+		state operatorv1.ManagementState
 	}{
-		{name: "default"}, {name: "enabled", state: componentApi.PodMonitorEnabled}, {name: "disabled", state: componentApi.PodMonitorDisabled},
+		{name: "default"}, {name: "managed", state: operatorv1.Managed}, {name: "removed", state: operatorv1.Removed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)

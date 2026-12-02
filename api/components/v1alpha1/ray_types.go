@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	operatorv1 "github.com/openshift/api/operator/v1"
+
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 )
 
@@ -27,22 +29,14 @@ const (
 	RayKind         = "Ray"
 )
 
-// PodMonitorState controls automatic PodMonitor management for Ray workloads.
-// +kubebuilder:validation:Enum=Enabled;Disabled
-type PodMonitorState string
-
-const (
-	PodMonitorEnabled  PodMonitorState = "Enabled"
-	PodMonitorDisabled PodMonitorState = "Disabled"
-)
-
 type RayCommonSpec struct {
 	// PodMonitor controls automatic UWM monitoring for Ray workloads.
-	// Disabled removes existing owned PodMonitors and metrics ingress policies.
-	// Defaults to Enabled when omitted.
-	// +kubebuilder:default=Enabled
+	// Removed deletes existing owned PodMonitors and metrics ingress policies.
+	// Defaults to Managed when omitted.
+	// +kubebuilder:validation:Enum=Managed;Removed
+	// +kubebuilder:default=Managed
 	// +optional
-	PodMonitor PodMonitorState `json:"podMonitor,omitempty"`
+	PodMonitor operatorv1.ManagementState `json:"podMonitor,omitempty"`
 }
 
 // RayCommonStatus defines the shared observed state of Ray
