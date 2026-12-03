@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-logr/logr/funcr"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -203,6 +204,7 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 			}
 			dsc := newDSC()
 			dsc.Spec.Components.Workbenches.ManagementState = operatorv1.Managed
+			dsc.Spec.Components.Workbenches.WorkbenchNamespace = "test-apps"
 			dsc.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Managed
 			dsc.Spec.Components.AIHub.ManagementState = operatorv1.Removed
 			objects := []client.Object{&dsciv2.DSCInitialization{
@@ -233,7 +235,11 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 				}))
 			g.Expect(err).NotTo(HaveOccurred())
 			rr := &types.ReconciliationRequest{Instance: dsc, Client: cli}
-			err = provisionModuleCRsWith(t.Context(), rr, reg)
+			nameIndex := func(obj client.Object) []string { return []string{obj.GetName()} }
+			grantClient := fake.NewClientBuilder().WithScheme(cli.Scheme()).
+				WithIndex(&rbacv1.Role{}, "metadata.name", nameIndex).
+				WithIndex(&rbacv1.RoleBinding{}, "metadata.name", nameIndex).Build()
+			err = provisionModuleCRsWith(t.Context(), rr, reg, grantClient)
 			g.Expect(gatewayReads).To(Equal(1))
 			if !tc.present || tc.readErr != nil {
 				g.Expect(err).To(MatchError(ContainSubstring("get GatewayConfig for module CRs")))

@@ -19,31 +19,38 @@ package datasciencecluster
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
-	dashboardmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/deploy"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/gates"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/dependent"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/resources"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/reconciler"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	odhresources "github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 )
 
 func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) error {
+	// Dashboard Secret grants can live outside the manager's Role and
+	// RoleBinding cache. Keep live reads scoped to this reconciler's grants.
+	secretGrantClient, err := client.New(mgr.GetConfig(), client.Options{
+		HTTPClient: mgr.GetHTTPClient(), Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper(),
+	})
+	if err != nil {
+		return fmt.Errorf("creating Dashboard Secret grant client: %w", err)
+	}
+
 	componentsPredicate := dependent.New(dependent.WithWatchStatus(true))
 
 	b := reconciler.ReconcilerFor(mgr, &dscApi.DataScienceCluster{}).
@@ -69,13 +76,6 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 	})
 
 	b = b.
-		Owns(&rbacv1.Role{}, reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
-		Owns(&rbacv1.RoleBinding{}, reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
-		Watches(
-			&corev1.Namespace{},
-			reconciler.WithEventMapper(func(ctx context.Context, object client.Object) []reconcile.Request {
-				return watchDashboardNamespacedRBACTargets(ctx, mgr.GetClient(), object)
-			})).
 		Watches(
 			&dsciv2.DSCInitialization{},
 			reconciler.WithEventMapper(func(ctx context.Context, _ client.Object) []reconcile.Request {
@@ -108,7 +108,7 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 		return watchDataScienceClusters(ctx, mgr.GetClient())
 	})
 
-	_, err := b.
+	_, err = b.
 		WithAction(checkPreConditions).
 		WithAction(checkGPUOperatorPrerequisite).
 		WithAction(updateStatus).
@@ -116,8 +116,9 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 		WithAction(cleanupDisabledComponents).
 		WithAction(cleanupDisabledModuleCRs).
 		WithAction(provisionComponents).
-		WithAction(syncDashboardNamespacedRBAC).
-		WithAction(provisionModuleCRs).
+		WithAction(func(ctx context.Context, rr *types.ReconciliationRequest) error {
+			return provisionModuleCRsWith(ctx, rr, modules.DefaultRegistry(), secretGrantClient)
+		}).
 		WithAction(deploy.NewAction(
 			deploy.WithContinueOnError(),
 			deploy.WithCache(),
@@ -131,24 +132,4 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 	}
 
 	return nil
-}
-
-func watchDashboardNamespacedRBACTargets(ctx context.Context, cli client.Client, object client.Object) []reconcile.Request {
-	var dscs dscApi.DataScienceClusterList
-	if err := cli.List(ctx, &dscs); err != nil {
-		return nil
-	}
-	release := cluster.GetRelease()
-	requests := make([]reconcile.Request, 0, len(dscs.Items))
-	for i := range dscs.Items {
-		dsc := &dscs.Items[i]
-		targets := dashboardmodule.NamespacedRBACTargets(buildDSCContext(dsc), &modules.ModuleCRConfig{Release: release})
-		for _, target := range targets {
-			if target == object.GetName() {
-				requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(dsc)})
-				break
-			}
-		}
-	}
-	return requests
 }

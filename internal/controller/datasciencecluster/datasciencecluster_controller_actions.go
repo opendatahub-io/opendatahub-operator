@@ -24,6 +24,7 @@ import (
 	dashboardmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/conditions"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
@@ -101,23 +102,6 @@ func watchDataScienceClusters(ctx context.Context, cli client.Client) []reconcil
 
 func buildDSCContext(dsc *dscApi.DataScienceCluster) *modules.DSCContext {
 	return &modules.DSCContext{DSC: dsc}
-}
-
-func syncDashboardNamespacedRBAC(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
-	instance, ok := rr.Instance.(*dscApi.DataScienceCluster)
-	if !ok {
-		return fmt.Errorf("resource instance %v is not a dscApi.DataScienceCluster", rr.Instance)
-	}
-	appsNamespace, err := cluster.ApplicationNamespace(ctx, rr.Client)
-	if err != nil {
-		return fmt.Errorf("resolving dashboard applications namespace: %w", err)
-	}
-	dscCtx := buildDSCContext(instance)
-	cfg := &modules.ModuleCRConfig{ApplicationsNamespace: appsNamespace, Release: rr.Release}
-	if err := dashboardmodule.SyncNamespacedRBACOptIns(ctx, rr.Client, dscCtx, cfg); err != nil {
-		return err
-	}
-	return dashboardmodule.SyncOperatorSecretGrants(ctx, rr.Client, dscCtx, cfg)
 }
 
 func syncPlatformCR(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
@@ -363,11 +347,12 @@ func provisionComponentsWith(ctx context.Context, rr *odhtype.ReconciliationRequ
 	return nil
 }
 
-func provisionModuleCRs(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
-	return provisionModuleCRsWith(ctx, rr, modules.DefaultRegistry())
-}
-
-func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationRequest, moduleReg *modules.Registry) error {
+func provisionModuleCRsWith(
+	ctx context.Context,
+	rr *odhtype.ReconciliationRequest,
+	moduleReg *modules.Registry,
+	secretGrantClient client.Client,
+) error {
 	instance, ok := rr.Instance.(*dscApi.DataScienceCluster)
 	if !ok {
 		return fmt.Errorf("resource instance %v is not a dscApi.DataScienceCluster)", rr.Instance)
@@ -405,7 +390,8 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		Release:               rr.Release,
 	}
 
-	return moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
+	var dashboardCR *unstructured.Unstructured
+	if err := moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
 		name := handler.GetName()
 		if !enabledModules[name] {
 			return nil
@@ -416,10 +402,30 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 			return fmt.Errorf("BuildModuleCR failed for module %s: %w", name, err)
 		}
 		if moduleCR != nil {
-			rr.Resources = append(rr.Resources, *moduleCR)
+			if moduleCR.GroupVersionKind() == gvk.Dashboard {
+				dashboardCR = moduleCR
+			} else {
+				rr.Resources = append(rr.Resources, *moduleCR)
+			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+
+	recheck, err := dashboardmodule.SyncOperatorSecretGrants(ctx, secretGrantClient, instance, appNS, dashboardCR)
+	if err != nil {
+		return fmt.Errorf("syncing Dashboard operator Secret grants: %w", err)
+	}
+	if dashboardCR != nil {
+		rr.Resources = append(rr.Resources, *dashboardCR)
+	}
+	if recheck {
+		// Reconcile grants after namespace creation or RBAC drift outside the
+		// manager's cache. RequeueAfterError still lets the deploy action run.
+		return odherrors.NewRequeueAfterError(time.Minute)
+	}
+	return nil
 }
 
 func updateStatus(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
