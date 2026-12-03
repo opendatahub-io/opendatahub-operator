@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	fwtypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	routev1 "github.com/openshift/api/route/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -36,6 +37,10 @@ const (
 	// dashboardAIPipelinesName is the key used in the Dashboard CR components map for
 	// AI Pipelines. Keep in sync with dashboard-operator's component name for DSP.
 	dashboardAIPipelinesName = "aipipelines"
+
+	// initContainerName stages the operator image's manifests on a writable
+	// volume before the read-only manager starts.
+	initContainerName = "stage-manifests"
 )
 
 type handler struct {
@@ -63,9 +68,10 @@ func NewHandler() *handler {
 					// dashboard-operator falls back to digest-pinned params.env defaults.
 					"relatedImages": emptyRelatedImageValues(),
 				},
-				GVK:             gvk.Dashboard, // components.platform.opendatahub.io/v1alpha1/Dashboard
-				ControllerImage: "RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE",
-				RelatedImages:   relatedImages(),
+				GVK:               gvk.Dashboard, // components.platform.opendatahub.io/v1alpha1/Dashboard
+				ControllerImage:   "RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE",
+				InitContainerName: initContainerName,
+				RelatedImages:     relatedImages(),
 				SubmoduleConditions: []modules.SubmoduleCondition{
 					{
 						// Aligned with dashboard-operator's MaaSPortalAvailable condition.
@@ -102,6 +108,42 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	default:
 		pm.Dashboard.ManagementState = operatorv1.Removed
 	}
+}
+
+// GetOperatorManifests sets Values.xks.enabled on xKS. The dashboard-operator
+// detects xKS at runtime and watches its rhaii-dashboard-tls Certificate, but
+// the chart only renders the Role that grants that access (and the other
+// xKS-only RBAC) when xks.enabled is true. Without it the controller cannot
+// sync its Certificate cache and exits.
+func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) modules.OperatorManifests {
+	result := h.BaseHandler.GetOperatorManifests(platform)
+	if platform == nil || platform.Release.Name != cluster.XKS || len(result.HelmCharts) == 0 {
+		return result
+	}
+
+	// Wrap the chart's Values func so the flag is injected at render time with
+	// the renderer's context instead of eagerly with a detached one.
+	base := result.HelmCharts[0].Values
+	result.HelmCharts[0].Values = func(ctx context.Context) (fwtypes.Values, error) {
+		vals := map[string]any{}
+		if base != nil {
+			v, err := base(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("evaluating dashboard chart values: %w", err)
+			}
+			if v != nil {
+				vals = v
+			}
+		}
+		xks, _ := vals["xks"].(map[string]any)
+		if xks == nil {
+			xks = map[string]any{}
+		}
+		xks["enabled"] = true
+		vals["xks"] = xks
+		return vals, nil
+	}
+	return result
 }
 
 // IsEnabled checks whether the dashboard module should be deployed based on

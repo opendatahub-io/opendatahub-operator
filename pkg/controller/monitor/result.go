@@ -6,6 +6,27 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// FailureKind classifies why a check did not pass. Callers use it to choose
+// remediation without parsing Message. Empty when the check passed or the
+// failure has no specific class.
+type FailureKind string
+
+const (
+	// FailureKindCRDNotFound means a required CRD is absent.
+	FailureKindCRDNotFound FailureKind = "CRDNotFound"
+
+	// FailureKindCRDTerminating means a required CRD is being deleted.
+	FailureKindCRDTerminating FailureKind = "CRDTerminating"
+
+	// FailureKindCRDUnservedVersion means a required CRD does not serve the
+	// declared API version.
+	FailureKindCRDUnservedVersion FailureKind = "CRDUnservedVersion"
+
+	// FailureKindCRDNotEstablished means a required CRD exists but is not yet
+	// Established.
+	FailureKindCRDNotEstablished FailureKind = "CRDNotEstablished"
+)
+
 // CheckResult maps a health check to a Kubernetes condition.
 //
 //   - True: the check found positive evidence that the dependency is usable.
@@ -28,6 +49,9 @@ type CheckResult struct {
 	// precedence over Pass. Prefer the [Passed], [Failed] and [Indeterminate]
 	// constructors over setting this field directly.
 	Status metav1.ConditionStatus
+
+	// Kind classifies a non-passing result. Empty on a passing result.
+	Kind FailureKind
 }
 
 // ConditionStatus derives a safe status for manually constructed results.

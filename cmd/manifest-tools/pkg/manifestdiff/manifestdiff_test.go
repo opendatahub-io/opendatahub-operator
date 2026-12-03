@@ -116,10 +116,10 @@ func TestChangedNames(t *testing.T) {
 		{
 			name: "only platformManifests changed -- not attributable, sentinel case",
 			old: &config.ManifestsConfig{
-				PlatformManifests: map[string]string{"osd-configs": "config/osd-configs"},
+				PlatformManifests: map[string]string{"example-configs": "config/example-configs"},
 			},
 			new: &config.ManifestsConfig{
-				PlatformManifests: map[string]string{"osd-configs": "config/osd-configs-v2"},
+				PlatformManifests: map[string]string{"example-configs": "config/example-configs-v2"},
 			},
 			wantNames:                    nil,
 			wantPlatformManifestsChanged: true,

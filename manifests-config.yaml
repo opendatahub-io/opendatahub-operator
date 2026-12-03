@@ -20,7 +20,7 @@ buildConfig:
     ref: main@a7d5f9c900a5a1f77e57aa8cc81af3f47792374d
   rhoai:
     repo: red-hat-data-services/RHOAI-Build-Config
-    ref: rhoai-3.7-ea.1@164e127cede387b65e1f5717738cd3feda0393c7
+    ref: rhoai-3.7-ea.1@f668fd6cea01cd1674712178d68808a7f581da48
 components:
   kserve-module-operator:
     odh:
@@ -180,11 +180,11 @@ componentCharts:
   data:
     odh:
       repo: opendatahub-io/feast-module-operator
-      ref: main@595996b61148d5109a21b705288deed81f37dfab
+      ref: main@24e0bb8b1d543a7111cfbc0b91ad4535a543334e
       sourcePath: config/chart
     rhoai:
       repo: red-hat-data-services/feast-module-operator
-      ref: rhoai-3.7-ea.1@b65225dff5a06135bd21ad3dcae4325c4076fa64
+      ref: rhoai-3.7-ea.1@06f927389d95418cdd2f1c75163f5f456bbd892b
       sourcePath: config/chart
   databaseservice:
     odh:
@@ -208,7 +208,6 @@ componentCharts:
 # Local directories symlinked into opt/manifests/ during development.
 # In container builds, these are COPYed directly in the Dockerfile.
 platformManifests:
-  osd-configs: config/osd-configs
   hardwareprofiles: config/hardwareprofiles
   connectionAPI: config/connectionAPI
   segment: config/segment
@@ -388,10 +387,11 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/odh-feast-module-operator"
-      digest: "sha256:1a22dd7c9f1af90d634b901668f8dbf665d5118be04e62c317b1c3aeffbb2f20"
+      # Published multi-architecture image for the merged Feast chart revision.
+      digest: "sha256:a0c6e82b885a0fbb5810089588fc8bcc4171b6a3088b4d8aaa0a1b570a13d5b6"
     rhoai:
       base: "quay.io/rhoai/odh-feast-module-operator-rhel9"
-      digest: "sha256:fb1d7ec1c6027eac0c65bf499124e1a3fe785a26f3da424199588f4e24edef65"
+      digest: "sha256:85fb046562f25c691d14d4cfab4128ebb07d0aa1399b4e4cc4d7d60010c0cf75"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_OPERATOR_IMAGE:
     component: mcplifecycleoperator
     source: "csv"
@@ -473,7 +473,7 @@ imageOverrides:
       digest: "sha256:cff36d6fb8c19ce9b2c65d9963b3e42e675f5a561ccbae20692d8bdb8c1a9b3d"
     rhoai:
       base: "quay.io/rhoai/odh-data-connect-hub-flight-rhel9"
-      digest: "sha256:6434f4efd4d73054e264573d4497adfce407d74c73764d0bb759e5a57c57046c"
+      digest: "sha256:9a7a16e4f1086ebd2be4f4399a8e11ea2c3039514b9efd5a0d40d86a445c804e"
   RELATED_IMAGE_ODH_DATA_CONNECT_HUB_REST_IMAGE:
     source: "csv"
     odh:
@@ -481,7 +481,7 @@ imageOverrides:
       digest: "sha256:9d04a314799d67653d0216b59a7926c429152e9fd20f153ab079a0cc9082ee0e"
     rhoai:
       base: "quay.io/rhoai/odh-data-connect-hub-rest-rhel9"
-      digest: "sha256:cb6d847ab009f1c47ce59fc87441fe49e7669bc08a2dbabc1557cce6519e7de0"
+      digest: "sha256:a46c92ea31d6576ce6b59516cd3f9c0e70b4eafec639f65ebff37808aa85c1e5"
   RELATED_IMAGE_ODH_DATA_SCIENCE_PIPELINES_ARGO_ARGOEXEC_IMAGE:
     source: "csv"
     odh:
@@ -1198,6 +1198,9 @@ imageOverrides:
     odh:
       base: "quay.io/opendatahub/odh-data-connect-hub-controller"
       digest: "sha256:09aafaecbcab59405c1b1772ba9d3d7d9698505cca8319a0b4aed3335daa64d1"
+    rhoai:
+      base: "quay.io/rhoai/odh-data-connect-hub-controller-rhel9"
+      digest: "sha256:70f08d65decfaf13b4634f8c1894b687c26476eac7be28c3f2007511fe615754"
   RELATED_IMAGE_ODH_OPENSHELL_CLI_IMAGE:
     source: "csv"
     odh:

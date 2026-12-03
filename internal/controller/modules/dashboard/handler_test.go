@@ -585,6 +585,44 @@ func TestGetOperatorManifests(t *testing.T) {
 	}
 }
 
+func TestGetOperatorManifests_XKSEnablesChartXKSValues(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	platform := &modules.PlatformContext{
+		ApplicationsNamespace: "redhat-ods-applications",
+		ChartsBasePath:        "/opt/charts",
+		Release:               common.Release{Name: cluster.XKS},
+	}
+
+	manifests := h.GetOperatorManifests(platform)
+	g.Expect(manifests.HelmCharts).Should(HaveLen(1))
+
+	vals, err := manifests.HelmCharts[0].Values(context.Background())
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(vals["namespace"]).Should(Equal("redhat-ods-applications"))
+	g.Expect(vals["namePrefix"]).Should(Equal(""))
+	g.Expect(vals).Should(HaveKey("relatedImages"))
+	g.Expect(vals["xks"]).Should(Equal(map[string]any{"enabled": true}))
+}
+
+func TestGetOperatorManifests_NonXKSLeavesChartXKSDefault(t *testing.T) {
+	for _, release := range []common.Platform{cluster.OpenDataHub, cluster.SelfManagedRhoai} {
+		t.Run(string(release), func(t *testing.T) {
+			g := NewWithT(t)
+			h := dashboard.NewHandler()
+			platform := &modules.PlatformContext{
+				ApplicationsNamespace: "opendatahub",
+				ChartsBasePath:        "/opt/charts",
+				Release:               common.Release{Name: release},
+			}
+
+			vals, err := h.GetOperatorManifests(platform).HelmCharts[0].Values(context.Background())
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(vals).ShouldNot(HaveKey("xks"))
+		})
+	}
+}
+
 func newDSCCtxWithNamespaces(
 	mgmtState operatorv1.ManagementState,
 	workbenchMgmt operatorv1.ManagementState,
@@ -889,6 +927,12 @@ func TestGetControllerImage(t *testing.T) {
 	g.Expect(h.GetControllerImage()).Should(Equal("RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE"))
 }
 
+func TestGetInitContainerName(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	g.Expect(h.GetInitContainerName()).Should(Equal("stage-manifests"))
+}
+
 func TestGetRelatedImages(t *testing.T) {
 	g := NewWithT(t)
 	h := dashboard.NewHandler()
@@ -912,6 +956,7 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_ODH_MOD_ARCH_DATA_REGISTRY_IMAGE",
 		"RELATED_IMAGE_ODH_AUTORAG_IMAGE",
 		"RELATED_IMAGE_ODH_CORE_BFF_IMAGE",
+		"RELATED_IMAGE_ODH_RHAII_DASHBOARD_IMAGE",
 		"RELATED_IMAGE_POSTGRESQL_16_IMAGE",
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
 		"RELATED_IMAGE_NGINX_126_IMAGE",

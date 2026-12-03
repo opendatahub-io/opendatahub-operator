@@ -26,7 +26,7 @@ import (
 //nolint:lll
 
 // Validator implements webhook.AdmissionHandler for DataScienceCluster v2 validation webhooks.
-// It enforces singleton creation rules, validates Kueue managementState, and always allows deletion.
+// It enforces singleton and component validation rules, and always allows deletion.
 type Validator struct {
 	Client  client.Reader
 	Name    string
@@ -53,7 +53,7 @@ func (v *Validator) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // Handle processes admission requests for create and update operations on DataScienceCluster v2 resources.
-// It enforces singleton and managementState rules, allowing other operations by default.
+// It enforces singleton and component validation rules, allowing other operations by default.
 //
 // Parameters:
 //   - ctx: Context for the admission request (logger is extracted from here).
@@ -82,7 +82,11 @@ func (v *Validator) Handle(ctx context.Context, req admission.Request) admission
 			v.denyUnsupportedWVA,
 		}, allowMessage, v.Client, &req)
 	case admissionv1.Update:
-		return validate(ctx, []validationCheck{v.denyKueueManagedState, v.denyRetiredOperatorManagedState, v.denyUnsupportedWVA}, allowMessage, v.Client, &req)
+		return validate(ctx, []validationCheck{
+			v.denyKueueManagedState,
+			v.denyRetiredOperatorManagedState,
+			v.denyUnsupportedWVA,
+		}, allowMessage, v.Client, &req)
 	default:
 		return admission.Allowed(allowMessage)
 	}

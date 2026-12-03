@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -13,6 +14,7 @@ import (
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 )
 
@@ -96,11 +98,6 @@ type ModuleHandler interface {
 	// DeleteModuleCR deletes the module CR from the cluster. Returns nil if
 	// the CR (or its CRD) does not exist, making the call idempotent.
 	DeleteModuleCR(ctx context.Context, cli client.Client) error
-
-	// DeleteOperatorResources renders the module's operator manifests and
-	// deletes each resource from the cluster. Used by the two-phase cleanup
-	// action after the module CR has been confirmed deleted.
-	DeleteOperatorResources(ctx context.Context, cli client.Client, platform *PlatformContext) error
 
 	// WriteDSCComponentStatus sets the module's managementState and
 	// releases on the typed DSC status field
@@ -200,6 +197,34 @@ type ExtraEnvProvider interface {
 	GetExtraEnv() map[string]string
 }
 
+// ModulePrerequisite is an optional interface a ModuleHandler can implement to
+// declare cluster APIs (CRDs) that must be usable before the module's operator
+// manifests are deployed. It is used for cross-operator dependencies that the
+// operator does not install itself (e.g. cert-manager for the monitoring
+// module, whose odh-observability chart creates Issuer/Certificate resources).
+//
+// When the declared APIs are not available, provisionModules skips appending the
+// module's operator manifests — so no resources referencing the missing API are
+// created — and the module is reported NotReady with the DependenciesNotReady
+// reason instead of failing the whole reconcile. A prerequisite that is
+// installed but not yet usable (for example a CRD that is not Established) is
+// reported Unknown. An already-running module is still rendered, but the
+// prerequisite APIs are omitted only from HelmCharts via a post-renderer.
+// Manifests from a ManifestDir handler are applied unchanged. Handlers with no
+// cross-operator prerequisites simply do not implement this interface.
+type ModulePrerequisite interface {
+	GetRequiredAPIs() []monitor.RequiredAPI
+}
+
+// PreviousDefaultResourcesProvider allows a module handler to declare the
+// resource requirements that earlier releases shipped as defaults for its
+// primary operator container. All handlers embedding BaseHandler satisfy this
+// interface automatically; the migration is only active when
+// ModuleConfig.PreviousDefaultResources is non-empty.
+type PreviousDefaultResourcesProvider interface {
+	GetPreviousDefaultResources() []corev1.ResourceRequirements
+}
+
 // ModuleStatus holds the parsed status from a module CR. It includes the
 // standard conditions, generation metadata for staleness detection, and
 // the release version for the platform version handshake.
@@ -219,6 +244,9 @@ type ModuleStatus struct {
 	// .status.releases on the module CR. Mirrored into the DSC
 	// status so consumers can inspect per-module release metadata.
 	Releases []common.ComponentRelease
+	// Deleting comes from the same read as Conditions, so readiness cannot
+	// mirror Ready from a CR that is already terminating.
+	Deleting bool
 }
 
 // OperatorManifests holds the manifest descriptors returned by a module handler.
@@ -311,8 +339,7 @@ const (
 	ConfigFromDSCI
 )
 
-// RegistrationOption configures optional orchestration metadata when adding
-// a module to the registry.
+// RegistrationOption configures metadata when adding a module to the registry.
 type RegistrationOption func(*registryEntry)
 
 // WithRunlevel sets the runlevel for DAG-based ordering. Lower runlevels
