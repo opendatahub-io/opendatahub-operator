@@ -479,6 +479,176 @@ func (tc *GatewayTestCtx) configureGatewayConfigForOIDC(t *testing.T, fixture *s
 	}).Should(Succeed())
 }
 
+// configureGatewayConfigForDefaultOIDC points the GatewayConfig's spec.oidc at
+// the test Dex issuer for the default gateway only. Unlike
+// configureGatewayConfigForOIDC it needs no shard fixture: the rotation spec
+// exercises the default gateway's credentials in isolation. The registered
+// cleanup restores the original spec fields and then waits for the default
+// auth proxy to re-render against the original issuer, so the cluster is
+// never left mid-flip and the Dex-owned Secrets (deleted by a cleanup
+// registered earlier, hence running later) are unreferenced by then.
+func (tc *GatewayTestCtx) configureGatewayConfigForDefaultOIDC(t *testing.T) {
+	t.Helper()
+	g := NewWithT(t)
+	ctx := tc.Context()
+
+	original := &serviceApi.GatewayConfig{}
+	require.NoError(t, tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, original))
+	savedOIDC := original.Spec.OIDC
+	savedProviderCA := original.Spec.ProviderCASecretName
+	savedVerify := original.Spec.VerifyProviderCertificate
+
+	t.Cleanup(func() {
+		cleanupCtx := tc.Context()
+		g.Eventually(func() error {
+			return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+				current := &serviceApi.GatewayConfig{}
+				if err := tc.Client().Get(cleanupCtx, types.NamespacedName{Name: gatewayConfigName}, current); err != nil {
+					return err
+				}
+				current.Spec.OIDC = savedOIDC
+				current.Spec.ProviderCASecretName = savedProviderCA
+				current.Spec.VerifyProviderCertificate = savedVerify
+				return tc.Client().Update(cleanupCtx, current)
+			})
+		}).Should(Succeed())
+
+		if savedOIDC != nil && savedOIDC.IssuerURL != "" {
+			originalIssuer := savedOIDC.IssuerURL
+			g.Eventually(func(g Gomega) {
+				deployment := &appsv1.Deployment{}
+				g.Expect(tc.Client().Get(cleanupCtx, types.NamespacedName{
+					Name: kubeAuthProxyName, Namespace: tc.gatewayNamespace(),
+				}, deployment)).To(Succeed())
+				g.Expect(deployment.Spec.Template.Spec.Containers[0].Args).To(ContainElement("--oidc-issuer-url="+originalIssuer),
+					"default auth proxy should re-render against the original issuer %s", originalIssuer)
+			}, tc.TestTimeouts.componentReadinessTimeout, 5*time.Second).Should(Succeed())
+		}
+	})
+
+	g.Eventually(func() error {
+		return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+			current := &serviceApi.GatewayConfig{}
+			if err := tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, current); err != nil {
+				return err
+			}
+			current.Spec.OIDC = &serviceApi.OIDCConfig{
+				IssuerURL: ocpDexIssuerURL,
+				ClientID:  ocpDexDefaultClientID,
+				ClientSecretRef: corev1.SecretKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: ocpDexDefaultSecretName},
+					Key:                  fixtureOIDCClientSecretKey,
+				},
+				SecretNamespace: tc.gatewayNamespace(),
+			}
+			current.Spec.ProviderCASecretName = ocpDexProviderCASecretName
+			return tc.Client().Update(ctx, current)
+		})
+	}).Should(Succeed())
+}
+
+// ValidateDefaultGatewayOIDCClientSecretRotation pins at cluster level that
+// the client secret in effect always reflects spec.oidc.clientSecretRef. The
+// unit and envtest suites cover value propagation (gateway_support_test.go,
+// gateway_oidc_integration_test.go); this spec pins the cluster behavior —
+// an in-place rotation of the referenced Secret must update
+// kube-auth-proxy-creds, preserve the cookie secret (the session key), and
+// roll the proxy. No token exchange is performed (consistent with the other
+// Dex specs): client registration only matters at exchange time, and the Dex
+// bootstrap of any later spec re-establishes lockstep with fresh credentials.
+func (tc *GatewayTestCtx) ValidateDefaultGatewayOIDCClientSecretRotation(t *testing.T) {
+	t.Helper()
+
+	tc.SkipIfXKSCluster(t)
+	skipUnless(t, Tier2)
+	// The OIDC proxy stack only renders on BYOIDC clusters (cluster
+	// Authentication type OIDC); on IntegratedOAuth clusters spec.oidc is
+	// silently ignored.
+	tc.SkipUnlessBYOIDC(t)
+	if !tc.isOcpRouteMode(t) {
+		t.Skip("Skipping test: requires OcpRoute ingress mode")
+	}
+
+	ctx := tc.Context()
+	g := NewWithT(t)
+
+	defaultHostname := tc.getExpectedGatewayHostname(t)
+	tc.ensureDexForOCP(t, defaultHostname, nil)
+	tc.configureGatewayConfigForDefaultOIDC(t)
+
+	// Baseline: the default gateway carries the Dex client identity before
+	// the rotation starts.
+	creds := &corev1.Secret{}
+	g.Eventually(func(g Gomega) {
+		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
+			Name: kubeAuthProxyCredsName, Namespace: tc.gatewayNamespace(),
+		}, creds)).To(Succeed())
+		g.Expect(string(creds.Data[gateway.EnvClientID])).To(Equal(ocpDexDefaultClientID))
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
+		"default gateway should use the default Dex client")
+
+	beforeClient, err := tc.fetchClientSecretValue(ctx, kubeAuthProxyCredsName)
+	require.NoError(t, err, "baseline client secret fingerprint")
+	beforeCookie, err := tc.fetchCookieSecretValue(ctx, kubeAuthProxyCredsName)
+	require.NoError(t, err, "baseline cookie secret fingerprint")
+	beforeHash, err := tc.fetchAuthProxySecretHash(ctx, kubeAuthProxyName)
+	require.NoError(t, err, "baseline rollout hash")
+	require.NotEmpty(t, beforeHash, "auth proxy should carry a rollout hash before rotation")
+
+	// Rotate the administrator-managed credential in place. The watch on the
+	// referenced Secret (IsGatewayReferencedSecret) must trigger the
+	// reconcile, and the OIDC path must not reuse the stored client secret.
+	rotated := randomClientSecret(t)
+	rotatedFingerprint := authSecretDigest([]byte(rotated))
+	require.False(t, authFingerprintEquals(beforeClient, rotatedFingerprint),
+		"rotated client secret must differ from the baseline value")
+
+	rotatedSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ocpDexDefaultSecretName,
+			Namespace: tc.gatewayNamespace(),
+		},
+		Type: corev1.SecretTypeOpaque,
+		StringData: map[string]string{
+			fixtureOIDCClientSecretKey: rotated,
+		},
+	}
+	tc.EventuallyResourceCreatedOrUpdated(
+		WithObjectToCreate(rotatedSecret),
+		WithMutateFunc(testf.Mutate[*corev1.Secret](tc.Scheme(), func(s *corev1.Secret) error {
+			if s.StringData == nil {
+				s.StringData = map[string]string{}
+			}
+			s.StringData[fixtureOIDCClientSecretKey] = rotated
+			return nil
+		})),
+		WithEventuallyTimeout(tc.TestTimeouts.crCreationTimeout),
+	)
+
+	g.Eventually(func(g Gomega) {
+		current, err := tc.fetchClientSecretValue(ctx, kubeAuthProxyCredsName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(authFingerprintEquals(current, rotatedFingerprint)).To(BeTrue())
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
+		"kube-auth-proxy-creds must reflect the rotated clientSecretRef value")
+
+	// The rotation must not end sessions: only the client credential changed.
+	afterCookie, err := tc.fetchCookieSecretValue(ctx, kubeAuthProxyCredsName)
+	require.NoError(t, err, "post-rotation cookie secret fingerprint")
+	require.True(t, authFingerprintEquals(beforeCookie, afterCookie),
+		"cookie secret must be preserved across client secret rotation")
+
+	// The fresh credential must reach the pods: the rollout hash folds the
+	// client secret in, so it changes and the deployment settles.
+	g.Eventually(func(g Gomega) {
+		current, err := tc.fetchAuthProxySecretHash(ctx, kubeAuthProxyName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(authFingerprintEquals(current, beforeHash)).To(BeFalse())
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
+		"auth proxy rollout hash must change after the client secret rotation")
+	tc.requireOIDCProxyPodsSettled(t, kubeAuthProxyName)
+}
+
 // requireOIDCProxyPodsSettled asserts that the named auth proxy's pods are
 // running with at least the HPA's two-replica floor and zero container
 // restarts. kube-auth-proxy runs with --skip-oidc-discovery=false, so it

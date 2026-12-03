@@ -137,6 +137,7 @@ func gatewayTestSuite(t *testing.T) {
 		{"Validate additional ingress auth stack", gatewayCtx.ValidateAdditionalIngressAuthStack},
 		{"Validate additional ingress auth failure isolation", gatewayCtx.ValidateAdditionalIngressAuthFailureIsolation},
 		{"Validate additional ingress OIDC auth readiness", gatewayCtx.ValidateAdditionalIngressOIDCAuthReadiness},
+		{"Validate default gateway OIDC client secret rotation", gatewayCtx.ValidateDefaultGatewayOIDCClientSecretRotation},
 		{"Validate additional ingress OIDC traffic", gatewayCtx.ValidateAdditionalIngressOIDCTraffic},
 		{"Validate additional ingress OIDC cookie isolation", gatewayCtx.ValidateAdditionalIngressOIDCCookieIsolation},
 		{"Validate additional ingress credential rotation recovery", gatewayCtx.ValidateAdditionalIngressCredentialRotationRecovery},
