@@ -36,6 +36,10 @@ const (
 	// dashboardAIPipelinesName is the key used in the Dashboard CR components map for
 	// AI Pipelines. Keep in sync with dashboard-operator's component name for DSP.
 	dashboardAIPipelinesName = "aipipelines"
+
+	// initContainerName stages the operator image's manifests on a writable
+	// volume before the read-only manager starts.
+	initContainerName = "stage-manifests"
 )
 
 type handler struct {
@@ -63,9 +67,10 @@ func NewHandler() *handler {
 					// dashboard-operator falls back to digest-pinned params.env defaults.
 					"relatedImages": emptyRelatedImageValues(),
 				},
-				GVK:             gvk.Dashboard, // components.platform.opendatahub.io/v1alpha1/Dashboard
-				ControllerImage: "RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE",
-				RelatedImages:   relatedImages(),
+				GVK:               gvk.Dashboard, // components.platform.opendatahub.io/v1alpha1/Dashboard
+				ControllerImage:   "RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE",
+				InitContainerName: initContainerName,
+				RelatedImages:     relatedImages(),
 				SubmoduleConditions: []modules.SubmoduleCondition{
 					{
 						// Aligned with dashboard-operator's MaaSPortalAvailable condition.

@@ -61,7 +61,11 @@ func TestRegisterPreservesConfigSource(t *testing.T) {
 	t.Parallel()
 
 	reg := &modules.Registry{}
-	modulebuiltin.Register(reg)
+	for _, registration := range modulebuiltin.Registrations() {
+		reg.Add(registration.Handler,
+			modules.WithRunlevel(registration.Runlevel),
+			modules.WithConfigSource(registration.ConfigSource))
+	}
 
 	var dsciNames []string
 	err := reg.ForConfigSource(modules.ConfigFromDSCI, func(handler modules.ModuleHandler, _ bool) error {

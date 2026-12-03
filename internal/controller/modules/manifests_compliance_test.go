@@ -246,7 +246,11 @@ func requireBuiltinRegistry(t *testing.T) *modules.Registry {
 	t.Helper()
 
 	reg := &modules.Registry{}
-	modulebuiltin.Register(reg)
+	for _, registration := range modulebuiltin.Registrations() {
+		reg.Add(registration.Handler,
+			modules.WithRunlevel(registration.Runlevel),
+			modules.WithConfigSource(registration.ConfigSource))
+	}
 	if !reg.HasEntries() {
 		t.Skip("no built-in module handlers registered")
 	}
