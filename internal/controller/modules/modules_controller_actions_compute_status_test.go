@@ -277,6 +277,22 @@ func TestComputeModulesStatusDetailed_DisabledModule(t *testing.T) {
 	g.Expect(modulesReady.Reason).Should(Equal(status.NoManagedModulesReason))
 }
 
+func TestComputeModulesStatusAggregate_RegistrySuppressedModuleIsNotManaged(t *testing.T) {
+	g := NewWithT(t)
+
+	h := newStatusTestHandler("synthetice2e", "SyntheticModule", true, nil)
+	rr, cleanup := setupStatusTestAggregateOnly(t, h)
+	defer cleanup()
+	DefaultRegistry().Disable(h.GetName())
+
+	err := computeModulesStatusAggregate(t.Context(), rr)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	modulesReady := rr.Conditions.GetCondition(status.ConditionTypeModulesReady)
+	g.Expect(modulesReady.Status).Should(Equal(metav1.ConditionTrue))
+	g.Expect(modulesReady.Reason).Should(Equal(status.NoManagedModulesReason))
+}
+
 func TestComputeModulesStatusAggregate_DisabledPendingDeletion(t *testing.T) {
 	g := NewWithT(t)
 

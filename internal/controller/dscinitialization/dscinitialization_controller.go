@@ -720,6 +720,7 @@ func (r *DSCInitializationReconciler) reconcileOnCRDChange(ctx context.Context, 
 // (e.g. Monitoring). SSA apply only includes ConfigFromDSCI fields so DSC-owned
 // modules are not overwritten. Platform ownership is merged separately because
 // the Platform is shared with the DSC controller.
+
 func (r *DSCInitializationReconciler) reconcileDSCIModules(ctx context.Context, instance *dsciv2.DSCInitialization) error {
 	log := logf.FromContext(ctx)
 

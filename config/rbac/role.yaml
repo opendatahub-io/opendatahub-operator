@@ -1050,6 +1050,30 @@ rules:
   - get
   - patch
 - apiGroups:
+  - synthetic.platform.opendatahub.io
+  resources:
+  - syntheticmodules
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - synthetic.platform.opendatahub.io
+  resources:
+  - syntheticmodules/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - synthetic.platform.opendatahub.io
+  resources:
+  - syntheticmodules/status
+  verbs:
+  - get
+- apiGroups:
   - tempo.grafana.com
   resources:
   - tempomonolithics

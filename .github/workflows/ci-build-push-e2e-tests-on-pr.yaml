@@ -6,8 +6,15 @@ on:
       - main
     paths:
       - 'tests/e2e/**'
+      - 'Makefile'
+      - '.github/workflows/ci-build-push-e2e-tests-on-pr.yaml'
       - 'cmd/main.go'
+      - 'cmd/test-retry/**'
       - 'Dockerfiles/e2e-tests/e2e-tests.Dockerfile'
+      - 'internal/controller/modules/**'
+      - 'pkg/clusterhealth/**'
+      - 'pkg/failureclassifier/**'
+      - 'api/config/**'
 
 permissions:
   contents: read
@@ -60,10 +67,10 @@ jobs:
           podman build \
             --platform linux/amd64 \
             -f Dockerfiles/e2e-tests/e2e-tests.Dockerfile \
-            -t "${E2E_IMAGE}" -t "${E2E_IMAGE}" \
+            -t "${E2E_IMAGE}" \
             .
 
           echo "Pushing E2E test image: ${E2E_IMAGE}"
           podman push "${E2E_IMAGE}"
 
-          echo "E2E test image built and pushed successfully!"
+          echo "E2E image built and pushed successfully!"

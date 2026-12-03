@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr/funcr"
+	corev1 "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -138,9 +141,18 @@ func TestCleanupDisabledModules_CRAbsent_DeletesOperatorResources(t *testing.T) 
 	rr, cleanup := setupCleanupTest(t, handler)
 	defer cleanup()
 
+	config := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name:      PlatformConfigName(handler.GetName()),
+		Namespace: "test-ns",
+	}}
+	g.Expect(rr.Client.Create(t.Context(), config)).Should(Succeed())
+
 	err := cleanupDisabledModules(t.Context(), rr)
 	g.Expect(err).ShouldNot(HaveOccurred())
 	g.Expect(handler.deletedOperatorRes).Should(BeTrue())
+
+	err = rr.Client.Get(t.Context(), client.ObjectKeyFromObject(config), &corev1.ConfigMap{})
+	g.Expect(k8serr.IsNotFound(err)).Should(BeTrue())
 }
 
 func TestCleanupDisabledModules_DAGResolveFailure_LogsControllerKindAndFallsBack(t *testing.T) {
@@ -197,6 +209,19 @@ func TestCleanupDisabledModules_CRDeleting_NoPerModuleCondition(t *testing.T) {
 
 	cond := rr.Conditions.GetCondition("TestModuleReady")
 	g.Expect(cond).Should(BeNil(), "cleanup should not set per-module conditions on Platform")
+}
+
+func TestCleanupDisabledModules_OptInPollsPendingCR(t *testing.T) {
+	g := NewWithT(t)
+
+	handler := newCleanupMock("test-mod", CRStateDeleting)
+	handler.Config.CleanupRequeueAfter = 5 * time.Second
+	rr, cleanup := setupCleanupTest(t, handler)
+	defer cleanup()
+
+	err := cleanupDisabledModules(t.Context(), rr)
+	g.Expect(err).Should(HaveOccurred())
+	g.Expect(err.Error()).Should(ContainSubstring("requeue after 5s"))
 }
 
 func TestWaitForModuleCRDeletion_NoModules(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	engineTypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -282,6 +283,7 @@ func cleanupDisabledModules(ctx context.Context, rr *odhtype.ReconciliationReque
 	}
 
 	log := logf.FromContext(ctx)
+	cleanupRequeueAfter := time.Duration(0)
 
 	platformCtx, err := buildPlatformContext(ctx, rr)
 	if err != nil {
@@ -318,14 +320,26 @@ func cleanupDisabledModules(ctx context.Context, rr *odhtype.ReconciliationReque
 		switch crState {
 		case CRStateAbsent:
 			log.Info("module CR gone, cleaning up operator resources", "module", handler.GetName())
-			return handler.DeleteOperatorResources(ctx, rr.Client, platformCtx)
+			if err := handler.DeleteOperatorResources(ctx, rr.Client, platformCtx); err != nil {
+				return err
+			}
+			config := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+				Name:      PlatformConfigName(handler.GetName()),
+				Namespace: platformCtx.ApplicationsNamespace,
+			}}
+			if err := rr.Client.Delete(ctx, config); err != nil && !k8serr.IsNotFound(err) {
+				return fmt.Errorf("deleting platform config for module %s: %w", handler.GetName(), err)
+			}
+			return nil
 
 		case CRStateAlive:
 			log.Info("module disabled but CR still exists", "module", handler.GetName())
+			cleanupRequeueAfter = cleanupPollingInterval(handler, cleanupRequeueAfter)
 			appendOperatorManifests()
 
 		case CRStateDeleting:
 			log.Info("module CR deleting, keeping operator alive for finalizers", "module", handler.GetName())
+			cleanupRequeueAfter = cleanupPollingInterval(handler, cleanupRequeueAfter)
 			appendOperatorManifests()
 		}
 
@@ -354,7 +368,22 @@ func cleanupDisabledModules(ctx context.Context, rr *odhtype.ReconciliationReque
 		}
 	}
 
+	if cleanupRequeueAfter > 0 {
+		return odherrors.NewRequeueAfterError(cleanupRequeueAfter)
+	}
 	return nil
+}
+
+func cleanupPollingInterval(handler ModuleHandler, current time.Duration) time.Duration {
+	poller, ok := handler.(interface{ GetCleanupRequeueAfter() time.Duration })
+	if !ok {
+		return current
+	}
+	interval := poller.GetCleanupRequeueAfter()
+	if interval <= 0 || current > 0 && current <= interval {
+		return current
+	}
+	return interval
 }
 
 // waitForModuleCRDeletion is the Platform CR finalizer. While it runs, the
@@ -789,11 +818,11 @@ func evaluateModulesStatus(ctx context.Context, rr *odhtype.ReconciliationReques
 		}
 	}
 
-	err := forEach(func(handler ModuleHandler, _ bool) error {
+	err := forEach(func(handler ModuleHandler, registryEnabled bool) error {
 		name := handler.GetName()
 		condType := readyConditionTypeFor(handler)
 		submodules := submoduleConditionsFor(handler)
-		enabled := isEnabled(handler)
+		enabled := registryEnabled && isEnabled(handler)
 
 		if !enabled {
 			eval.perModule = append(eval.perModule, perModuleResult{

@@ -118,6 +118,10 @@ type ModuleConfig struct {
 	// container needs the override.
 	InitContainerName string
 
+	// CleanupRequeueAfter enables polling while a disabled module CR is still
+	// alive or terminating. Leave zero for modules that rely on watch events.
+	CleanupRequeueAfter time.Duration
+
 	// RelatedImages lists RELATED_IMAGE_* environment variable names that the
 	// module operator needs. The platform reads each name from its own process
 	// environment (where the release pipeline sets digest-pinned references)
@@ -153,6 +157,10 @@ type ModuleConfig struct {
 // override IsEnabled and BuildModuleCR.
 type BaseHandler struct {
 	Config ModuleConfig
+}
+
+func (b *BaseHandler) GetCleanupRequeueAfter() time.Duration {
+	return b.Config.CleanupRequeueAfter
 }
 
 func (b *BaseHandler) PopulatePlatformModule(_ *configApi.PlatformModules, _ *DSCContext) {
