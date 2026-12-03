@@ -3,6 +3,8 @@ package modules
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,17 +23,30 @@ const (
 	migrationSidecarName    = "kube-rbac-proxy"
 )
 
-func previousDefaultResources(cpuLimit string) corev1.ResourceRequirements {
+func previousDefaultResources(limitMemory string) corev1.ResourceRequirements {
 	return corev1.ResourceRequirements{
 		Limits: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse(cpuLimit),
-			corev1.ResourceMemory: resource.MustParse("512Mi"),
+			corev1.ResourceCPU:    resource.MustParse("500m"),
+			corev1.ResourceMemory: resource.MustParse(limitMemory),
 		},
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse("100m"),
 			corev1.ResourceMemory: resource.MustParse("128Mi"),
 		},
 	}
+}
+
+func evaluatedAnnotation(defaults ...corev1.ResourceRequirements) string {
+	fingerprints := make([]string, 0, len(defaults))
+	for _, candidate := range defaults {
+		fingerprint, err := previousDefaultResourcesFingerprint(candidate)
+		if err != nil {
+			panic(err)
+		}
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	sort.Strings(fingerprints)
+	return strings.Join(fingerprints, ",")
 }
 
 func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
@@ -45,6 +60,7 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 		liveRequestMemory string
 		wantLimitMemory   string
 		wantRequestMemory string
+		wantEvaluated     bool
 	}{
 		"previous default advances to rendered default": {
 			deploymentName:    migrationDeploymentName,
@@ -53,6 +69,7 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 			liveRequestMemory: "128Mi",
 			wantLimitMemory:   "3Gi",
 			wantRequestMemory: "2Gi",
+			wantEvaluated:     true,
 		},
 		"semantically equal quantities match the previous default": {
 			deploymentName:    migrationDeploymentName,
@@ -61,6 +78,7 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 			liveRequestMemory: "128Mi",
 			wantLimitMemory:   "3Gi",
 			wantRequestMemory: "2Gi",
+			wantEvaluated:     true,
 		},
 		"custom value is preserved": {
 			deploymentName:    migrationDeploymentName,
@@ -69,6 +87,7 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 			liveRequestMemory: "128Mi",
 			wantLimitMemory:   "1Gi",
 			wantRequestMemory: "128Mi",
+			wantEvaluated:     true,
 		},
 		"module with custom container name migrates that container": {
 			deploymentName:    "custom-container-controller",
@@ -78,6 +97,7 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 			liveRequestMemory: "128Mi",
 			wantLimitMemory:   "3Gi",
 			wantRequestMemory: "2Gi",
+			wantEvaluated:     true,
 		},
 		"deployment of a module without previous defaults keeps the same value": {
 			deploymentName:    "another-module-controller",
@@ -89,17 +109,18 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 		},
 	}
 
+	previousDefault := previousDefaultResources("512Mi")
 	reg := &Registry{}
 	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
 		Name:                     "migrating-module",
 		DeploymentName:           migrationDeploymentName,
-		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefaultResources("500m")},
+		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefault},
 	}}})
 	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
 		Name:                     "custom-container-module",
 		DeploymentName:           "custom-container-controller",
 		ContainerName:            "operator",
-		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefaultResources("500m")},
+		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefault},
 	}}})
 	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
 		Name:           "another-module",
@@ -126,8 +147,106 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 			g.Expect(containerMemory(&desired, containerName, "requests")).Should(Equal(tc.wantRequestMemory))
 			// Sidecar tuning is never touched by the migration.
 			g.Expect(containerMemory(&desired, migrationSidecarName, "limits")).Should(Equal("64Mi"))
+			if tc.wantEvaluated {
+				g.Expect(desired.GetAnnotations()).Should(HaveKeyWithValue(
+					previousDefaultResourcesEvaluatedAnnotation,
+					evaluatedAnnotation(previousDefault),
+				))
+			} else {
+				g.Expect(desired.GetAnnotations()).ShouldNot(HaveKey(previousDefaultResourcesEvaluatedAnnotation))
+			}
 		})
 	}
+}
+
+func TestModuleDeploymentCustomizerPreservesOldDefaultAfterEvaluation(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	oldDefault := previousDefaultResources("512Mi")
+	reg := &Registry{}
+	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+		Name:                     "migrating-module",
+		DeploymentName:           migrationDeploymentName,
+		PreviousDefaultResources: []corev1.ResourceRequirements{oldDefault},
+	}}})
+	customizer := newModuleDeploymentCustomizer(reg)
+
+	// The entry was already evaluated and the user then set the exact previous
+	// default. It must be preserved, not migrated again.
+	live := deploymentWithResources(migrationDeploymentName, defaultContainerName, "500m", "512Mi", "128Mi", "64Mi")
+	live.SetAnnotations(map[string]string{
+		previousDefaultResourcesEvaluatedAnnotation: evaluatedAnnotation(oldDefault),
+	})
+	desired := deploymentWithResources(migrationDeploymentName, defaultContainerName, "500m", "3Gi", "2Gi", "32Mi")
+
+	err := customizer(context.Background(), nil, &deploy.Action{}, &desired, &live)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(containerMemory(&desired, defaultContainerName, "limits")).Should(Equal("512Mi"))
+	g.Expect(containerMemory(&desired, defaultContainerName, "requests")).Should(Equal("128Mi"))
+	// The evaluated set must be re-applied, otherwise server-side apply would drop it.
+	g.Expect(desired.GetAnnotations()).Should(HaveKeyWithValue(
+		previousDefaultResourcesEvaluatedAnnotation,
+		evaluatedAnnotation(oldDefault),
+	))
+}
+
+func TestModuleDeploymentCustomizerMigratesUnevaluatedPreviousDefault(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	oldDefault := previousDefaultResources("512Mi")
+	previousDefault := previousDefaultResources("1Gi")
+	reg := &Registry{}
+	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+		Name:                     "migrating-module",
+		DeploymentName:           migrationDeploymentName,
+		PreviousDefaultResources: []corev1.ResourceRequirements{oldDefault, previousDefault},
+	}}})
+	customizer := newModuleDeploymentCustomizer(reg)
+
+	// The oldest default was evaluated during an earlier upgrade; the live
+	// Deployment now carries the next previous default, which must still be
+	// migrated because a default added in a later release is not evaluated yet.
+	live := deploymentWithResources(migrationDeploymentName, defaultContainerName, "500m", "1Gi", "128Mi", "64Mi")
+	live.SetAnnotations(map[string]string{
+		previousDefaultResourcesEvaluatedAnnotation: evaluatedAnnotation(oldDefault),
+	})
+	desired := deploymentWithResources(migrationDeploymentName, defaultContainerName, "500m", "3Gi", "2Gi", "32Mi")
+
+	err := customizer(context.Background(), nil, &deploy.Action{}, &desired, &live)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(containerMemory(&desired, defaultContainerName, "limits")).Should(Equal("3Gi"))
+	g.Expect(containerMemory(&desired, defaultContainerName, "requests")).Should(Equal("2Gi"))
+	g.Expect(desired.GetAnnotations()).Should(HaveKeyWithValue(
+		previousDefaultResourcesEvaluatedAnnotation,
+		evaluatedAnnotation(oldDefault, previousDefault),
+	))
+}
+
+func TestModuleDeploymentCustomizerMarksFreshDeployment(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	oldDefault := previousDefaultResources("512Mi")
+	reg := &Registry{}
+	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+		Name:                     "migrating-module",
+		DeploymentName:           migrationDeploymentName,
+		PreviousDefaultResources: []corev1.ResourceRequirements{oldDefault},
+	}}})
+	customizer := newModuleDeploymentCustomizer(reg)
+
+	desired := deploymentWithResources(migrationDeploymentName, defaultContainerName, "500m", "3Gi", "2Gi", "32Mi")
+
+	err := customizer(context.Background(), nil, &deploy.Action{}, &desired, nil)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(desired.GetAnnotations()).Should(HaveKeyWithValue(
+		previousDefaultResourcesEvaluatedAnnotation,
+		evaluatedAnnotation(oldDefault),
+	))
+	g.Expect(containerMemory(&desired, defaultContainerName, "limits")).Should(Equal("3Gi"))
+	g.Expect(containerMemory(&desired, defaultContainerName, "requests")).Should(Equal("2Gi"))
 }
 
 func deploymentWithResources(name, containerName, cpuLimit, limitMemory, requestMemory, sidecarLimitMemory string) unstructured.Unstructured {

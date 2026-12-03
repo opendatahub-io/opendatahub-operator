@@ -2,17 +2,33 @@ package modules
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/opendatahub-io/odh-platform-utilities/framework/controller/actions/deploy"
+	"github.com/opendatahub-io/odh-platform-utilities/framework/resources"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
+
+// previousDefaultResourcesEvaluatedAnnotation records, as a sorted,
+// comma-separated list of fingerprints, which of a module's
+// PreviousDefaultResources have already been evaluated for this Deployment.
+// Each entry is evaluated at most once. After that, a live value equal to the
+// old default is treated as a deliberate user choice and preserved. Storing
+// per-entry fingerprints (instead of a single boolean) keeps the migration
+// working for defaults appended in later releases.
+const previousDefaultResourcesEvaluatedAnnotation = "platform.opendatahub.io/previous-default-resources-evaluated"
 
 // previousDefaultResourcesTarget identifies the container whose live
 // resources are compared against a module's previously shipped defaults.
@@ -25,8 +41,10 @@ type previousDefaultResourcesTarget struct {
 // preserves the framework's user-tuning policy, except when the live primary
 // container of a module operator Deployment still carries resources the
 // module declared as previously shipped defaults (PreviousDefaultResources).
-// An exact match proves the live value was never customized, so the rendered
-// replacement is safe to apply during the upgrade.
+// An exact match on an entry that was not evaluated before proves the live
+// value was never customized, so the rendered replacement is safe to apply
+// during the upgrade. The entry is then marked as evaluated; later reconciles
+// leave a value equal to that entry untouched.
 func newModuleDeploymentCustomizer(reg *Registry) deploy.CustomizerFn {
 	return func(
 		ctx context.Context,
@@ -35,8 +53,13 @@ func newModuleDeploymentCustomizer(reg *Registry) deploy.CustomizerFn {
 		desired *unstructured.Unstructured,
 		current *unstructured.Unstructured,
 	) error {
-		if current == nil || current.GetAnnotations()[annotations.ManagedByODHOperator] == "true" {
-			return deploy.CustomizerFnApplyDeployments(ctx, cli, action, desired, current)
+		// Server-side apply removes fields owned by the operator that are
+		// omitted from the next apply, so re-assert the evaluated set on every
+		// apply to keep the one-shot guard from being dropped.
+		if current != nil {
+			if evaluated := current.GetAnnotations()[previousDefaultResourcesEvaluatedAnnotation]; evaluated != "" {
+				resources.SetAnnotation(desired, previousDefaultResourcesEvaluatedAnnotation, evaluated)
+			}
 		}
 
 		target, ok := previousDefaultResourcesFor(reg, desired.GetName())
@@ -44,14 +67,45 @@ func newModuleDeploymentCustomizer(reg *Registry) deploy.CustomizerFn {
 			return deploy.CustomizerFnApplyDeployments(ctx, cli, action, desired, current)
 		}
 
-		migratedCurrent, migrate, err := migrationCurrentDeployment(current, target)
+		if current != nil && current.GetAnnotations()[annotations.ManagedByODHOperator] == "true" {
+			return deploy.CustomizerFnApplyDeployments(ctx, cli, action, desired, current)
+		}
+
+		evaluated := previousDefaultResourcesEvaluated(current)
+		pending, pendingFingerprints, err := pendingPreviousDefaults(target.defaults, evaluated)
 		if err != nil {
 			return fmt.Errorf("failed to evaluate previous default resources for Deployment %s/%s: %w",
-				current.GetNamespace(), current.GetName(), err)
+				desired.GetNamespace(), desired.GetName(), err)
 		}
-		if migrate {
-			current = migratedCurrent
+		if len(pending) == 0 {
+			return deploy.CustomizerFnApplyDeployments(ctx, cli, action, desired, current)
 		}
+
+		if current != nil {
+			migratedCurrent, migrate, err := migrationCurrentDeployment(current, previousDefaultResourcesTarget{
+				containerName: target.containerName,
+				defaults:      pending,
+			})
+			if err != nil {
+				return fmt.Errorf("failed to evaluate previous default resources for Deployment %s/%s: %w",
+					current.GetNamespace(), current.GetName(), err)
+			}
+			if migrate {
+				logf.FromContext(ctx).Info("migrating previous default resources",
+					"namespace", current.GetNamespace(),
+					"deployment", current.GetName(),
+					"container", target.containerName,
+				)
+				current = migratedCurrent
+			}
+		}
+
+		// An entry is evaluated once, whether it matched or not: after this
+		// reconcile, a value equal to the old default is a user choice.
+		for _, fingerprint := range pendingFingerprints {
+			evaluated[fingerprint] = struct{}{}
+		}
+		resources.SetAnnotation(desired, previousDefaultResourcesEvaluatedAnnotation, joinFingerprints(evaluated))
 
 		return deploy.CustomizerFnApplyDeployments(ctx, cli, action, desired, current)
 	}
@@ -83,6 +137,73 @@ func previousDefaultResourcesFor(reg *Registry, deploymentName string) (previous
 	})
 
 	return target, found
+}
+
+// previousDefaultResourcesEvaluated returns the fingerprints recorded on the
+// live Deployment.
+func previousDefaultResourcesEvaluated(current *unstructured.Unstructured) map[string]struct{} {
+	result := make(map[string]struct{})
+	if current == nil {
+		return result
+	}
+	for fingerprint := range strings.SplitSeq(current.GetAnnotations()[previousDefaultResourcesEvaluatedAnnotation], ",") {
+		if fingerprint != "" {
+			result[fingerprint] = struct{}{}
+		}
+	}
+	return result
+}
+
+// pendingPreviousDefaults returns the declared defaults that have not been
+// evaluated for this Deployment yet, along with their fingerprints.
+func pendingPreviousDefaults(
+	defaults []corev1.ResourceRequirements,
+	evaluated map[string]struct{},
+) ([]corev1.ResourceRequirements, []string, error) {
+	pending := make([]corev1.ResourceRequirements, 0, len(defaults))
+	fingerprints := make([]string, 0, len(defaults))
+	seen := make(map[string]struct{}, len(defaults))
+
+	for _, candidate := range defaults {
+		fingerprint, err := previousDefaultResourcesFingerprint(candidate)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, ok := evaluated[fingerprint]; ok {
+			continue
+		}
+		if _, ok := seen[fingerprint]; ok {
+			continue
+		}
+		seen[fingerprint] = struct{}{}
+		pending = append(pending, candidate)
+		fingerprints = append(fingerprints, fingerprint)
+	}
+
+	return pending, fingerprints, nil
+}
+
+// previousDefaultResourcesFingerprint returns a stable short identifier for a
+// resource requirement. JSON encoding canonicalizes resource quantities and
+// sorts map keys, so semantically equal values (for example 0.5 and 500m)
+// produce the same fingerprint, matching equality.Semantic.DeepEqual.
+func previousDefaultResourcesFingerprint(requirements corev1.ResourceRequirements) (string, error) {
+	data, err := json.Marshal(requirements)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal resource requirements: %w", err)
+	}
+
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+func joinFingerprints(fingerprints map[string]struct{}) string {
+	values := make([]string, 0, len(fingerprints))
+	for fingerprint := range fingerprints {
+		values = append(values, fingerprint)
+	}
+	sort.Strings(values)
+	return strings.Join(values, ",")
 }
 
 // migrationCurrentDeployment returns a copy of current without the target

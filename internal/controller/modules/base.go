@@ -143,8 +143,11 @@ type ModuleConfig struct {
 	// exactly and the Deployment is not explicitly operator-managed, the
 	// platform treats it as uncustomized and applies the rendered resources
 	// instead of preserving it as a user override. Any other value is
-	// preserved. Append the outgoing default here whenever the chart default
-	// changes.
+	// preserved. Each entry is evaluated at most once per Deployment; the
+	// Deployment records evaluated entries by fingerprint, so later changes are
+	// preserved even when they equal an old entry, while entries appended for a
+	// future default change are still migrated. Append the outgoing default
+	// here whenever the chart default changes.
 	PreviousDefaultResources []corev1.ResourceRequirements
 }
 
