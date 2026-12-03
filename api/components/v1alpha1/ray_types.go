@@ -34,6 +34,8 @@ type RayCommonSpec struct {
 	// Removed deletes existing owned PodMonitors and metrics ingress policies.
 	// Defaults to Managed when omitted.
 	// +kubebuilder:validation:Enum=Managed;Removed
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=7
 	// +kubebuilder:default=Managed
 	// +optional
 	PodMonitor operatorv1.ManagementState `json:"podMonitor,omitempty"`

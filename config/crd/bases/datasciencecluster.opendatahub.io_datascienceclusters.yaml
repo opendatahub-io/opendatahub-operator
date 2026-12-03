@@ -662,6 +662,7 @@ spec:
                         enum:
                         - Managed
                         - Removed
+                        maxLength: 7
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
@@ -2340,6 +2341,7 @@ spec:
                         enum:
                         - Managed
                         - Removed
+                        maxLength: 7
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
