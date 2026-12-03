@@ -353,7 +353,7 @@ func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
 		PlatformType:      "OpenDataHub",
 	}))
 
-	cfg, err := createSecretCacheConfig(cluster.SelfManagedRhoai)
+	cfg, err := createSecretCacheConfig()
 	require.NoError(t, err)
 
 	cmNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
