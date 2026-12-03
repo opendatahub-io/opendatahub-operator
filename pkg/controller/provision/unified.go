@@ -166,24 +166,6 @@ func (r *UnifiedRegistry) ResolvedBatches() ([][]UnifiedNode, error) {
 	return batches, nil
 }
 
-// ReverseBatches returns batches in reverse order for cleanup.
-// Only enabled nodes are included.
-func (r *UnifiedRegistry) ReverseBatches() ([][]UnifiedNode, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	g := dag.NewGraph[UnifiedNode]()
-	for _, name := range r.order {
-		n := r.nodes[name]
-		if !n.enabled {
-			continue
-		}
-		g.Add(n)
-	}
-
-	return g.ReverseBatches()
-}
-
 func (r *UnifiedRegistry) ReverseBatchesAll() ([][]UnifiedNode, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

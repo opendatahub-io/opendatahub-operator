@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	operatorv1 "github.com/openshift/api/operator/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -49,10 +50,12 @@ import (
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	monitoringmodule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/monitoring"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 	rp "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/resources"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/logger"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
@@ -246,7 +249,9 @@ func (r *DSCInitializationReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return r.provisioningErrorWithGPUPrerequisite(ctx, instance, err)
 	}
 
-	// Finish reconciling
+	// Finish reconciling. recordReady writes MonitoringReady and the GPU
+	// Operator prerequisite together, and returns the GPU status so a transient
+	// ClusterPolicy read can requeue.
 	gpuStatus, err := r.recordReady(ctx, instance)
 	if err != nil {
 		log.Error(err, "failed to update status after reconciliation")
@@ -334,6 +339,12 @@ func (r *DSCInitializationReconciler) SetupWithManager(ctx context.Context, mgr 
 				rp.CreatedOrUpdatedName("acceleratorprofiles.dashboard.opendatahub.io"),
 				rp.CreatedOrUpdatedName("hardwareprofiles.dashboard.opendatahub.io"),
 				rp.CreatedOrUpdatedName(serviceApi.MonitoringCRDName),
+				// Recompute MonitoringReady when cert-manager CRDs appear or disappear,
+				// so DependenciesNotReady is set and cleared without waiting for a resync.
+				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerIssuerCRDName),
+				rp.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
+				// Recompute the GPU Operator prerequisite when its CRD is installed or
+				// removed, including when the condition is already True or False.
 				rp.CreatedOrUpdatedOrDeletedNamed(gvk.GPUOperatorClusterPolicyCRDName),
 			)),
 		).
@@ -423,23 +434,88 @@ func (r *DSCInitializationReconciler) watchMonitoringResource(ctx context.Contex
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: dsci.Name}}}
 }
 
-func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Context) []DSCInitializationCondition {
+// certManagerCRDNotReadyMessage is the remediation when cert-manager CRDs are
+// confirmed absent. Other CheckRequiredAPIs outcomes must not use it.
+const certManagerCRDNotReadyMessage = "cert-manager is required by the monitoring stack but its CRDs " +
+	"(issuers.cert-manager.io, certificates.cert-manager.io) are not installed. Install the cert-manager " +
+	"Operator for Red Hat OpenShift, or set spec.monitoring.managementState to Removed."
+
+// certManagerAPIUnservedMessage is the remediation when the CRDs exist but do
+// not serve the version the monitoring chart requires.
+const certManagerAPIUnservedMessage = "cert-manager CRDs are installed but do not serve the API version required " +
+	"by the monitoring stack. Upgrade cert-manager so issuers.cert-manager.io and certificates.cert-manager.io " +
+	"serve v1, or set spec.monitoring.managementState to Removed."
+
+// certManagerRequiredAPIs are the cert-manager APIs the monitoring module
+// declares. The DSCI condition uses the handler's list so the two cannot drift.
+func certManagerRequiredAPIs() []monitor.RequiredAPI {
+	return monitoringmodule.NewHandler().GetRequiredAPIs()
+}
+
+// certManagerPrerequisiteCondition maps a non-True CheckRequiredAPIs result onto
+// MonitoringReady. Installation guidance is used only when a CRD is confirmed
+// absent. An unserved version gets upgrade guidance. Unknown (for example a CRD
+// that is not yet Established) says the APIs are not ready and keeps the check
+// diagnostic.
+func certManagerPrerequisiteCondition(result monitor.CheckResult) DSCInitializationCondition {
+	condStatus := metav1.ConditionFalse
+	msg := "cert-manager APIs required by the monitoring stack are unavailable"
+	switch {
+	case result.ConditionStatus() == metav1.ConditionUnknown:
+		condStatus = metav1.ConditionUnknown
+		msg = "cert-manager APIs required by the monitoring stack are not ready"
+	case result.Kind == monitor.FailureKindCRDNotFound:
+		msg = certManagerCRDNotReadyMessage
+	case result.Kind == monitor.FailureKindCRDUnservedVersion:
+		msg = certManagerAPIUnservedMessage
+	}
+	if result.Message != "" {
+		msg += ": " + result.Message
+	}
+	return DSCInitializationCondition{
+		Type:         status.ConditionMonitoringReady,
+		ReadyReason:  status.DependenciesNotReadyReason,
+		ReadyMessage: msg,
+		ReadyStatus:  condStatus,
+	}
+}
+
+func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Context, instance *dsciv2.DSCInitialization) ([]DSCInitializationCondition, error) {
+	// cert-manager is a hard prerequisite for the monitoring stack: the
+	// odh-observability chart (which also installs the Monitoring CRD) creates
+	// cert-manager Issuer/Certificate resources, and the operator Deployment
+	// mounts the Secret cert-manager issues. When cert-manager is absent the
+	// chart is never deployed, so neither the Monitoring CRD nor its CR exist —
+	// which would otherwise surface below as a misleading "Monitoring is not
+	// enabled" (absent CR) or "initializing" (empty CR). Driven off the DSCI
+	// spec rather than the CR's existence so it reports correctly on a clean
+	// cluster. Report the missing prerequisite explicitly and actionably.
+	if instance != nil && instance.Spec.Monitoring.ManagementState == operatorv1.Managed {
+		prereq, depErr := monitor.CheckRequiredAPIs(ctx, r.Client, certManagerRequiredAPIs())
+		if depErr != nil {
+			return nil, fmt.Errorf("checking cert-manager prerequisite: %w", depErr)
+		}
+		if prereq.ConditionStatus() != metav1.ConditionTrue {
+			return []DSCInitializationCondition{certManagerPrerequisiteCondition(prereq)}, nil
+		}
+	}
+
 	monitoring := &unstructured.Unstructured{}
 	monitoring.SetGroupVersionKind(gvk.Monitoring)
 	monitoring.SetName(serviceApi.MonitoringInstanceName)
 	err := r.Client.Get(ctx, client.ObjectKeyFromObject(monitoring), monitoring)
 	if err != nil {
 		if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.RemovedReason, "Monitoring is not enabled", metav1.ConditionFalse}}
+			return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.RemovedReason, "Monitoring is not enabled", metav1.ConditionFalse}}, nil
 		}
 		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason,
-			fmt.Sprintf("Failed to retrieve Monitoring CR status: %v", err), metav1.ConditionUnknown}}
+			fmt.Sprintf("Failed to retrieve Monitoring CR status: %v", err), metav1.ConditionUnknown}}, nil
 	}
 
 	monitoringConditions, err := modules.ParseConditions(monitoring)
 	if err != nil {
 		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason,
-			fmt.Sprintf("Failed to parse Monitoring CR status: %v", err), metav1.ConditionUnknown}}
+			fmt.Sprintf("Failed to parse Monitoring CR status: %v", err), metav1.ConditionUnknown}}, nil
 	}
 
 	conditions := make([]DSCInitializationCondition, 0, len(monitoringConditions)+1)
@@ -469,9 +545,13 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 	}
 
 	if len(conditions) == 0 {
-		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason, "Monitoring stack is initializing", metav1.ConditionUnknown}}
+		return []DSCInitializationCondition{{status.ConditionMonitoringReady, status.NotReadyReason, "Monitoring stack is initializing", metav1.ConditionUnknown}}, nil
 	}
 
+	// MonitoringReady signals that the odh-observability operator is up and
+	// reporting; the granular whitelisted conditions above carry the detail and
+	// are mirrored independently (a False among them does not gate MonitoringReady,
+	// matching the submodule-condition convention elsewhere).
 	conditions = append(conditions, DSCInitializationCondition{
 		Type:         status.ConditionMonitoringReady,
 		ReadyReason:  status.ReadyReason,
@@ -479,7 +559,7 @@ func (r *DSCInitializationReconciler) GetMonitoringReadyCondition(ctx context.Co
 		ReadyStatus:  metav1.ConditionTrue,
 	})
 
-	return conditions
+	return conditions, nil
 }
 
 // CreateGatewayConfig creates a default GatewayConfig if it doesn't exist.
@@ -556,9 +636,12 @@ func (r *DSCInitializationReconciler) recordOperatorResourceFailure(ctx context.
 // The ClusterPolicy read stays outside the conflict retry. The returned status
 // is the one written, so the caller can requeue a transient read.
 func (r *DSCInitializationReconciler) recordReady(ctx context.Context, instance *dsciv2.DSCInitialization) (metav1.ConditionStatus, error) {
-	monitoringConditions := r.GetMonitoringReadyCondition(ctx)
+	monitoringConditions, err := r.GetMonitoringReadyCondition(ctx, instance)
+	if err != nil {
+		return "", fmt.Errorf("checking monitoring prerequisites: %w", err)
+	}
 	gpuStatus, gpuReason, gpuMessage := status.GPUOperatorPrerequisite(ctx, r.Client)
-	_, err := status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
+	_, err = status.UpdateWithRetry(ctx, r.Client, instance, func(saved *dsciv2.DSCInitialization) {
 		status.SetCompleteCondition(&saved.Status.Conditions, status.ReconcileCompleted, status.ReconcileCompletedMessage)
 		for _, c := range monitoringConditions {
 			status.SetCondition(&saved.Status.Conditions, c.Type, c.ReadyReason, c.ReadyMessage, c.ReadyStatus)

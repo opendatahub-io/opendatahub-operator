@@ -64,6 +64,7 @@ func commonActions() []actions.Fn {
 			deploy.WithApplyOrder(),
 			deploy.WithContinueOnError(),
 			deploy.WithPreviousFieldOwners(legacyDSCFieldOwner),
+			deploy.WithApplyCustomizer(gvk.Deployment, newModuleDeploymentCustomizer(DefaultRegistry())),
 		),
 		updateModuleStatus,
 		gc.NewAction(
@@ -141,6 +142,21 @@ func NewModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 			return platformRequest
 		}),
 		reconciler.WithPredicates(resources.CreatedOrUpdatedOrDeletedNamed(gvk.ServiceMonitorCRDName)),
+	)
+
+	// cert-manager is a prerequisite for the monitoring module but is installed
+	// out of band. Requeue when its CRDs are created so odh-observability is
+	// provisioned promptly once the dependency is satisfied (the documented
+	// recovery path), instead of waiting for the next periodic resync.
+	b = b.Watches(
+		&apiextensionsv1.CustomResourceDefinition{},
+		reconciler.WithEventMapper(func(_ context.Context, _ client.Object) []reconcile.Request {
+			return platformRequest
+		}),
+		reconciler.WithPredicates(predicate.Or(
+			resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerIssuerCRDName),
+			resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
+		)),
 	)
 
 	b = addModuleCRWatches(b)

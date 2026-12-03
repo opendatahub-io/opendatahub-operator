@@ -619,6 +619,12 @@ func TestGetControllerImage(t *testing.T) {
 	g.Expect(h.GetControllerImage()).Should(Equal("RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE"))
 }
 
+func TestGetInitContainerName(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	g.Expect(h.GetInitContainerName()).Should(Equal("stage-manifests"))
+}
+
 func TestGetRelatedImages(t *testing.T) {
 	g := NewWithT(t)
 	h := dashboard.NewHandler()
@@ -642,6 +648,7 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_ODH_MOD_ARCH_DATA_REGISTRY_IMAGE",
 		"RELATED_IMAGE_ODH_AUTORAG_IMAGE",
 		"RELATED_IMAGE_ODH_CORE_BFF_IMAGE",
+		"RELATED_IMAGE_ODH_RHAII_DASHBOARD_IMAGE",
 		"RELATED_IMAGE_POSTGRESQL_16_IMAGE",
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
 	))

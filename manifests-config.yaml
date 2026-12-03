@@ -208,7 +208,6 @@ componentCharts:
 # Local directories symlinked into opt/manifests/ during development.
 # In container builds, these are COPYed directly in the Dockerfile.
 platformManifests:
-  osd-configs: config/osd-configs
   hardwareprofiles: config/hardwareprofiles
   connectionAPI: config/connectionAPI
   segment: config/segment
@@ -748,7 +747,7 @@ imageOverrides:
     source: "csv"
     rhoai:
       base: "registry.redhat.io/rhai/ai-hub-catalog-rhel9"
-      digest: "sha256:0e396f316c5da71164d97e36a2d950be1ba15fc3659b177797a7f0b8b74e5b96"
+      digest: "sha256:3c2996e2f1e2155013cdf1f504a54113e9f3493e917225cb9aa8279ba9d33543"
   RELATED_IMAGE_ODH_MODEL_METADATA_COLLECTION_IMAGE:
     source: "csv"
     odh:
