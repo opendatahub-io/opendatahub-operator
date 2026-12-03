@@ -51,7 +51,7 @@ While using integration tests, please respect the following considerations and g
 
 The general outline of the integration test process is:
 
-1. **Prow Command**: `/label run-integration-tests` applies the label
+1. **PR label**: `run-integration-tests` routes the PR into this pipeline. Anyone can ask Prow to apply it with `/label run-integration-tests` — including fork PR authors — but a bot-applied label only routes; it never authorizes a build. For PRs from branches of this repository that is sufficient, because authorization comes from the branch itself (pushing to it requires write access); for fork PRs a repository writer must apply the label from the GitHub UI (see [the user guide](#user-guide))
 2. **GitHub Actions**: Builds operator, bundle, and catalog images with PR-specific tags
 3. **Image Registry**: Pushes to quay.io (e.g., `quay.io/org/opendatahub-operator-catalog:pr-123`)
 4. **Jenkins Trigger**: GitHub bot automatically comments `/test-integration`
@@ -60,16 +60,27 @@ The general outline of the integration test process is:
 
 For precise step-by-step user guide, please refer to [the section below](#user-guide).
 
+The build runs with push access to the project's image repositories, so it is
+only authorized for code a repository writer has vouched for: either a PR from
+a branch of this repository (pushing to such branches requires write access),
+or a fork PR whose current head a repository writer has explicitly approved by
+applying the label from the GitHub UI. The `/label` command cannot authorize a
+fork PR build, because any user can ask the bot to apply that label.
+
 ## User Guide
-The user is in control of enabling and disabling the integration tests pipeline on their PR.
-Once enabled, the test pipeline will trigger on any new commit push into the PR branch.
+Contributors with push access to this repository are in control of enabling and disabling the
+integration tests pipeline on their PR. Once enabled, the test pipeline will trigger on any new
+commit push into the PR branch. For fork PRs, a repository writer must authorize each head
+(see below). PRs authored by trusted automation accounts (e.g. Dependabot) are also built
+automatically, though their PRs still need the routing label, matching paths, and an eligible
+event.
 Step-by-step guide for enabling/disabling the test pipeline is provided below.
 
-**To enable running the integration tests pipeline on a PR, please follow the steps below:**
+**To enable running the integration tests pipeline on a PR from a branch of this repository, please follow the steps below:**
 
 1. **Label the PR as ready for integration tests**: comment `/label run-integration-tests` on the PR
 2. **Wait for the bot**: `openshift-ci bot` will add the label to your PR
-3. **Trigger the tests**: once PR is labeled, any new commit push into the PR branch will trigger the integration tests pipeline
+3. **Trigger the tests**: once PR is labeled, the integration tests pipeline triggers immediately (the label event itself starts it) and again on any new commit push into the PR branch
 4. **Monitor the image building process**: Keep an eye on the `Build Catalog FBC and run Integration tests` GitHub Action.
 Once this action succeeds,
    `github-actions bot` will comment on the PR, which will automatically trigger the Jenkins pipeline
@@ -90,6 +101,20 @@ tests have started, and provide a link to the Jenkins pipeline run details page
    - a link to the full test report
      - **Note**: requires active Red Hat VPN connection to access
 
+**To enable running the integration tests pipeline on a fork PR:**
+
+1. **Get maintainer approval for the current head**: the build only runs with
+   access to the project's image registry, so a repository writer must review
+   the PR head and add the `run-integration-tests` label (e.g. from the GitHub
+   UI's *Labels* menu — any action by a repository writer works, but the `/label`
+   command does not, because any user can ask the bot to apply that label).
+   The label authorizes the head that is current at the moment it is applied,
+   so make sure you are reviewing the latest pushed head before adding it.
+2. **New pushes need re-approval**: the label authorizes exactly the head it
+   was added on. After a new push, a repository writer must remove and re-add
+   the label from the GitHub UI after reviewing the new head.
+3. From there, monitor the run as described above.
+
 **To disable running integration tests pipeline:**
 1. **Remove the integration test PR label**: comment `/remove-label run-integration-tests` on the PR
 2. **Wait for the bot**: `openshift-ci bot` will remove the label from your PR
@@ -106,10 +131,13 @@ tests have started, and provide a link to the Jenkins pipeline run details page
 - Ensure no conflicting image builds are happening at the same time for the same PR
 - Verify `quay.io` registry permissions and quotas
 - Check for base image availability and versions
-- Ensure PR metadata was uploaded successfully as GitHub artifact
+- For fork PRs, the optional image workflows only build when the 'run-pr-image-build' label
+  has been applied to the current head by someone with permission to apply labels; without
+  it they succeed with a notice (green, no images) rather than fail
 
 ### Jenkins pipeline not triggering
-- Verify the `/label run-integration-tests` command was successful
+- Verify the `/label run-integration-tests` command was successful (this applies to PRs from branches of this repository; fork PRs need a repository writer to add the label from the GitHub UI)
+- If the authorization check failed, the `Build Catalog FBC and run Integration tests` workflow fails and no `/test-integration` comment is posted — a requested-but-unauthorized integration run is a visible failure, not a silent skip
 - Check that your changes affect monitored paths (`odh-bundle/`, `rhoai-bundle/`, `cmd/`, `config/`, `internal/`, `pkg/`)
 - Ensure the GitHub Action `Build Catalog FBC and run Integration tests` completed successfully
 - Look for the automated `/test-integration` comment from the `github-actions bot`

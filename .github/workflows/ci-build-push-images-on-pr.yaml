@@ -1,7 +1,12 @@
 name: Build and push operator images on PR update
 on:
   pull_request_target:
-    types: [ opened, synchronize, reopened ]
+    # Keep push/reopen events for same-repo branches (pushing to them requires
+    # write access). Fork PRs only build when the 'run-pr-image-build' label is
+    # added by a user account for the current head; the label authorizes
+    # exactly the head it was added on, so it must be re-added after every
+    # push. Labels applied by bots never authorize a build.
+    types: [ opened, synchronize, reopened, labeled ]
     branches:
       - main
       - rhoai-3.5
@@ -19,18 +24,103 @@ env:
   IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
   PR_NUMBER: pr-${{ github.event.number }}
 jobs:
+  authorize:
+    name: Check authorization
+    # Entry point of the workflow: routing and label filters live here.
+    # Runs on every PR update unless the 'run-integration-tests' label is
+    # present (only on main, the sole branch where the integration workflow
+    # runs: elsewhere that label would leave the PR with no image publisher at
+    # all), and unrelated label events are ignored so they do not trigger
+    # builds. Image builds are an optional convenience: a PR that is simply
+    # not opted in never fails CI — this job succeeds with authorized=false
+    # and the rest of the run skips. A label that was applied but cannot
+    # authorize still fails, so whoever applied it sees why.
+    if: >-
+      (!contains(github.event.pull_request.labels.*.name, 'run-integration-tests') || github.event.pull_request.base.ref != 'main') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'run-pr-image-build')
+    outputs:
+      authorized: ${{ steps.authorization.outputs.authorized }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check authorization
+        # Must run before any checkout or secret use in the build job. Fork PRs
+        # are only authorized by the 'run-pr-image-build' label applied to the
+        # current head; the PR's label set is never consulted for
+        # authorization because labels persist across pushes.
+        id: authorization
+        env:
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          EVENT_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
+        run: |
+          TRUSTED_BOTS=("odh-release-bot[bot]" "jira-autofix[bot]" "dependabot[bot]")
+
+          not_authorized() {
+            # Optional convenience builds never fail CI when a PR is simply not
+            # opted in: record the decision (the rest of the run skips) and
+            # surface the reason as a notice instead of an error.
+            echo "authorized=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$1"
+            exit 0
+          }
+
+          # 1) Same-repository head branch: pushing to it requires write access,
+          #    so every commit in the merge tree was pushed by a trusted writer.
+          if [[ "$HEAD_REPO" == "$REPOSITORY" ]]; then
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            echo "Head branch lives in $REPOSITORY (write access required to push) — building automatically"
+            exit 0
+          fi
+
+          # 2) Vetted automation accounts.
+          for bot in "${TRUSTED_BOTS[@]}"; do
+            if [[ "$AUTHOR_LOGIN" == "$bot" ]]; then
+              echo "authorized=true" >> "$GITHUB_OUTPUT"
+              echo "Trusted bot ($AUTHOR_LOGIN) — building automatically"
+              exit 0
+            fi
+          done
+
+          # 3) Fork PRs: the 'run-pr-image-build' label authorizes the head it
+          #    was added on when applied by a user account. The label is not
+          #    requestable through Prow's /label command; applying it requires
+          #    at least Triage access — the same approval boundary the e2e
+          #    workflows accept for 'run-xks-e2e'. Bot-applied labels never
+          #    authorize (anyone can ask a bot to apply a label).
+          if [[ "$EVENT_ACTION" == "labeled" && "$LABEL_NAME" == "run-pr-image-build" ]]; then
+            if [[ "$SENDER_TYPE" != "User" ]]; then
+              echo "::error::The 'run-pr-image-build' label was applied by a bot or an unexpected sender type ('$SENDER_TYPE'); that does not authorize builds, because anyone can ask a bot to apply a label. The label must be applied by a user account with permission to apply labels (e.g. from the GitHub UI)."
+              exit 1
+            fi
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            echo "Authorized by the '$LABEL_NAME' label — building PR images"
+            exit 0
+          fi
+
+          not_authorized "PR images not built: this is a fork PR and the 'run-pr-image-build' label has not been added for the current head. Someone with permission to apply labels (e.g. a repository writer) can add it after reviewing the head; it must be re-added after each push. The images are an optional convenience, so this does not fail CI."
+
   get-merge-commit:
-    # runs on every PR update, unless 'run-integration-tests' label is present
-    # done to prevent potentially conflicting image builds between this action and the integration test action
-    if: (!contains(github.event.pull_request.labels.*.name, 'run-integration-tests'))
+    # Only resolves the merge commit for authorized runs, so unauthorized
+    # events never even reach the resolver (and cannot turn it red on merge
+    # conflicts or API errors).
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true'
     name: Get merge commit
     uses: ./.github/workflows/get-merge-commit.yaml
+    with:
+      verifyHeadSha: true
+      expectedHeadSha: ${{ github.event.pull_request.head.sha }}
 
   create-catalog-image:
     name: Build/push catalog image
     runs-on: ubuntu-latest
-    needs: get-merge-commit
-    if: (!contains(github.event.pull_request.labels.*.name, 'run-integration-tests'))
+    needs: [ authorize, get-merge-commit ]
+    if: >-
+      needs.authorize.outputs.authorized == 'true' &&
+      needs.get-merge-commit.outputs.mergedSha
     env:
       IMAGE_BUILDER: podman
     steps:
@@ -39,6 +129,7 @@ jobs:
         if: needs.get-merge-commit.outputs.mergedSha
         with:
           ref: ${{ needs.get-merge-commit.outputs.mergedSha }}
+          persist-credentials: false
 
       - name: Quay.io login
         uses: redhat-actions/podman-login@4934294ad0449894bcd1e9f191899d7292469603 # v1.7
