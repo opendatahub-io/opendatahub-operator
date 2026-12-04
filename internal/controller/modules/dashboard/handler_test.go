@@ -160,7 +160,7 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 
 	components, ok := spec["components"].(map[string]any)
 	g.Expect(ok).Should(BeTrue(), "spec.components missing")
-	g.Expect(components).Should(HaveLen(5))
+	g.Expect(components).Should(HaveLen(6))
 
 	mrComp, ok := components["modelregistry"].(map[string]any)
 	g.Expect(ok).Should(BeTrue())
@@ -652,4 +652,21 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_POSTGRESQL_16_IMAGE",
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
 	))
+}
+
+func TestWorkspacesProjection(t *testing.T) {
+	for _, tc := range []struct{ parent, child, want operatorv1.ManagementState }{
+		{operatorv1.Managed, operatorv1.Managed, operatorv1.Managed},
+		{operatorv1.Managed, "", operatorv1.Removed},
+		{operatorv1.Managed, operatorv1.Removed, operatorv1.Removed},
+		{operatorv1.Removed, operatorv1.Managed, operatorv1.Managed},
+	} {
+		g := NewWithT(t)
+		ctx := newDSCCtx(operatorv1.Managed)
+		ctx.DSC.Spec.Components.Workbenches.ManagementState = tc.parent
+		ctx.DSC.Spec.Components.Workspaces.ManagementState = tc.child
+		u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), nil, ctx, nil)
+		g.Expect(err).ShouldNot(HaveOccurred())
+		g.Expect(u.Object["spec"]).Should(HaveKeyWithValue("components", HaveKeyWithValue("workspaces", HaveKeyWithValue("managementState", string(tc.want)))))
+	}
 }

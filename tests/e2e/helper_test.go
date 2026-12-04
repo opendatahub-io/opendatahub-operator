@@ -253,9 +253,6 @@ func CreateDSC(name string, workbenchesNamespace string) *dscApi.DataScienceClus
 					},
 					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
 						WorkbenchNamespace: workbenchesNamespace,
-						WorkbenchesV2: componentApi.WorkbenchesV2Spec{
-							ManagementState: operatorv1.Removed,
-						},
 					},
 				},
 				AIPipelines: componentApi.DSCDataSciencePipelines{
