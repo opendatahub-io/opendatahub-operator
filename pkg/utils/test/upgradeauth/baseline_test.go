@@ -69,6 +69,22 @@ func TestCredentialsSecretBaselineEntriesKeyNames(t *testing.T) {
 	require.Empty(t, empty[BaselineKeyPrefixCredsSecret+"keyNames"])
 }
 
+// TestCredentialsSecretDigestEntryKeys pins the derivation of the required
+// digest-entry keys from a captured key-name list: the PostUpgrade value
+// comparison requires every captured key's digest entry, so a partially
+// restored baseline (key names kept, digest entry lost) fails loudly
+// instead of silently narrowing the comparison. No cluster access.
+func TestCredentialsSecretDigestEntryKeys(t *testing.T) {
+	require.Empty(t, CredentialsSecretDigestEntryKeys(""),
+		"an empty captured key-name list requires no digest entries")
+	require.Equal(t,
+		[]string{
+			BaselineKeyPrefixCredsSecret + "client-idDigest",
+			BaselineKeyPrefixCredsSecret + "cookie-secretDigest",
+		},
+		CredentialsSecretDigestEntryKeys("client-id,cookie-secret"))
+}
+
 // settingsComparisonFails reports whether RequireSettingsEntriesPreserved
 // fails on the given maps, without failing the caller's test: the
 // comparison runs against a failureRecorder, which implements

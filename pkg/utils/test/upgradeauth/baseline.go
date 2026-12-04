@@ -84,10 +84,18 @@ const (
 	// BaselineKeyOAuthGrantMethod holds the OAuthClient's grantMethod, so the
 	// PostUpgrade phase can detect a registration change during the upgrade.
 	BaselineKeyOAuthGrantMethod = "oauthclient.grantMethod"
-	// BaselineKeyOAuthOIDCAbsent marks a BYOIDC capture: no platform
-	// OAuthClient existed before the upgrade. It is the only license for
-	// the PostUpgrade OAuthClient test to skip on a missing OAuthClient.
-	BaselineKeyOAuthOIDCAbsent = "oauthclient.oidcAbsent"
+	// BaselineKeyAuthProviderMode holds the kube-auth-proxy provider mode
+	// captured before the upgrade ("oidc" or "openshift"), so the PostUpgrade
+	// phase can detect a provider-mode switch independently of the
+	// OAuthClient's existence: a BYOIDC cluster may legitimately carry a
+	// leftover platform OAuthClient, and its capture must not be mistaken
+	// for integrated-OAuth mode.
+	BaselineKeyAuthProviderMode = "authprovider.mode"
+	// AuthProviderModeOIDC marks external-OIDC (BYOIDC) clusters.
+	AuthProviderModeOIDC = "oidc"
+	// AuthProviderModeOpenShift marks integrated-OpenShift-OAuth clusters.
+	AuthProviderModeOpenShift = "openshift"
+
 	// BaselineKeyPrefixCredsSecret prefixes per-key credentials-Secret digests.
 	BaselineKeyPrefixCredsSecret = "credssecret."
 	// BaselineKeyPrefixAuthProxyArgs prefixes per-flag kube-auth-proxy arg digests.
@@ -253,6 +261,25 @@ func CredentialsSecretBaselineEntries(credentialsSecret *corev1.Secret) map[stri
 	}
 	entries[BaselineKeyPrefixCredsSecret+"keyNames"] = strings.Join(SecretKeyNames(credentialsSecret.Data), ",")
 	return entries
+}
+
+// CredentialsSecretDigestEntryKeys returns the baseline digest-entry keys
+// the PostUpgrade value comparison requires for a captured key-name list.
+// Requiring them up front keeps a partially restored baseline — key names
+// kept, a digest entry lost — from silently narrowing the comparison: the
+// key-set test still passes, but the missing digest fails loudly here
+// before any rotation can hide behind it. Newly added live keys are not in
+// the captured list and stay allowed as introductions.
+func CredentialsSecretDigestEntryKeys(keyNames string) []string {
+	if keyNames == "" {
+		return nil
+	}
+	keys := strings.Split(keyNames, ",")
+	entryKeys := make([]string, 0, len(keys))
+	for _, key := range keys {
+		entryKeys = append(entryKeys, BaselineKeyPrefixCredsSecret+key+"Digest")
+	}
+	return entryKeys
 }
 
 // KubeAuthProxyBaselineEntries renders the kube-auth-proxy Deployment's

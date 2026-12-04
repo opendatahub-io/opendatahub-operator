@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 )
@@ -210,6 +211,50 @@ func TestEffectiveAuthProxyTimeout(t *testing.T) {
 			require.Equal(t, tt.want, effectiveAuthProxyTimeout(tt.config))
 		})
 	}
+}
+
+// TestGatewayConfigReady pins the GatewayConfig readiness predicate: the
+// aggregate Ready condition must be True AND observe the GatewayConfig's
+// current generation, so a condition left over from an older generation —
+// a spec edit the reconciler has not processed yet — cannot read as ready
+// and the caller's Eventually keeps polling. The operator's own ingress
+// status logic treats a mismatching ObservedGeneration as stale the same
+// way. No cluster access.
+func TestGatewayConfigReady(t *testing.T) {
+	gatewayConfig := func(generation, observed int64, status metav1.ConditionStatus) *serviceApi.GatewayConfig {
+		return &serviceApi.GatewayConfig{
+			ObjectMeta: metav1.ObjectMeta{Generation: generation},
+			Status: serviceApi.GatewayConfigStatus{
+				Status: common.Status{
+					Conditions: []common.Condition{{
+						Type:               "Ready",
+						Status:             status,
+						ObservedGeneration: observed,
+					}},
+				},
+			},
+		}
+	}
+
+	require.True(t, GatewayConfigReady(gatewayConfig(3, 3, metav1.ConditionTrue)),
+		"a True Ready condition observing the current generation must read as ready")
+	require.False(t, GatewayConfigReady(gatewayConfig(4, 3, metav1.ConditionTrue)),
+		"a True Ready condition from an older generation must not read as ready: the captured spec is not applied yet")
+	require.False(t, GatewayConfigReady(gatewayConfig(3, 3, metav1.ConditionFalse)),
+		"a False Ready condition must not read as ready")
+	require.False(t, GatewayConfigReady(&serviceApi.GatewayConfig{}),
+		"no Ready condition must not read as ready")
+}
+
+// TestAuthProviderMode pins the provider-mode rendering for the baseline
+// entry: the two modes map to stable strings, so the PostUpgrade phase can
+// compare the captured mode against the live one and detect a provider
+// switch independently of the OAuthClient's existence. No cluster access.
+func TestAuthProviderMode(t *testing.T) {
+	require.Equal(t, "oidc", AuthProviderMode(true),
+		"a kube-auth-proxy running --provider=oidc renders the oidc mode")
+	require.Equal(t, "openshift", AuthProviderMode(false),
+		"a kube-auth-proxy running --provider=openshift renders the openshift mode")
 }
 
 // TestAuthProviderIsOIDC pins the provider-mode reader behind the BYOIDC

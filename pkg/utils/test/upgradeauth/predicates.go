@@ -18,11 +18,16 @@ import (
 
 // GatewayConfigReady reports whether the GatewayConfig's aggregate Ready
 // condition is True ("Ready" is the top-level condition type; the
-// service-specific GatewayConfigReady condition is folded into it).
+// service-specific GatewayConfigReady condition is folded into it) AND
+// observes the GatewayConfig's current generation: a condition left over
+// from an older generation — a spec edit the reconciler has not processed
+// yet — must not read as ready, mirroring the operator's own ingress
+// status logic.
 func GatewayConfigReady(config *serviceApi.GatewayConfig) bool {
 	for _, condition := range config.GetConditions() {
 		if condition.Type == "Ready" {
-			return condition.Status == metav1.ConditionTrue
+			return condition.Status == metav1.ConditionTrue &&
+				condition.ObservedGeneration == config.Generation
 		}
 	}
 	return false
@@ -112,6 +117,17 @@ func AuthProviderIsOIDC(ctx context.Context, c client.Client) (bool, error) {
 		return false, fmt.Errorf("deployment %s/%s has no %s container", UpgradeAuthNamespace, UpgradeAuthProxyName, UpgradeAuthProxyName)
 	}
 	return slices.Contains(container.Args, "--provider=oidc"), nil
+}
+
+// AuthProviderMode renders the kube-auth-proxy provider mode as the stable
+// string captured in the baseline's authprovider.mode entry, so the
+// PostUpgrade phase can compare the captured mode against the live one and
+// detect a provider switch across the upgrade.
+func AuthProviderMode(usesOIDC bool) string {
+	if usesOIDC {
+		return AuthProviderModeOIDC
+	}
+	return AuthProviderModeOpenShift
 }
 
 // ImageRepository returns the repository component of an image reference,

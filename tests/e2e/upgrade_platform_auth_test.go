@@ -93,7 +93,7 @@ func expectedPlatformAuthBaselineKeys() ([]string, error) {
 	oauthClientEntries := upgradeauth.OAuthClientBaselineEntries(&oauthv1.OAuthClient{})
 
 	expected := make([]string, 0,
-		len(gatewayConfigEntries)+len(credentialsEntries)+len(oauthClientEntries)+4)
+		len(gatewayConfigEntries)+len(credentialsEntries)+len(oauthClientEntries)+5)
 	for key := range gatewayConfigEntries {
 		expected = append(expected, key)
 	}
@@ -110,6 +110,7 @@ func expectedPlatformAuthBaselineKeys() ([]string, error) {
 		upgradeauth.BaselineKeyGatewayUID,
 		upgradeauth.BaselineKeyAuthProxyImage,
 		upgradeauth.BaselineKeyAuthProxyUID,
+		upgradeauth.BaselineKeyAuthProviderMode,
 	), nil
 }
 
@@ -253,14 +254,31 @@ func TestPreUpgradeOAuthClientExists(t *testing.T) {
 	require.NoError(t, err)
 	ctx := tc.Context()
 
+	// Capture the provider mode with retries, independently of the
+	// OAuthClient's existence: a BYOIDC cluster may legitimately carry a
+	// leftover platform OAuthClient, and capturing its registration must
+	// not be mistaken for integrated-OAuth mode. The PostUpgrade phase
+	// compares against this captured mode to license skips and to reject a
+	// provider switch across the upgrade.
+	var usesOIDC bool
+	g := NewWithT(t)
+	g.Eventually(func(g Gomega) {
+		mode, err := upgradeauth.AuthProviderIsOIDC(ctx, tc.Client())
+		g.Expect(err).NotTo(HaveOccurred(), "reading the kube-auth-proxy provider mode before the upgrade")
+		usesOIDC = mode
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
+
+	recordPlatformAuthBaseline(t, map[string]string{
+		upgradeauth.BaselineKeyAuthProviderMode: upgradeauth.AuthProviderMode(usesOIDC),
+	})
+
 	oauthClient := &oauthv1.OAuthClient{}
 	err = tc.Client().Get(ctx, types.NamespacedName{Name: upgradeauth.UpgradeOAuthClientName}, oauthClient)
-	if k8serr.IsNotFound(err) && clusterAuthUsesOIDC(t, ctx, tc.Client()) {
-		// Record the legitimate absence in the baseline: the PostUpgrade
-		// OAuthClient test skips on a missing OAuthClient only when this
-		// marker is present — a registration that existed before the
-		// upgrade and vanished is a failure, not a skip.
-		recordPlatformAuthBaseline(t, map[string]string{upgradeauth.BaselineKeyOAuthOIDCAbsent: "true"})
+	if k8serr.IsNotFound(err) && usesOIDC {
+		// No platform OAuthClient to capture on a BYOIDC cluster; the
+		// PostUpgrade OAuthClient test skips the same way, licensed by the
+		// captured provider mode. On an integrated-OAuth cluster a missing
+		// OAuthClient fails below.
 		platformAuthOIDCSkipped = true
 		t.Skipf(
 			"OAuthClient %s not found and kube-auth-proxy runs --provider=oidc: "+
@@ -465,7 +483,9 @@ func TestPostUpgradeGatewayConfigSettingsPreserved(t *testing.T) {
 	for key := range schemaEntries {
 		require.Contains(t, baselineEntries, key,
 			"baseline ConfigMap %s/%s is missing %s: the PreUpgrade capture or the baseline "+
-				"restore is incomplete; re-run the full PreUpgrade phase before the PostUpgrade phase",
+				"restore is incomplete; restore the original baseline ConfigMap or restart the "+
+				"upgrade qualification from the pre-upgrade state (re-running PreUpgrade now "+
+				"would overwrite the original baseline on the already-upgraded cluster)",
 			upgradeauth.UpgradeBaselineNamespace, upgradeauth.UpgradeBaselineCMName, key)
 	}
 
@@ -515,20 +535,24 @@ func TestPostUpgradeOAuthClientRegistrationPreserved(t *testing.T) {
 	oauthClient := &oauthv1.OAuthClient{}
 	err = tc.Client().Get(ctx, types.NamespacedName{Name: upgradeauth.UpgradeOAuthClientName}, oauthClient)
 	if k8serr.IsNotFound(err) {
-		// The skip is licensed only by a recorded absence: an OAuthClient
-		// that existed before the upgrade and is now gone is a regression.
-		_, absentAtCapture := baseline[upgradeauth.BaselineKeyOAuthOIDCAbsent]
-		require.True(t, absentAtCapture,
-			"OAuthClient %s is missing after the upgrade but the baseline carries its registration: "+
-				"the upgrade removed the platform OAuthClient", upgradeauth.UpgradeOAuthClientName)
+		// The skip is licensed only by the captured provider mode: an
+		// OAuthClient that existed before the upgrade on an integrated-OAuth
+		// cluster and is now gone is a regression, not a skip — and a BYOIDC
+		// cluster carrying a leftover OAuthClient must not be mistaken for
+		// integrated-OAuth mode.
+		capturedMode := requireBaselineEntry(t, baseline, upgradeauth.BaselineKeyAuthProviderMode)
+		require.Equal(t, upgradeauth.AuthProviderModeOIDC, capturedMode,
+			"OAuthClient %s is missing after the upgrade but the PreUpgrade phase captured the "+
+				"openshift provider mode: the upgrade removed the platform OAuthClient",
+			upgradeauth.UpgradeOAuthClientName)
 		require.True(t, clusterAuthUsesOIDC(t, ctx, tc.Client()),
 			"OAuthClient %s is missing after the upgrade and kube-auth-proxy no longer runs "+
 				"--provider=oidc: the auth stack changed provider mode", upgradeauth.UpgradeOAuthClientName)
 		t.Skipf(
 			"OAuthClient %s not found and kube-auth-proxy runs --provider=oidc: "+
 				"this cluster authenticates via an external OIDC provider instead of the "+
-				"integrated OpenShift OAuth server, and the PreUpgrade phase recorded the "+
-				"absence (expected skip on BYOIDC clusters)",
+				"integrated OpenShift OAuth server, and the PreUpgrade phase recorded the oidc "+
+				"provider mode (expected skip on BYOIDC clusters)",
 			upgradeauth.UpgradeOAuthClientName,
 		)
 	}
@@ -580,21 +604,22 @@ func TestPostUpgradeOAuthRedirectContinuity(t *testing.T) {
 
 	// On BYOIDC clusters the redirect targets the external identity
 	// provider, not the integrated OpenShift OAuth server, so the probe
-	// cannot assert on oauth/authorize. The skip is licensed only by a
-	// recorded absence, mirroring TestPostUpgradeOAuthClientRegistration
-	// Preserved: a provider switch from OpenShift OAuth to oidc during the
-	// upgrade is a default-ingress auth regression, not a skip.
+	// cannot assert on oauth/authorize. The skip is licensed only by the
+	// captured provider mode, and the mode is pinned across the upgrade:
+	// a switch in either direction — the upgrade moving the default
+	// ingress onto or off the integrated OAuth server — is a default-ingress
+	// auth regression, not a skip.
+	capturedMode := requireBaselineEntry(t, baseline, upgradeauth.BaselineKeyAuthProviderMode)
+	require.Equal(t, capturedMode, upgradeauth.AuthProviderMode(usesOIDC),
+		"kube-auth-proxy provider mode changed during the upgrade: captured %q, current %q "+
+			"(the default ingress must not switch authentication provider across an upgrade)",
+		capturedMode, upgradeauth.AuthProviderMode(usesOIDC))
 	if usesOIDC {
-		_, absentAtCapture := baseline[upgradeauth.BaselineKeyOAuthOIDCAbsent]
-		require.True(t, absentAtCapture,
-			"kube-auth-proxy runs --provider=oidc after the upgrade but the baseline carries an "+
-				"OpenShift OAuth capture: the upgrade switched the default ingress off the integrated "+
-				"OAuth server")
 		t.Skipf(
-			"kube-auth-proxy runs --provider=oidc and the PreUpgrade phase recorded the absence: " +
-				"this cluster authenticates via an external OIDC provider instead of the integrated " +
-				"OpenShift OAuth server, so the redirect targets the identity provider (expected " +
-				"skip on BYOIDC clusters)",
+			"kube-auth-proxy runs --provider=oidc and the PreUpgrade phase recorded the oidc " +
+				"provider mode: this cluster authenticates via an external OIDC provider instead " +
+				"of the integrated OpenShift OAuth server, so the redirect targets the identity " +
+				"provider (expected skip on BYOIDC clusters)",
 		)
 	}
 
@@ -690,6 +715,15 @@ func TestPostUpgradeCookieSecretNotRotated(t *testing.T) {
 	require.NoError(t, tc.Client().Get(ctx, secretKey, credentialsSecret),
 		"credentials Secret %s/%s should still exist after the upgrade", upgradeauth.UpgradeAuthNamespace, upgradeauth.UpgradeCredentialsSecretName)
 
+	// A partially restored baseline must not silently narrow the value
+	// comparison: every captured key needs its digest entry present, so a
+	// lost digest fails loudly here instead of the key escaping the
+	// rotation comparison below.
+	capturedKeyNames := requireBaselineEntry(t, baseline, upgradeauth.BaselineKeyPrefixCredsSecret+"keyNames")
+	for _, entryKey := range upgradeauth.CredentialsSecretDigestEntryKeys(capturedKeyNames) {
+		requireBaselineEntry(t, baseline, entryKey)
+	}
+
 	// Iterate the BASELINE digest entries, not the current rendering: a key
 	// the upgrade introduced has no baseline entry (allowed), while every
 	// captured key — required or extra — must keep its digest. A key whose
@@ -767,8 +801,10 @@ func TestPostUpgradeKubeAuthProxyIdentityPreserved(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, baselineArgEntries,
-		"baseline ConfigMap %s/%s carries no %s* entries: the PreUpgrade capture is incomplete; "+
-			"re-run the full PreUpgrade phase before the PostUpgrade phase",
+		"baseline ConfigMap %s/%s carries no %s* entries: the PreUpgrade capture or the baseline "+
+			"restore is incomplete; restore the original baseline ConfigMap or restart the upgrade "+
+			"qualification from the pre-upgrade state (re-running PreUpgrade now would overwrite "+
+			"the original baseline on the already-upgraded cluster)",
 		upgradeauth.UpgradeBaselineNamespace, upgradeauth.UpgradeBaselineCMName, upgradeauth.BaselineKeyPrefixAuthProxyArgs)
 
 	// Exact map equality compares both directions at once: a flag removed
