@@ -654,7 +654,7 @@ func TestGetRelatedImages(t *testing.T) {
 	))
 }
 
-func TestWorkbenchesV2Projection(t *testing.T) {
+func TestWorkspacesProjection(t *testing.T) {
 	for _, tc := range []struct{ parent, child, want operatorv1.ManagementState }{
 		{operatorv1.Managed, operatorv1.Managed, operatorv1.Managed},
 		{operatorv1.Managed, "", operatorv1.Removed},
@@ -664,9 +664,9 @@ func TestWorkbenchesV2Projection(t *testing.T) {
 		g := NewWithT(t)
 		ctx := newDSCCtx(operatorv1.Managed)
 		ctx.DSC.Spec.Components.Workbenches.ManagementState = tc.parent
-		ctx.DSC.Spec.Components.Workbenches.WorkbenchesV2.ManagementState = tc.child
+		ctx.DSC.Spec.Components.Workspaces.ManagementState = tc.child
 		u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), nil, ctx, nil)
 		g.Expect(err).ShouldNot(HaveOccurred())
-		g.Expect(u.Object["spec"]).Should(HaveKeyWithValue("components", HaveKeyWithValue("workbenchesV2", HaveKeyWithValue("managementState", string(tc.want)))))
+		g.Expect(u.Object["spec"]).Should(HaveKeyWithValue("components", HaveKeyWithValue("workspaces", HaveKeyWithValue("managementState", string(tc.want)))))
 	}
 }

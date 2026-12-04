@@ -270,6 +270,7 @@ func (c *DataScienceCluster) ConvertTo(dstRaw conversion.Hub) error {
 		Components: dscApi.Components{
 			Dashboard:   dashboardV2ToV3(src.Spec.Components.Dashboard),
 			Workbenches: src.Spec.Components.Workbenches,
+			Workspaces:  src.Spec.Components.Workspaces,
 			AIPipelines: src.Spec.Components.AIPipelines,
 			Kserve: componentApi.DSCKserve{
 				ManagementSpec: src.Spec.Components.Kserve.ManagementSpec,
@@ -314,7 +315,7 @@ func (c *DataScienceCluster) ConvertTo(dstRaw conversion.Hub) error {
 			Dashboard:            src.Status.Components.Dashboard,
 			MaaSPortal:           src.Status.Components.MaaSConsumerPortal,
 			Workbenches:          src.Status.Components.Workbenches,
-			WorkbenchesV2:        src.Status.Components.WorkbenchesV2,
+			Workspaces:           src.Status.Components.Workspaces,
 			AIPipelines:          src.Status.Components.AIPipelines,
 			Kserve:               src.Status.Components.Kserve,
 			Kueue:                src.Status.Components.Kueue,
@@ -397,6 +398,7 @@ func (c *DataScienceCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		Components: Components{
 			Dashboard:   dashboardV3ToV2(src.Spec.Components.Dashboard),
 			Workbenches: src.Spec.Components.Workbenches,
+			Workspaces:  src.Spec.Components.Workspaces,
 			AIPipelines: src.Spec.Components.AIPipelines,
 			Kserve: componentApi.DSCKserveV2{
 				ManagementSpec: src.Spec.Components.Kserve.ManagementSpec,
@@ -444,7 +446,7 @@ func (c *DataScienceCluster) ConvertFrom(srcRaw conversion.Hub) error {
 			Dashboard:            src.Status.Components.Dashboard,
 			MaaSConsumerPortal:   src.Status.Components.MaaSPortal,
 			Workbenches:          src.Status.Components.Workbenches,
-			WorkbenchesV2:        src.Status.Components.WorkbenchesV2,
+			Workspaces:           src.Status.Components.Workspaces,
 			AIPipelines:          src.Status.Components.AIPipelines,
 			Kserve:               src.Status.Components.Kserve,
 			Kueue:                src.Status.Components.Kueue,

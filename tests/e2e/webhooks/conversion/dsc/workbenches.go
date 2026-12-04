@@ -29,11 +29,9 @@ func (m WorkbenchesSuite) v2ToV3(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: dscKey.Name},
 		Spec: dscv2.DataScienceClusterSpec{
 			Components: dscv2.Components{
+				Workspaces: componentApi.WorkspacesSpec{ManagementState: operatorv1.Managed},
 				Workbenches: componentApi.DSCWorkbenches{
 					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
-						WorkbenchesV2: componentApi.WorkbenchesV2Spec{ManagementState: operatorv1.Managed},
-					},
 				},
 			},
 		},
@@ -41,16 +39,16 @@ func (m WorkbenchesSuite) v2ToV3(t *testing.T) {
 
 	w.Get(gvk.DataScienceClusterV3, dscKey).Should(And(
 		jq.Match(`.spec.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.spec.components.workbenches.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.spec.components.workspaces.managementState == "Managed"`),
 		jq.Match(`.status.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.status.components.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.status.components.workspaces.managementState == "Managed"`),
 	))
 
 	w.Get(gvk.DataScienceClusterV2, dscKey).Should(And(
 		jq.Match(`.spec.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.spec.components.workbenches.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.spec.components.workspaces.managementState == "Managed"`),
 		jq.Match(`.status.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.status.components.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.status.components.workspaces.managementState == "Managed"`),
 	))
 }
 
@@ -62,11 +60,9 @@ func (m WorkbenchesSuite) v3ToV2(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: dscKey.Name},
 		Spec: dscApi.DataScienceClusterSpec{
 			Components: dscApi.Components{
+				Workspaces: componentApi.WorkspacesSpec{ManagementState: operatorv1.Managed},
 				Workbenches: componentApi.DSCWorkbenches{
 					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
-						WorkbenchesV2: componentApi.WorkbenchesV2Spec{ManagementState: operatorv1.Managed},
-					},
 				},
 			},
 		},
@@ -74,15 +70,15 @@ func (m WorkbenchesSuite) v3ToV2(t *testing.T) {
 
 	w.Get(gvk.DataScienceClusterV2, dscKey).Should(And(
 		jq.Match(`.spec.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.spec.components.workbenches.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.spec.components.workspaces.managementState == "Managed"`),
 		jq.Match(`.status.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.status.components.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.status.components.workspaces.managementState == "Managed"`),
 	))
 
 	w.Get(gvk.DataScienceClusterV3, dscKey).Should(And(
 		jq.Match(`.spec.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.spec.components.workbenches.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.spec.components.workspaces.managementState == "Managed"`),
 		jq.Match(`.status.components.workbenches.managementState == "Managed"`),
-		jq.Match(`.status.components.workbenchesV2.managementState == "Managed"`),
+		jq.Match(`.status.components.workspaces.managementState == "Managed"`),
 	))
 }

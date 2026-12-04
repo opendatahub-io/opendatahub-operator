@@ -175,7 +175,7 @@ func buildComponentsMap(dscCtx *modules.DSCContext) map[string]any {
 		name  string
 		state operatorv1.ManagementState
 	}{
-		{"workbenchesV2", c.Workbenches.WorkbenchesV2.ManagementState},
+		{"workspaces", c.Workspaces.ManagementState},
 		{"modelregistry", c.AIHub.ManagementState},
 		{componentApi.MLflowOperatorComponentName, c.MLflowOperator.ManagementState},
 		{componentApi.TrustyAIComponentName, c.TrustyAI.ManagementState},
