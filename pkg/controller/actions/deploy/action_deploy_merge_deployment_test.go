@@ -87,6 +87,41 @@ func TestMergeDeploymentsOverride(t *testing.T) {
 	))
 }
 
+func TestMergeDeploymentsRejectsZeroReplicas(t *testing.T) {
+	g := NewWithT(t)
+
+	source, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&appsv1.Deployment{
+		Spec: appsv1.DeploymentSpec{
+			Replicas: ptr.To[int32](0),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "test"}},
+				},
+			},
+		},
+	})
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	target, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&appsv1.Deployment{
+		Spec: appsv1.DeploymentSpec{
+			Replicas: ptr.To[int32](1),
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: "test"}},
+				},
+			},
+		},
+	})
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	src := unstructured.Unstructured{Object: source}
+	trg := unstructured.Unstructured{Object: target}
+
+	err = deploy.MergeDeployments(&src, &trg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(trg).Should(jq.Match(`.spec.replicas == 1`))
+}
+
 func TestMergeDeploymentsRemove(t *testing.T) {
 	g := NewWithT(t)
 

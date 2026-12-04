@@ -91,18 +91,36 @@ func MergeDeployments(source *unstructured.Unstructured, target *unstructured.Un
 	//
 	// Replicas
 	//
-
+	// Preserve positive user scales (ODS-2664). Do not copy live replicas < 1:
+	// a transient scale-to-zero (tests, manual scale) would otherwise be
+	// force-owned by the component SSA apply and leave a Managed component
+	// permanently NotReady across upgrades.
 	sourceReplica, ok, err := unstructured.NestedFieldNoCopy(source.Object, replicasPath...)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		unstructured.RemoveNestedField(target.Object, replicasPath...)
-	} else {
+	} else if replicaCount(sourceReplica) >= 1 {
 		if err := unstructured.SetNestedField(target.Object, sourceReplica, replicasPath...); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func replicaCount(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int32:
+		return int64(n)
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
 }
