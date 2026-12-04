@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"testing"
 
+	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -134,6 +135,49 @@ func rayTestSuite(t *testing.T) {
 					jq.Match(`.metadata.ownerReferences[0].kind == "DataScienceCluster"`),
 				)),
 			)
+		}},
+		{"Validate global PodMonitor toggle", func(t *testing.T) {
+			t.Helper()
+			skipUnless(t, Tier1)
+
+			original := tc.FetchDataScienceCluster().Spec.Components.Ray.PodMonitor
+			if original == "" {
+				original = operatorv1.Managed
+			}
+			setState := func(state operatorv1.ManagementState) {
+				tc.EventuallyResourcePatched(
+					WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
+					WithMutateFunc(testf.Transform(`.spec.components.ray.podMonitor = "%s"`, state)),
+					WithCondition(jq.Match(`.spec.components.ray.podMonitor == "%s"`, state)),
+				)
+			}
+			t.Cleanup(func() { setState(original) })
+
+			for _, state := range []operatorv1.ManagementState{operatorv1.Removed, operatorv1.Managed} {
+				setState(state)
+				tc.EnsureResourceExists(
+					WithMinimalObject(moduleGVK, moduleCRNN),
+					WithCondition(jq.Match(`.spec.podMonitor == "%s"`, state)),
+					WithCustomErrorMsg("Ray module CR must preserve podMonitor=%s; check the installed module CRD schema", state),
+				)
+				tc.EnsureResourceExists(
+					WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: "kuberay-operator"}),
+					WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
+					WithCondition(And(
+						jq.Match(`
+							.spec.template.spec.containers[] | select(.name == "kuberay-operator")
+							| .args[] | select(startswith("--feature-gates="))
+							| ltrimstr("--feature-gates=") | split(",") | index("RayClusterPodMonitor=%t") != null
+						`, state != operatorv1.Removed),
+						jq.Match(`
+							.status.observedGeneration == .metadata.generation
+							and .status.updatedReplicas == .spec.replicas
+							and .status.readyReplicas == .spec.replicas
+							and .status.replicas == .spec.replicas
+						`),
+					)),
+				)
+			}
 		}},
 		{"Validate releases mirrored to DSC", func(t *testing.T) {
 			t.Helper()

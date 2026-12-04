@@ -653,6 +653,18 @@ spec:
                         - Removed
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
+                      podMonitor:
+                        default: Managed
+                        description: |-
+                          PodMonitor controls automatic UWM monitoring for Ray workloads.
+                          Removed deletes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Managed when omitted.
+                        enum:
+                        - Managed
+                        - Removed
+                        maxLength: 7
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
+                        type: string
                     type: object
                   sparkoperator:
                     description: SparkOperator component configuration.
@@ -2318,6 +2330,18 @@ spec:
                         enum:
                         - Managed
                         - Removed
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
+                        type: string
+                      podMonitor:
+                        default: Managed
+                        description: |-
+                          PodMonitor controls automatic UWM monitoring for Ray workloads.
+                          Removed deletes existing owned PodMonitors and metrics ingress policies.
+                          Defaults to Managed when omitted.
+                        enum:
+                        - Managed
+                        - Removed
+                        maxLength: 7
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
