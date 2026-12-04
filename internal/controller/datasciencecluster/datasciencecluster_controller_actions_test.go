@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-logr/logr/funcr"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -203,6 +205,7 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 			}
 			dsc := newDSC()
 			dsc.Spec.Components.Workbenches.ManagementState = operatorv1.Managed
+			dsc.Spec.Components.Workbenches.WorkbenchNamespace = "test-apps"
 			dsc.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Managed
 			dsc.Spec.Components.AIHub.ManagementState = operatorv1.Removed
 			objects := []client.Object{&dsciv2.DSCInitialization{
@@ -233,7 +236,11 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 				}))
 			g.Expect(err).NotTo(HaveOccurred())
 			rr := &types.ReconciliationRequest{Instance: dsc, Client: cli}
-			err = provisionModuleCRsWith(t.Context(), rr, reg)
+			nameIndex := func(obj client.Object) []string { return []string{obj.GetName()} }
+			grantClient := fake.NewClientBuilder().WithScheme(cli.Scheme()).
+				WithIndex(&rbacv1.Role{}, "metadata.name", nameIndex).
+				WithIndex(&rbacv1.RoleBinding{}, "metadata.name", nameIndex).Build()
+			err = provisionModuleCRsWith(t.Context(), rr, reg, grantClient)
 			g.Expect(gatewayReads).To(Equal(1))
 			if !tc.present || tc.readErr != nil {
 				g.Expect(err).To(MatchError(ContainSubstring("get GatewayConfig for module CRs")))
@@ -254,6 +261,52 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 			g.Expect(handlers[0].config.GatewayConfig).To(BeIdenticalTo(gatewaySnapshot))
 			g.Expect(handlers[1].config).To(BeIdenticalTo(handlers[0].config))
 			g.Expect(handlers[2].config).To(BeNil())
+		})
+	}
+}
+
+func TestProvisionModuleCRsRetainsResourcesWhenDashboardGrantIsUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		objects []client.Object
+	}{
+		{name: "namespace missing"},
+		{name: "grant name in use", objects: []client.Object{
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "notebooks"}},
+			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "dashboard-operator-target-secrets", Namespace: "notebooks"}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			reg := &modules.Registry{}
+			reg.Add(workbenches.NewHandler())
+			reg.Add(dashboard.NewHandler())
+			dsc := newDSC()
+			dsc.Spec.Components.Dashboard.Standard.ManagementState = operatorv1.Managed
+			dsc.Spec.Components.Workbenches.ManagementState = operatorv1.Managed
+			dsc.Spec.Components.Workbenches.WorkbenchNamespace = "notebooks"
+			cli, err := fakeclient.New(fakeclient.WithObjects(
+				&dsciv2.DSCInitialization{
+					ObjectMeta: metav1.ObjectMeta{Name: "default-dsci"},
+					Spec:       dsciv2.DSCInitializationSpec{ApplicationsNamespace: "test-apps"},
+				},
+				&serviceApi.GatewayConfig{ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName}},
+			))
+			g.Expect(err).NotTo(HaveOccurred())
+			nameIndex := func(obj client.Object) []string { return []string{obj.GetName()} }
+			grantClient := fake.NewClientBuilder().WithScheme(cli.Scheme()).WithObjects(tc.objects...).
+				WithIndex(&rbacv1.Role{}, "metadata.name", nameIndex).
+				WithIndex(&rbacv1.RoleBinding{}, "metadata.name", nameIndex).Build()
+			rr := &types.ReconciliationRequest{Instance: dsc, Client: cli}
+
+			err = provisionModuleCRsWith(t.Context(), rr, reg, grantClient)
+			var requeue odherrors.RequeueAfterError
+			g.Expect(errors.As(err, &requeue)).To(BeTrue(), "expected deployment to continue with a retry, got %v", err)
+			g.Expect(requeue.After).To(Equal(time.Minute))
+			g.Expect(rr.Resources).To(HaveLen(2))
+			g.Expect(rr.Resources[0].GroupVersionKind()).To(Equal(gvk.Workbenches))
+			g.Expect(rr.Resources[1].GroupVersionKind()).To(Equal(gvk.Dashboard))
+			g.Expect(rr.Resources[1].Object["spec"]).NotTo(HaveKey("notebooksNamespace"))
 		})
 	}
 }

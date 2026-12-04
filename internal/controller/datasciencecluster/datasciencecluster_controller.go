@@ -19,6 +19,7 @@ package datasciencecluster
 
 import (
 	"context"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -36,10 +37,20 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/dependent"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/resources"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/reconciler"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	odhresources "github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 )
 
 func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) error {
+	// Dashboard Secret grants can live outside the manager's Role and
+	// RoleBinding cache. Keep live reads scoped to this reconciler's grants.
+	secretGrantClient, err := client.New(mgr.GetConfig(), client.Options{
+		HTTPClient: mgr.GetHTTPClient(), Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper(),
+	})
+	if err != nil {
+		return fmt.Errorf("creating Dashboard Secret grant client: %w", err)
+	}
+
 	componentsPredicate := dependent.New(dependent.WithWatchStatus(true))
 
 	b := reconciler.ReconcilerFor(mgr, &dscApi.DataScienceCluster{}).
@@ -97,7 +108,7 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 		return watchDataScienceClusters(ctx, mgr.GetClient())
 	})
 
-	_, err := b.
+	_, err = b.
 		WithAction(checkPreConditions).
 		WithAction(checkGPUOperatorPrerequisite).
 		WithAction(updateStatus).
@@ -105,7 +116,9 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 		WithAction(cleanupDisabledComponents).
 		WithAction(cleanupDisabledModuleCRs).
 		WithAction(provisionComponents).
-		WithAction(provisionModuleCRs).
+		WithAction(func(ctx context.Context, rr *types.ReconciliationRequest) error {
+			return provisionModuleCRsWith(ctx, rr, modules.DefaultRegistry(), secretGrantClient)
+		}).
 		WithAction(deploy.NewAction(
 			deploy.WithContinueOnError(),
 			deploy.WithCache(),
