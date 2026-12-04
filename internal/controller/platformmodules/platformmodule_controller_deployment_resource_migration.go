@@ -1,4 +1,4 @@
-package modules
+package platformmodules
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
 
@@ -27,7 +28,7 @@ type previousDefaultResourcesTarget struct {
 // module declared as previously shipped defaults (PreviousDefaultResources).
 // An exact match proves the live value was never customized, so the rendered
 // replacement is safe to apply during the upgrade.
-func newModuleDeploymentCustomizer(reg *Registry) deploy.CustomizerFn {
+func newModuleDeploymentCustomizer(reg *modules.Registry) deploy.CustomizerFn {
 	return func(
 		ctx context.Context,
 		cli client.Client,
@@ -59,22 +60,22 @@ func newModuleDeploymentCustomizer(reg *Registry) deploy.CustomizerFn {
 
 // previousDefaultResourcesFor returns the previous-default target of the
 // registered module whose operator Deployment has the given name.
-func previousDefaultResourcesFor(reg *Registry, deploymentName string) (previousDefaultResourcesTarget, bool) {
+func previousDefaultResourcesFor(reg *modules.Registry, deploymentName string) (previousDefaultResourcesTarget, bool) {
 	var (
 		target previousDefaultResourcesTarget
 		found  bool
 	)
 
-	_ = reg.ForAll(func(h ModuleHandler, _ bool) error {
+	_ = reg.ForAll(func(h modules.ModuleHandler, _ bool) error {
 		if found {
 			return nil
 		}
-		p, ok := h.(PreviousDefaultResourcesProvider)
+		p, ok := h.(modules.PreviousDefaultResourcesProvider)
 		if !ok {
 			return nil
 		}
 		defaults := p.GetPreviousDefaultResources()
-		if len(defaults) == 0 || deploymentNameFor(h, OperatorManifests{}) != deploymentName {
+		if len(defaults) == 0 || deploymentNameFor(h, modules.OperatorManifests{}) != deploymentName {
 			return nil
 		}
 		target = previousDefaultResourcesTarget{containerName: containerNameFor(h), defaults: defaults}

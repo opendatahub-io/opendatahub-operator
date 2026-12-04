@@ -6,7 +6,6 @@ import (
 
 	"github.com/hashicorp/go-multierror"
 
-	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 )
@@ -18,16 +17,20 @@ type registryEntry struct {
 	configSource ConfigSource
 }
 
-func (e registryEntry) GetName() string           { return e.handler.GetName() }
-func (e registryEntry) GetRunlevel() dag.Runlevel { return e.runlevel }
-
 // Registry maintains the set of registered ModuleHandlers.
 // All public methods are safe for concurrent use.
 type Registry struct {
 	mu      sync.RWMutex
 	entries map[string]registryEntry
-	// order preserves insertion order for deterministic iteration.
-	order []string
+}
+
+// Reset removes all registered handlers. Intended for isolated controller
+// tests that exercise the process-wide default registry.
+func (r *Registry) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.entries = nil
 }
 
 var r = &Registry{}
@@ -48,12 +51,8 @@ func (r *Registry) Add(handler ModuleHandler, opts ...RegistrationOption) {
 		opt(&e)
 	}
 
-	if _, exists := r.entries[name]; !exists {
-		r.order = append(r.order, name)
-	}
 	r.entries[name] = e
 	provision.Add(name, provision.KindModule, e.runlevel)
-	provision.InvalidateCache()
 }
 
 // Disable suppresses the named module at operator startup and keeps the
@@ -66,7 +65,6 @@ func (r *Registry) Disable(name string) {
 		e.enabled = false
 		r.entries[name] = e
 		provision.Disable(name)
-		provision.InvalidateCache()
 	}
 }
 
@@ -88,25 +86,6 @@ func (r *Registry) sortedNames() []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// ForEach iterates over all registered modules in sorted order and applies
-// the given function. Entries whose enabled flag is false are skipped.
-// Errors are collected and returned at the end.
-func (r *Registry) ForEach(f func(ModuleHandler) error) error {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	var errs *multierror.Error
-	for _, name := range r.sortedNames() {
-		e := r.entries[name]
-		if !e.enabled {
-			continue
-		}
-		errs = multierror.Append(errs, f(e.handler))
-	}
-
-	return errs.ErrorOrNil()
 }
 
 // ForAll iterates over every registered module in sorted order regardless of
@@ -160,21 +139,6 @@ func (r *Registry) HasEntries() bool {
 	defer r.mu.RUnlock()
 
 	return len(r.entries) > 0
-}
-
-// AnyEnabled returns true if at least one registered module is enabled
-// in the given PlatformContext. Returns false when all modules are
-// Removed or no modules are registered.
-func (r *Registry) AnyEnabled(modules *configApi.PlatformModules) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	for _, e := range r.entries {
-		if e.enabled && e.handler.IsEnabled(modules) {
-			return true
-		}
-	}
-	return false
 }
 
 // Package-level functions that delegate to the default registry.
