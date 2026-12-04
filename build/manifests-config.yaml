@@ -52,3 +52,7 @@ map:
   odh-trainer-operator:
     src: rhoai/operator/config
     dest: trainer
+  odh-synthetic-e2e:
+    src: charts/synthetice2e
+    dest: synthetic-e2e
+    type: chart
