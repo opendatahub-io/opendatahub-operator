@@ -350,6 +350,27 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `featureStore` _[DSCFeatureStore](#dscfeaturestore)_ |  |  |  |
 | `dataRegistry` _[DSCDataRegistry](#dscdataregistry)_ |  |  |  |
+| `dataConnectHub` _[DSCDataConnectHub](#dscdataconnecthub)_ | DataConnectHub is installed by the existing Data module operator. An<br />omitted managementState is treated as Removed. |  |  |
+
+
+#### DSCDataConnectHub
+
+
+
+DSCDataConnectHub configures DCH within the shared Data module.
+
+
+
+_Appears in:_
+- [DSCData](#dscdata)
+- [DSCDataV2](#dscdatav2)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
+| `namespace` _string_ | Namespace contains the DCH services, not the module/controller.<br />Defaults to "odh-dch-infra" when omitted, or when empty and Managed.<br />A non-empty namespace cannot change while DCH remains Managed;<br />set Removed before changing it. | odh-dch-infra | MaxLength: 63 <br />Pattern: `^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$` <br /> |
+| `gateway` _[DataConnectHubGateway](#dataconnecthubgateway)_ | Gateway overrides the platform-discovered Gateway. |  |  |
+| `tokenReviewAudiences` _string array_ | TokenReviewAudiences overrides platform-discovered service-account audiences.<br />Omitted or empty means use platform discovery. |  | MaxItems: 32 <br />items:MaxLength: 256 <br />items:MinLength: 1 <br /> |
 
 
 #### DSCDataRegistry
@@ -418,6 +439,24 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
+
+
+#### DSCDataV2
+
+
+
+DSCDataV2 exposes DCH at the same components.data.dataConnectHub path as v3.
+Feature Store and Data Registry retain their existing v2 configuration under
+components.feastoperator; they are not duplicated in this compatibility stanza.
+
+
+
+_Appears in:_
+- [Components](#components)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `dataConnectHub` _[DSCDataConnectHub](#dscdataconnecthub)_ | DataConnectHub configures DCH within the shared Data module. An omitted<br />managementState is treated as Removed. |  |  |
 
 
 #### DSCDatabaseService
@@ -1151,6 +1190,39 @@ DataCommonStatus defines the observed state shared by the Data module.
 _Appears in:_
 - [DSCDataStatus](#dscdatastatus)
 
+
+
+#### DataConnectHubCommonSpec
+
+
+
+DataConnectHubCommonSpec defines the public DCH namespace configuration.
+
+
+
+_Appears in:_
+- [DSCDataConnectHub](#dscdataconnecthub)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `namespace` _string_ | Namespace contains the DCH services, not the module/controller.<br />Defaults to "odh-dch-infra" when omitted, or when empty and Managed.<br />A non-empty namespace cannot change while DCH remains Managed;<br />set Removed before changing it. | odh-dch-infra | MaxLength: 63 <br />Pattern: `^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$` <br /> |
+
+
+#### DataConnectHubGateway
+
+
+
+DataConnectHubGateway identifies the platform Gateway used by DCH.
+
+
+
+_Appears in:_
+- [DSCDataConnectHub](#dscdataconnecthub)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the Gateway resource name. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
+| `namespace` _string_ | Namespace contains the Gateway resource. |  | MaxLength: 63 <br />MinLength: 1 <br /> |
 
 
 #### DataSciencePipelinesCommonSpec
@@ -2160,6 +2232,7 @@ _Appears in:_
 | `modelregistry` _[DSCModelRegistry](#dscmodelregistry)_ | ModelRegistry component configuration. |  |  |
 | `trainingoperator` _[DSCTrainingOperator](#dsctrainingoperator)_ | Training Operator component configuration.<br />Deprecated: Training Operator v1 is obsolete in RHOAI 3.6. Use Trainer v2 instead.<br />This field is kept for backward compatibility only. |  |  |
 | `feastoperator` _[DSCFeastOperator](#dscfeastoperator)_ | Feast Operator component configuration. |  |  |
+| `data` _[DSCDataV2](#dscdatav2)_ | Data exposes DCH at its canonical v3 path. Feature Store and Data Registry<br />remain configured through feastoperator for v2 compatibility. |  |  |
 | `llamastackoperator` _[DSCLlamaStackOperator](#dscllamastackoperator)_ | LlamaStack Operator component configuration.<br />Deprecated: Use OGX instead. This field is kept for backward compatibility only. |  |  |
 | `ogx` _[DSCOGX](#dscogx)_ | OGX component configuration. |  |  |
 | `mlflowoperator` _[DSCMLflowOperator](#dscmlflowoperator)_ | MLflow Operator component configuration. |  |  |
