@@ -172,6 +172,11 @@ linters:
       - linters:
           - containedctx
         path: pkg/utils/test/testf/(.+)\.go
+      # White-box unit tests pin unexported helpers of the upgrade-auth test
+      # utilities (digest internals, the unset marker, failureRecorder).
+      - linters:
+          - testpackage
+        path: pkg/utils/test/upgradeauth/(.+)_test\.go
       - linters:
           - lll
         path: internal/controller/cloudmanager/common/kubebuilder_rbac.go

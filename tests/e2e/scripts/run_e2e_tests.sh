@@ -32,9 +32,14 @@ validate_deletion_policy() {
 validate_tag() {
     local var_name=$1
     local value=${!var_name}
-    # Tags limited to All, Smoke, Tier1, Tier2 and Tier3
+    # Tags limited to All, Smoke, Tier1, Tier2 and Tier3: this wrapper runs the
+    # ordinary cluster-mutating suite, which never selects the upgrade-phase
+    # tests. The upgrade phases run via the go test commands in
+    # docs/e2e-testing.md instead.
     case "$value" in
         All|Smoke|Tier1|Tier2|Tier3) return 0 ;;
+        PreUpgrade|PostUpgrade)
+            echo "Error: $var_name cannot be '$value': this wrapper runs the ordinary e2e suite, not the upgrade phases. Use: E2E_TEST_TAG=$value go test ./tests/e2e/ -run 'Test$value' -v -count=1 (see docs/e2e-testing.md)" >&2; exit 1 ;;
         *) echo "Error: $var_name must be 'All', 'Smoke', 'Tier1', 'Tier2' or 'Tier3', got '$value'" >&2; exit 1 ;;
     esac
 }
