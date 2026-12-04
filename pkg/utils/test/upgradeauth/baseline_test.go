@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	oauthv1 "github.com/openshift/api/oauth/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -67,6 +68,32 @@ func TestCredentialsSecretBaselineEntriesKeyNames(t *testing.T) {
 			"required key %q must always produce a digest entry", key)
 	}
 	require.Empty(t, empty[BaselineKeyPrefixCredsSecret+"keyNames"])
+}
+
+// TestHasOAuthClientRegistration pins the skip guard of the PostUpgrade
+// OAuthClient test: the skip on a missing OAuthClient is licensed only
+// when nothing was captured — a baseline carrying registration entries
+// means the OAuthClient existed before the upgrade, so its removal is a
+// change the qualification must surface, not skip, on any provider mode.
+// The key set is derived from the entry builder on a zero OAuthClient, so
+// a newly added registration field joins the guard automatically. No
+// cluster access.
+func TestHasOAuthClientRegistration(t *testing.T) {
+	registration := OAuthClientBaselineEntries(&oauthv1.OAuthClient{})
+	require.NotEmpty(t, registration)
+
+	// A baseline carrying any registration entry reports a capture.
+	for key := range registration {
+		require.True(t, HasOAuthClientRegistration(map[string]string{key: "captured"}),
+			"a baseline carrying registration entry %q must report a captured registration", key)
+	}
+
+	require.False(t, HasOAuthClientRegistration(nil),
+		"an empty baseline carries no registration")
+	require.False(t, HasOAuthClientRegistration(map[string]string{
+		BaselineKeyAuthProviderMode: AuthProviderModeOIDC,
+		BaselineKeyAuthProxyImage:   "registry.example.com/repo@sha256:abc",
+	}), "a baseline without oauthclient.* entries carries no registration")
 }
 
 // TestCredentialsSecretDigestEntryKeys pins the derivation of the required

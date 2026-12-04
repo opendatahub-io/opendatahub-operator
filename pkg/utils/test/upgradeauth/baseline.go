@@ -263,6 +263,24 @@ func CredentialsSecretBaselineEntries(credentialsSecret *corev1.Secret) map[stri
 	return entries
 }
 
+// HasOAuthClientRegistration reports whether the baseline carries captured
+// OAuthClient registration entries. The PostUpgrade OAuthClient test uses
+// it to keep a captured registration from vanishing silently: the skip on a
+// missing OAuthClient is licensed only when nothing was captured — the
+// OAuthClient existed before the upgrade on any provider mode, so its
+// removal is a change the qualification must surface. The key set is
+// derived from the entry builder itself, so a newly added registration
+// field joins the guard automatically.
+func HasOAuthClientRegistration(baseline map[string]string) bool {
+	registration := OAuthClientBaselineEntries(&oauthv1.OAuthClient{})
+	for key := range registration {
+		if _, captured := baseline[key]; captured {
+			return true
+		}
+	}
+	return false
+}
+
 // CredentialsSecretDigestEntryKeys returns the baseline digest-entry keys
 // the PostUpgrade value comparison requires for a captured key-name list.
 // Requiring them up front keeps a partially restored baseline — key names

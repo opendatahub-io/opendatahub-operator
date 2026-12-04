@@ -535,11 +535,20 @@ func TestPostUpgradeOAuthClientRegistrationPreserved(t *testing.T) {
 	oauthClient := &oauthv1.OAuthClient{}
 	err = tc.Client().Get(ctx, types.NamespacedName{Name: upgradeauth.UpgradeOAuthClientName}, oauthClient)
 	if k8serr.IsNotFound(err) {
-		// The skip is licensed only by the captured provider mode: an
-		// OAuthClient that existed before the upgrade on an integrated-OAuth
-		// cluster and is now gone is a regression, not a skip — and a BYOIDC
-		// cluster carrying a leftover OAuthClient must not be mistaken for
-		// integrated-OAuth mode.
+		// The skip is licensed only by an empty capture and the captured
+		// provider mode: a captured registration must not vanish silently —
+		// on any provider mode, an OAuthClient that existed before the
+		// upgrade and is now gone is a change the qualification must
+		// surface, not a skip.
+		require.False(t, upgradeauth.HasOAuthClientRegistration(baseline),
+			"OAuthClient %s is missing after the upgrade but the PreUpgrade phase captured its "+
+				"registration: the upgrade removed the platform OAuthClient",
+			upgradeauth.UpgradeOAuthClientName)
+		// The captured provider mode licenses what remains: on a BYOIDC
+		// cluster with nothing captured there is no platform OAuthClient to
+		// compare, and a captured openshift mode means the registration was
+		// captured too — unreachable past the guard above, kept as defense
+		// in depth against a hand-crafted baseline.
 		capturedMode := requireBaselineEntry(t, baseline, upgradeauth.BaselineKeyAuthProviderMode)
 		require.Equal(t, upgradeauth.AuthProviderModeOIDC, capturedMode,
 			"OAuthClient %s is missing after the upgrade but the PreUpgrade phase captured the "+
