@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/hashicorp/go-multierror"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -21,87 +23,128 @@ import (
 )
 
 const (
+	// The chart defaults serviceAccount.name to dashboard-operator. The
+	// platform handler clears namePrefix when rendering the chart.
 	dashboardOperatorServiceAccount = "dashboard-operator"
 	operatorSecretGrantLabel        = "dashboard.opendatahub.io/platform-secret-rbac"
 	operatorSecretGrantName         = "dashboard-operator-target-secrets"
+	secretGrantRetryInterval        = time.Minute
+	secretGrantDriftInterval        = 15 * time.Minute
 )
 
+// Match notebooksRBACRules and modelRegistryRBACRules in the Dashboard
+// operator's namespaced_rbac.go so its Role writes pass RBAC escalation checks.
+var secretGrantTargets = []struct {
+	field string
+	verbs []string
+}{
+	{"notebooksNamespace", []string{"create", "get", "update"}},
+	{"modelRegistryNamespace", []string{"create", "delete", "get", "list", "patch"}},
+}
+
 // SyncOperatorSecretGrants provisions installer-owned Roles and RoleBindings
-// for the projected DSC targets. Dashboard remains unpublished until these
-// writes succeed. Use a live client because targets can be outside the manager's
-// RBAC cache. The returned flag requests a periodic drift and availability check.
+// for projected DSC targets and drops any target without a confirmed grant.
+// A live client reaches namespaces outside the manager's RBAC cache.
 func SyncOperatorSecretGrants(
 	ctx context.Context,
 	cli client.Client,
 	owner *dscApi.DataScienceCluster,
 	applicationsNamespace string,
 	dashboardCR *unstructured.Unstructured,
-) (bool, error) {
-	desired, recheck, err := desiredSecretGrants(ctx, cli, owner, applicationsNamespace, dashboardCR)
-	if err != nil {
-		return false, err
+) (time.Duration, error) {
+	desired, pending, errs := desiredSecretGrants(ctx, cli, owner, applicationsNamespace, dashboardCR)
+	if err := pruneSecretGrants(ctx, cli, owner, desired); err != nil {
+		errs = multierror.Append(errs, err)
 	}
+	for namespace, rules := range desired {
+		if rules == nil {
+			continue
+		}
+		if err := syncSecretGrant(ctx, cli, owner, namespace, applicationsNamespace, rules); err != nil {
+			errs = multierror.Append(errs, err)
+			for _, target := range secretGrantTargets {
+				value, _, _ := unstructured.NestedString(dashboardCR.Object, "spec", target.field)
+				if value == namespace {
+					unstructured.RemoveNestedField(dashboardCR.Object, "spec", target.field)
+				}
+			}
+		}
+	}
+	if err := errs.ErrorOrNil(); err != nil || pending {
+		return secretGrantRetryInterval, err
+	}
+	if len(desired) != 0 {
+		return secretGrantDriftInterval, nil
+	}
+	return 0, nil
+}
+
+func pruneSecretGrants(ctx context.Context, cli client.Client, owner client.Object, desired map[string][]rbacv1.PolicyRule) error {
 	var bindings rbacv1.RoleBindingList
 	var roles rbacv1.RoleList
 	// Find grants by their reserved name so cleanup still works if their
 	// informational label has been removed. Verify the DSC owner before deleting.
 	selector := client.MatchingFields{"metadata.name": operatorSecretGrantName}
 	if err := cli.List(ctx, &bindings, selector); err != nil {
-		return false, fmt.Errorf("listing dashboard Secret RoleBindings: %w", err)
+		return fmt.Errorf("listing dashboard Secret RoleBindings: %w", err)
 	}
 	if err := cli.List(ctx, &roles, selector); err != nil {
-		return false, fmt.Errorf("listing dashboard Secret Roles: %w", err)
+		return fmt.Errorf("listing dashboard Secret Roles: %w", err)
 	}
 	for i := range bindings.Items {
 		binding := &bindings.Items[i]
-		if desired[binding.Namespace] == nil && metav1.IsControlledBy(binding, owner) {
+		if _, keep := desired[binding.Namespace]; !keep && metav1.IsControlledBy(binding, owner) {
 			if err := deleteSecretGrant(ctx, cli, binding); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
 	for i := range roles.Items {
 		role := &roles.Items[i]
-		if desired[role.Namespace] == nil && metav1.IsControlledBy(role, owner) {
+		if _, keep := desired[role.Namespace]; !keep && metav1.IsControlledBy(role, owner) {
 			if err := deleteSecretGrant(ctx, cli, role); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
-	for namespace, rules := range desired {
-		role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: operatorSecretGrantName, Namespace: namespace}}
-		if err := reconcileSecretGrant(ctx, cli, owner, role, func() {
-			role.Rules = rules
-		}); err != nil {
-			return false, err
-		}
-		binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: operatorSecretGrantName, Namespace: namespace}}
-		roleRef := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name}
-		if err := replaceDriftedSecretBinding(ctx, cli, owner, binding, roleRef); err != nil {
-			return false, err
-		}
-		if err := reconcileSecretGrant(ctx, cli, owner, binding, func() {
-			binding.RoleRef = roleRef
-			binding.Subjects = []rbacv1.Subject{{
-				Kind: rbacv1.ServiceAccountKind, Name: dashboardOperatorServiceAccount, Namespace: applicationsNamespace,
-			}}
-		}); err != nil {
-			return false, err
-		}
+	return nil
+}
+
+func syncSecretGrant(ctx context.Context, cli client.Client, owner client.Object, namespace, applicationsNamespace string, rules []rbacv1.PolicyRule) error {
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: operatorSecretGrantName, Namespace: namespace}}
+	if err := reconcileSecretGrant(ctx, cli, owner, role, func() {
+		role.Rules = rules
+	}); err != nil {
+		return err
 	}
-	return recheck, nil
+	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: operatorSecretGrantName, Namespace: namespace}}
+	roleRef := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name}
+	if err := replaceDriftedSecretBinding(ctx, cli, owner, binding, roleRef); err != nil {
+		return err
+	}
+	if err := reconcileSecretGrant(ctx, cli, owner, binding, func() {
+		binding.RoleRef = roleRef
+		binding.Subjects = []rbacv1.Subject{{
+			Kind: rbacv1.ServiceAccountKind, Name: dashboardOperatorServiceAccount, Namespace: applicationsNamespace,
+		}}
+	}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // desiredSecretGrants narrows the desired Dashboard CR to targets for which the
 // installer can provide the required Secret permissions. Kubernetes already
-// authorized the DSC write; provisioning does not depend on Namespace labels.
+// authorized the DSC write. Platform administrators must reserve DSC write
+// access for principals trusted to select namespaces for these Secret grants.
+// Namespace eligibility checks do not authorize callers.
 func desiredSecretGrants(
 	ctx context.Context,
 	cli client.Reader,
 	owner *dscApi.DataScienceCluster,
 	applicationsNamespace string,
 	dashboardCR *unstructured.Unstructured,
-) (map[string][]rbacv1.PolicyRule, bool, error) {
+) (map[string][]rbacv1.PolicyRule, bool, *multierror.Error) {
 	desired := map[string][]rbacv1.PolicyRule{}
 	if dashboardCR == nil {
 		return desired, false, nil
@@ -109,18 +152,15 @@ func desiredSecretGrants(
 
 	eligible := owner.Spec.Components.Dashboard.Standard.ManagementState == operatorv1.Managed
 	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
-	recheck := false
+	pending := false
+	var errs *multierror.Error
 	available := sets.New[string]()
-	for _, target := range []struct {
-		field string
-		verbs []string
-	}{
-		{"notebooksNamespace", []string{"create", "get", "update"}},
-		{"modelRegistryNamespace", []string{"create", "delete", "get", "list", "patch"}},
-	} {
+	for _, target := range secretGrantTargets {
 		namespace, _, err := unstructured.NestedString(dashboardCR.Object, "spec", target.field)
 		if err != nil {
-			return nil, false, fmt.Errorf("reading Dashboard target %s: %w", target.field, err)
+			errs = multierror.Append(errs, fmt.Errorf("reading Dashboard target %s: %w", target.field, err))
+			unstructured.RemoveNestedField(dashboardCR.Object, "spec", target.field)
+			continue
 		}
 		if !eligible || isProtectedSecretNamespace(namespace, operatorNamespace) {
 			unstructured.RemoveNestedField(dashboardCR.Object, "spec", target.field)
@@ -131,16 +171,23 @@ func desiredSecretGrants(
 			continue
 		}
 
-		recheck = true
 		if !available.Has(namespace) {
 			ns := &corev1.Namespace{}
 			err := cli.Get(ctx, client.ObjectKey{Name: namespace}, ns)
 			switch {
 			case k8serr.IsNotFound(err), err == nil && !ns.DeletionTimestamp.IsZero():
+				pending = true
 				unstructured.RemoveNestedField(dashboardCR.Object, "spec", target.field)
 				continue
 			case err != nil:
-				return nil, false, fmt.Errorf("reading Dashboard target namespace %s: %w", namespace, err)
+				errs = multierror.Append(errs, fmt.Errorf("reading Dashboard target namespace %s: %w", namespace, err))
+				unstructured.RemoveNestedField(dashboardCR.Object, "spec", target.field)
+				// Preserve existing grants on transient reads. Do not reconcile
+				// a grant for this namespace until its availability is known.
+				if _, exists := desired[namespace]; !exists {
+					desired[namespace] = nil
+				}
+				continue
 			}
 			available.Insert(namespace)
 		}
@@ -148,7 +195,7 @@ func desiredSecretGrants(
 			APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: target.verbs,
 		})
 	}
-	return desired, recheck, nil
+	return desired, pending, errs
 }
 
 func isProtectedSecretNamespace(name, operatorNamespace string) bool {

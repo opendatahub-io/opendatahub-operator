@@ -2,6 +2,7 @@ package dashboard_test
 
 import (
 	"testing"
+	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -36,12 +37,15 @@ func TestSyncOperatorSecretGrants(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "platform-operator"}})
 
-	sync := func() *unstructured.Unstructured {
+	sync := func(expectedRetry ...time.Duration) *unstructured.Unstructured {
 		t.Helper()
 		cr, err := dashboard.NewHandler().BuildModuleCR(ctx, nil, dscCtx, cfg)
 		g.Expect(err).ShouldNot(HaveOccurred())
-		_, err = dashboard.SyncOperatorSecretGrants(ctx, cli, dscCtx.DSC, cfg.ApplicationsNamespace, cr)
+		retryAfter, err := dashboard.SyncOperatorSecretGrants(ctx, cli, dscCtx.DSC, cfg.ApplicationsNamespace, cr)
 		g.Expect(err).ShouldNot(HaveOccurred())
+		if len(expectedRetry) != 0 {
+			g.Expect(retryAfter).Should(Equal(expectedRetry[0]))
+		}
 		return cr
 	}
 	key := func(namespace string) client.ObjectKey {
@@ -71,7 +75,7 @@ func TestSyncOperatorSecretGrants(t *testing.T) {
 		g.Expect(k8serr.IsNotFound(cli.Get(ctx, key(namespace), &rbacv1.RoleBinding{}))).Should(BeTrue())
 	}
 
-	cr := sync()
+	cr := sync(time.Minute)
 	g.Expect(cr.Object["spec"]).Should(HaveKeyWithValue("notebooksNamespace", "notebooks"))
 	g.Expect(cr.Object["spec"]).ShouldNot(HaveKey("modelRegistryNamespace"))
 	assertGrant("notebooks", "create", "get", "update")
@@ -92,7 +96,7 @@ func TestSyncOperatorSecretGrants(t *testing.T) {
 	g.Expect(cli.Update(ctx, binding)).Should(Succeed())
 	g.Expect(cli.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "registry"}})).Should(Succeed())
 	dscCtx.DSC.Spec.Components.Workbenches.ManagementState = operatorv1.Removed
-	cr = sync()
+	cr = sync(15 * time.Minute)
 	g.Expect(cr.Object["spec"]).ShouldNot(HaveKey("notebooksNamespace"))
 	g.Expect(cr.Object["spec"]).Should(HaveKeyWithValue("modelRegistryNamespace", "registry"))
 	assertRevoked("notebooks")
@@ -134,16 +138,23 @@ func TestSyncOperatorSecretGrants(t *testing.T) {
 func TestSyncOperatorSecretGrantsPreservesForeignRole(t *testing.T) {
 	g := NewWithT(t)
 	ctx := t.Context()
-	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "notebooks", operatorv1.Removed, "")
+	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "notebooks", operatorv1.Managed, "registry")
 	dscCtx.DSC.Name = "default-dsc"
 	dscCtx.DSC.UID = "dsc-uid"
 	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: targetSecretGrantName, Namespace: "notebooks"}}
-	cli := newSecretGrantClient(t, role, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "notebooks"}})
+	cli := newSecretGrantClient(t, role,
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "notebooks"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "registry"}},
+	)
 	cfg := newModuleCRConfigWithRelease(cluster.SelfManagedRhoai)
 	cr, err := dashboard.NewHandler().BuildModuleCR(ctx, nil, dscCtx, cfg)
 	g.Expect(err).ShouldNot(HaveOccurred())
 
-	_, err = dashboard.SyncOperatorSecretGrants(ctx, cli, dscCtx.DSC, "dashboard-apps", cr)
+	retryAfter, err := dashboard.SyncOperatorSecretGrants(ctx, cli, dscCtx.DSC, "dashboard-apps", cr)
+	g.Expect(retryAfter).Should(Equal(time.Minute))
+	g.Expect(cr.Object["spec"]).ShouldNot(HaveKey("notebooksNamespace"))
+	g.Expect(cr.Object["spec"]).Should(HaveKeyWithValue("modelRegistryNamespace", "registry"))
+	g.Expect(cli.Get(ctx, client.ObjectKey{Namespace: "registry", Name: targetSecretGrantName}, &rbacv1.RoleBinding{})).Should(Succeed())
 	g.Expect(err).Should(MatchError(ContainSubstring("not owned by this DataScienceCluster")))
 	key := client.ObjectKeyFromObject(role)
 	g.Expect(cli.Get(ctx, key, role)).Should(Succeed())

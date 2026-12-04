@@ -189,6 +189,10 @@ var (
 				// ModelCache tests modify namespace PSA labels, so must not run with other KServe tests in parallel
 				componentApi.KserveComponentName + "-modelcache": kserveModelCacheTestSuite,
 			},
+			{
+				// The grant lifecycle changes Workbenches and Dashboard state.
+				componentApi.DashboardComponentName: dashboardSecretGrantTestSuite,
+			},
 		},
 	}
 

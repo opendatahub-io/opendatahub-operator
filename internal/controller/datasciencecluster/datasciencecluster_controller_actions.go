@@ -413,17 +413,17 @@ func provisionModuleCRsWith(
 		return err
 	}
 
-	recheck, err := dashboardmodule.SyncOperatorSecretGrants(ctx, secretGrantClient, instance, appNS, dashboardCR)
+	retryAfter, err := dashboardmodule.SyncOperatorSecretGrants(ctx, secretGrantClient, instance, appNS, dashboardCR)
 	if err != nil {
-		return fmt.Errorf("syncing Dashboard operator Secret grants: %w", err)
+		logf.FromContext(ctx).Error(err, "Failed to sync Dashboard operator Secret grants")
 	}
 	if dashboardCR != nil {
 		rr.Resources = append(rr.Resources, *dashboardCR)
 	}
-	if recheck {
+	if retryAfter > 0 {
 		// Reconcile grants after namespace creation or RBAC drift outside the
 		// manager's cache. RequeueAfterError still lets the deploy action run.
-		return odherrors.NewRequeueAfterError(time.Minute)
+		return odherrors.NewRequeueAfterError(retryAfter)
 	}
 	return nil
 }
