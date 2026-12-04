@@ -131,6 +131,9 @@ func TestDataScienceClusterV2_ValidatingWebhook(t *testing.T) {
 			g := NewWithT(t)
 			objs := append([]client.Object{}, tc.existingObjs...)
 			objs = append(objs, envtestutil.NewDSCI("dsci-for-dsc"))
+			if tc.req.Operation == admissionv1.Update {
+				objs = append(objs, envtestutil.NewDSC(tc.req.Name))
+			}
 			sch, err := scheme.New()
 			g.Expect(err).ShouldNot(HaveOccurred())
 			cli, err := fakeclient.New(fakeclient.WithObjects(objs...), fakeclient.WithScheme(sch))
@@ -190,7 +193,7 @@ func TestDataScienceClusterV2_NoModelsAsServiceWarning(t *testing.T) {
 	g := NewWithT(t)
 	sch, err := scheme.New()
 	g.Expect(err).NotTo(HaveOccurred())
-	cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+	cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(envtestutil.NewDSC("maas-warning")))
 	g.Expect(err).NotTo(HaveOccurred())
 	validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
 	gvr := metav1.GroupVersionResource{
@@ -247,7 +250,7 @@ func TestDataScienceClusterV2_RetiredOperatorManagedStateUpdate(t *testing.T) {
 					g := NewWithT(t)
 					sch, err := scheme.New()
 					g.Expect(err).NotTo(HaveOccurred())
-					cli, err := fakeclient.New(fakeclient.WithScheme(sch))
+					cli, err := fakeclient.New(fakeclient.WithScheme(sch), fakeclient.WithObjects(envtestutil.NewDSC("retired-update")))
 					g.Expect(err).NotTo(HaveOccurred())
 					validator := &v2webhook.Validator{Client: cli, Name: "test-v2", Decoder: admission.NewDecoder(sch)}
 
@@ -266,6 +269,7 @@ func TestDataScienceClusterV2_RetiredOperatorManagedStateUpdate(t *testing.T) {
 							Kind:    gvk.DataScienceClusterV2.Kind,
 						},
 						Operation: admissionv1.Update,
+						Name:      oldDSC.Name,
 						Object:    runtime.RawExtension{Raw: newRaw},
 						OldObject: runtime.RawExtension{Raw: oldRaw},
 					}}
