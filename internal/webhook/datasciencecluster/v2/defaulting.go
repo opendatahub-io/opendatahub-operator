@@ -77,6 +77,11 @@ func (d *Defaulter) Default(ctx context.Context, obj runtime.Object) error {
 //   - dsc: The DataScienceCluster object to mutate.
 func (d *Defaulter) applyDefaults(ctx context.Context, dsc *dscv2.DataScienceCluster) {
 	log := logf.FromContext(ctx)
+	// Match v3 defaulting for an explicitly empty Managed DCH namespace.
+	dch := &dsc.Spec.Components.Data.DataConnectHub
+	if dch.ManagementState == operatorv1.Managed && dch.Namespace == "" {
+		dch.Namespace = componentApi.DefaultDataConnectHubNamespace
+	}
 	// If ModelRegistry is enabled and RegistriesNamespace is empty, it sets it to the default value.
 	modelRegistry := &dsc.Spec.Components.ModelRegistry
 	if modelRegistry.ManagementState == operatorv1.Managed {

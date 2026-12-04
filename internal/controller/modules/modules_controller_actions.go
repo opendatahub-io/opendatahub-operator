@@ -8,10 +8,15 @@ import (
 	"strings"
 	"time"
 
+	engineTypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	appsv1 "k8s.io/api/apps/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -27,6 +32,7 @@ import (
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/conditions"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 	odhtype "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	odhan "github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
@@ -404,6 +410,111 @@ func waitForModuleCRDeletion(ctx context.Context, rr *odhtype.ReconciliationRequ
 	return nil
 }
 
+// checkModulePrerequisites evaluates the cross-operator APIs a module declares
+// via the optional ModulePrerequisite interface. It returns met=true when the
+// handler declares no prerequisites or all declared APIs are usable. When a
+// prerequisite is missing or still installing, met=false, condStatus is the
+// check result (False when a CRD is unusable, Unknown when it is not yet
+// Established), and reason carries the diagnostic. A read error (API server
+// failure) is returned as err so the caller can requeue rather than misreport
+// a missing dependency.
+func checkModulePrerequisites(ctx context.Context, cli client.Client, handler ModuleHandler) (bool, metav1.ConditionStatus, string, error) {
+	provider, ok := handler.(ModulePrerequisite)
+	if !ok {
+		return true, metav1.ConditionTrue, "", nil
+	}
+
+	apis := provider.GetRequiredAPIs()
+	if len(apis) == 0 {
+		return true, metav1.ConditionTrue, "", nil
+	}
+
+	result, err := monitor.CheckRequiredAPIs(ctx, cli, apis)
+	if err != nil {
+		return false, "", "", err
+	}
+
+	if result.ConditionStatus() != metav1.ConditionTrue {
+		return false, result.ConditionStatus(), result.Message, nil
+	}
+
+	return true, metav1.ConditionTrue, "", nil
+}
+
+// moduleOperatorAlreadyDeployed reports whether the module operator Deployment
+// is already in the applications namespace. A missing prerequisite skips the
+// initial provision, but an existing Deployment must keep being rendered so GC
+// refreshes its owner annotations instead of deleting it on the next Platform
+// generation or operator upgrade.
+func moduleOperatorAlreadyDeployed(ctx context.Context, cli client.Client, handler ModuleHandler, namespace string) (bool, error) {
+	namer, ok := handler.(DeploymentNamer)
+	if !ok || namespace == "" {
+		return false, nil
+	}
+	name := namer.GetDeploymentName()
+	if name == "" {
+		return false, nil
+	}
+
+	err := cli.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &appsv1.Deployment{})
+	if k8serr.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("checking deployment %s/%s for module %s: %w", namespace, name, handler.GetName(), err)
+	}
+	return true, nil
+}
+
+// prerequisiteAPIsOmittedHelmKey is set on chart values only while required
+// APIs are dropped from the render. The Helm action cache key hashes chart
+// name, release name, and values, and ignores PostRenderers. Without this
+// key a cached full render is reused after the post-renderer is attached,
+// and the omitted render is reused after the prerequisite becomes usable.
+const prerequisiteAPIsOmittedHelmKey = "prerequisiteAPIsOmitted"
+
+// withPrerequisiteAPIsOmitted returns chart values that include
+// prerequisiteAPIsOmittedHelmKey. The key is not consumed by the chart; it
+// only changes the render cache key.
+func withPrerequisiteAPIsOmitted(base func(context.Context) (engineTypes.Values, error)) func(context.Context) (engineTypes.Values, error) {
+	return func(ctx context.Context) (engineTypes.Values, error) {
+		var vals engineTypes.Values
+		if base != nil {
+			current, err := base(ctx)
+			if err != nil {
+				return nil, err
+			}
+			vals = current.Clone()
+		}
+		if vals == nil {
+			vals = engineTypes.Values{}
+		}
+		vals[prerequisiteAPIsOmittedHelmKey] = true
+		return vals, nil
+	}
+}
+
+// omitRequiredAPIResources drops rendered objects for APIs the module declared
+// as prerequisites. Used when an existing Deployment is refreshed while those
+// CRDs are absent: applying Issuer/Certificate would make deploy return an
+// error (even with ContinueOnError), so updateModuleStatus and GC would not run.
+func omitRequiredAPIResources(apis []monitor.RequiredAPI) engineTypes.PostRenderer {
+	drop := make(map[schema.GroupVersionKind]struct{}, len(apis))
+	for _, api := range apis {
+		drop[api.GVK] = struct{}{}
+	}
+	return func(_ context.Context, objects []unstructured.Unstructured) ([]unstructured.Unstructured, error) {
+		kept := make([]unstructured.Unstructured, 0, len(objects))
+		for i := range objects {
+			if _, skip := drop[objects[i].GroupVersionKind()]; skip {
+				continue
+			}
+			kept = append(kept, objects[i])
+		}
+		return kept, nil
+	}
+}
+
 // provisionModules iterates over the unified DAG batches (which contain
 // both components and modules) but only provisions entries of KindModule.
 // Readiness gating uses a CompositeChecker that spans both registries, so
@@ -441,10 +552,55 @@ func provisionModules(ctx context.Context, rr *odhtype.ReconciliationRequest) er
 					continue
 				}
 
+				// Skip the initial provision when a cross-operator prerequisite (e.g.
+				// cert-manager for monitoring) is not yet available. Appending the
+				// manifests here would deploy operator resources that reference the
+				// missing API — a webhook Deployment mounting a Secret that can
+				// never be issued. The module is reported NotReady
+				// (DependenciesNotReady) by updateModuleStatus; the cert-manager
+				// CRD watch requeues once the dependency appears.
+				//
+				// An already-running Deployment is still rendered. GC deletes owned
+				// objects whose release-version or Platform-generation annotation
+				// was not refreshed, so skipping an existing module would uninstall
+				// it on the next upgrade or Platform spec change.
+				prereqMet, _, prereqReason, prereqErr := checkModulePrerequisites(ctx, rr.Client, handler)
+				if prereqErr != nil {
+					return fmt.Errorf("checking prerequisites for module %s: %w", name, prereqErr)
+				}
+				refreshWithoutPrerequisites := false
+				if !prereqMet {
+					deployed, deployedErr := moduleOperatorAlreadyDeployed(ctx, rr.Client, handler, platformCtx.ApplicationsNamespace)
+					if deployedErr != nil {
+						return deployedErr
+					}
+					if !deployed {
+						log.Info("skipping module provisioning, prerequisites not met",
+							"module", name, "reason", prereqReason)
+						continue
+					}
+					// Keep the Deployment in the render so its GC annotations are
+					// refreshed, but drop the prerequisite APIs. Deploy returns the
+					// first resource error even with ContinueOnError, which would
+					// skip updateModuleStatus.
+					refreshWithoutPrerequisites = true
+					log.Info("prerequisites not met, refreshing existing module manifests without prerequisite APIs",
+						"module", name, "reason", prereqReason)
+				}
+
 				log.Info("provisioning module operator", "module", name,
 					"runlevel", entry.GetRunlevel())
 
 				operatorManifests := handler.GetOperatorManifests(platformCtx)
+				if refreshWithoutPrerequisites {
+					if provider, ok := handler.(ModulePrerequisite); ok {
+						omit := omitRequiredAPIResources(provider.GetRequiredAPIs())
+						for i := range operatorManifests.HelmCharts {
+							operatorManifests.HelmCharts[i].PostRenderers = append(operatorManifests.HelmCharts[i].PostRenderers, omit)
+							operatorManifests.HelmCharts[i].Values = withPrerequisiteAPIsOmitted(operatorManifests.HelmCharts[i].Values)
+						}
+					}
+				}
 
 				appendModuleEnvInjection(
 					rr,
@@ -603,7 +759,11 @@ type modulesEvaluation struct {
 	degraded       []string
 	crdAbsent      []string
 	pendingCleanup []string
-	enabledCount   int
+	// dependenciesNotReady is the subset of notReady modules blocked solely on
+	// an unmet cross-operator prerequisite (e.g. cert-manager). It refines the
+	// aggregate ModulesReady reason so the cause is visible on the Platform CR.
+	dependenciesNotReady []string
+	enabledCount         int
 }
 
 // evaluateModulesStatus reads module CRs, checks staleness and readiness,
@@ -660,6 +820,58 @@ func evaluateModulesStatus(ctx context.Context, rr *odhtype.ReconciliationReques
 		}
 
 		eval.enabledCount++
+
+		// Report a missing cross-operator prerequisite (e.g. cert-manager for
+		// monitoring) explicitly. Without this the module would surface as a
+		// vague "has not reported a Ready condition yet" because provisionModules
+		// intentionally skips deploying its operator until the dependency exists.
+		prereqMet, prereqStatus, prereqReason, prereqErr := checkModulePrerequisites(ctx, rr.Client, handler)
+		if prereqErr != nil {
+			log.V(1).Info("failed to check module prerequisites", "module", name, "error", prereqErr)
+			eval.notReady = append(eval.notReady, name)
+			eval.perModule = append(eval.perModule, perModuleResult{
+				handler: handler,
+				enabled: true,
+				condition: common.Condition{
+					Type:    condType,
+					Status:  metav1.ConditionUnknown,
+					Reason:  status.NotReadyReason,
+					Message: fmt.Sprintf("Failed to check prerequisites: %v", prereqErr),
+				},
+				submodules: submodules,
+			})
+
+			return nil
+		}
+		if !prereqMet {
+			eval.notReady = append(eval.notReady, name)
+			// Unknown means the CRD exists but is not usable yet (for example
+			// it is not Established). That is not a confirmed missing dependency,
+			// so it stays NotReady/Unknown. DSCI reports the same check as Unknown.
+			condStatus := metav1.ConditionFalse
+			reason := status.DependenciesNotReadyReason
+			message := fmt.Sprintf("Module prerequisites are not available: %s", prereqReason)
+			if prereqStatus == metav1.ConditionUnknown {
+				condStatus = metav1.ConditionUnknown
+				reason = status.NotReadyReason
+				message = fmt.Sprintf("Module prerequisites are not ready: %s", prereqReason)
+			} else {
+				eval.dependenciesNotReady = append(eval.dependenciesNotReady, name)
+			}
+			eval.perModule = append(eval.perModule, perModuleResult{
+				handler: handler,
+				enabled: true,
+				condition: common.Condition{
+					Type:    condType,
+					Status:  condStatus,
+					Reason:  reason,
+					Message: message,
+				},
+				submodules: submodules,
+			})
+
+			return nil
+		}
 
 		moduleStatus, err := handler.GetModuleStatus(ctx, rr.Client)
 		if err != nil {
@@ -779,14 +991,26 @@ func (e *modulesEvaluation) writeAggregateCondition(conditions *conditions.Manag
 
 	switch {
 	case len(e.notReady) > 0:
+		reason := status.NotReadyReason
 		msg := fmt.Sprintf("Some modules are not ready: %s", strings.Join(e.notReady, ", "))
+		// Precedence: use the specific DependenciesNotReady reason only when every
+		// not-ready module is blocked solely on an unmet prerequisite (e.g.
+		// cert-manager), so the cause is visible on the Platform CR aggregate. A
+		// mix keeps the generic NotReady reason. The prerequisite subset is
+		// appended so that cause stays visible alongside the full module list.
+		if len(e.dependenciesNotReady) > 0 && len(e.dependenciesNotReady) == len(e.notReady) {
+			reason = status.DependenciesNotReadyReason
+			msg = fmt.Sprintf("Modules waiting on prerequisites: %s", strings.Join(e.dependenciesNotReady, ", "))
+		} else if len(e.dependenciesNotReady) > 0 {
+			msg += fmt.Sprintf("; waiting on prerequisites: %s", strings.Join(e.dependenciesNotReady, ", "))
+		}
 		if len(e.degraded) > 0 {
 			msg += fmt.Sprintf("; degraded: %s", strings.Join(e.degraded, ", "))
 		}
 		conditions.SetCondition(common.Condition{
 			Type:    status.ConditionTypeModulesReady,
 			Status:  metav1.ConditionFalse,
-			Reason:  status.NotReadyReason,
+			Reason:  reason,
 			Message: msg + cleanupSuffix,
 		})
 	case len(e.degraded) > 0:

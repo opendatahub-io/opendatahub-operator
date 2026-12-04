@@ -13,7 +13,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
+	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
@@ -46,14 +46,14 @@ func (r *SetupControllerReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 }
 
 func (r *SetupControllerReconciler) markUninstallInProgress(ctx context.Context) error {
-	dscList := &dscv2.DataScienceClusterList{}
+	dscList := &dscApi.DataScienceClusterList{}
 	if err := r.List(ctx, dscList); err != nil {
 		return fmt.Errorf("failed to list DataScienceCluster resources: %w", err)
 	}
 
 	for i := range dscList.Items {
 		dsc := &dscList.Items[i]
-		if _, err := status.UpdateWithRetry(ctx, r.Client, dsc, func(saved *dscv2.DataScienceCluster) {
+		if _, err := status.UpdateWithRetry(ctx, r.Client, dsc, func(saved *dscApi.DataScienceCluster) {
 			status.SetCondition(
 				&saved.Status.Conditions,
 				status.ConditionTypeReady,

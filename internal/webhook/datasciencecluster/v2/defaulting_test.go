@@ -17,6 +17,32 @@ func ptrManagementState(ms operatorv1.ManagementState) *operatorv1.ManagementSta
 	return new(ms)
 }
 
+func TestDefaulterV2_DataConnectHubNamespace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		state     operatorv1.ManagementState
+		namespace string
+		want      string
+	}{
+		{"Managed empty namespace", operatorv1.Managed, "", componentApi.DefaultDataConnectHubNamespace},
+		{"Managed override", operatorv1.Managed, "custom-dch", "custom-dch"},
+		{"Removed empty namespace", operatorv1.Removed, "", ""},
+		{"Removed override", operatorv1.Removed, "custom-dch", "custom-dch"},
+		{"omitted capability", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+			dsc := &dscv2.DataScienceCluster{}
+			dsc.Spec.Components.Data.DataConnectHub.ManagementState = tc.state
+			dsc.Spec.Components.Data.DataConnectHub.Namespace = tc.namespace
+			g.Expect((&v2webhook.Defaulter{Name: "test-v2"}).Default(t.Context(), dsc)).To(Succeed())
+			g.Expect(dsc.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(tc.want))
+		})
+	}
+}
+
 // TestDefaulterV2_DefaultingLogic exercises the defaulting webhook logic for DataScienceCluster v2 resources.
 func TestDefaulterV2_DefaultingLogic(t *testing.T) {
 	t.Parallel()
