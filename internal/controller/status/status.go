@@ -134,6 +134,7 @@ const (
 	DependenciesNotReadyReason = "DependenciesNotReady"
 	DeletingReason             = "Deleting"
 	DeletingMessage            = "Component CR is being deleted"
+	DeletionBlockedReason      = "DeletionBlocked"
 	UninstallInProgressReason  = "UninstallInProgress"
 	UninstallInProgressMessage = "Operator uninstall is in progress"
 
