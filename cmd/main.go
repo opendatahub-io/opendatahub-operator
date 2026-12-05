@@ -98,6 +98,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/bootstrap"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/logger"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
@@ -642,6 +643,9 @@ func createSecretCacheConfig() (map[string]cache.Config, error) {
 	}
 
 	namespaceConfigs[gateway.GetGatewayNamespace()] = cache.Config{} // gateway secrets (OCP: openshift-ingress, XKS: rh-ai-gateway)
+	// ClusterIssuer CA Secrets live in the cert-manager namespace; caching it
+	// keeps the platform issuer CA readable through the cached client.
+	namespaceConfigs[certmanager.DefaultBootstrapConfig().CertManagerNamespace] = cache.Config{}
 
 	return namespaceConfigs, nil
 }
