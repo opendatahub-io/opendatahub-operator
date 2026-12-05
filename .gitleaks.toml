@@ -65,3 +65,16 @@
     '''database-user\s*:\s*"?mlmduser"?''',
     '''database-user\s*:\s*"?modelregistryuser"?''',
   ]
+
+[[rules]]
+id = "kubernetes-secret-yaml"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)semgrep\.yaml$''']
+# Anchored to the complete remediation example carried by the centrally synced
+# semgrep.yaml, from the opening `kind: Secret` line through the closing
+# guidance line. A loose match on the placeholder alone would also suppress a
+# real credential block that merely contains the placeholder in a comment.
+regexes = ['''^kind: Secret\n[ \t]+metadata:\n[ \t]+name: my-secret\n[ \t]+type: Opaque\n[ \t]+data:\n[ \t]+password: <base64-encoded-value>\n\n?[ \t]+Or use external secret management: SealedSecrets$''']
