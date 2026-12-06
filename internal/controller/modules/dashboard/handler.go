@@ -99,14 +99,6 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	}
 }
 
-// DeleteOperatorResources renders the chart through this handler's
-// GetOperatorManifests so cleanup sees the same xKS-only resources that
-// install applied. The BaseHandler default calls its own GetOperatorManifests
-// (Go embedding has no virtual dispatch) and would leave them behind.
-func (h *handler) DeleteOperatorResources(ctx context.Context, cli client.Client, platform *modules.PlatformContext) error {
-	return h.DeleteOperatorManifests(ctx, cli, platform, h.GetOperatorManifests(platform))
-}
-
 // GetOperatorManifests sets Values.xks.enabled on xKS. The dashboard-operator
 // detects xKS at runtime and watches its rhaii-dashboard-tls Certificate, but
 // the chart only renders the Role that grants that access (and the other

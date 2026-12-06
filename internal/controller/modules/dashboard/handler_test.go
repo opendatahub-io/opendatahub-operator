@@ -2,14 +2,10 @@ package dashboard_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
-	k8serr "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
@@ -19,8 +15,6 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
 )
@@ -696,60 +690,4 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_POSTGRESQL_16_IMAGE",
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
 	))
-}
-
-// writeXKSRoleChart writes a minimal dashboard-operator chart that renders a
-// Role only when xks.enabled is true, like the real chart's xKS RBAC.
-func writeXKSRoleChart(t *testing.T) string {
-	t.Helper()
-
-	root := t.TempDir()
-	chartDir := filepath.Join(root, "dashboard-operator")
-	if err := os.MkdirAll(filepath.Join(chartDir, "templates"), 0o755); err != nil {
-		t.Fatalf("create chart dir: %v", err)
-	}
-	files := map[string]string{
-		"Chart.yaml": "apiVersion: v2\nname: dashboard-operator\nversion: 0.0.1\n",
-		"templates/role.yaml": `{{- if .Values.xks.enabled }}
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: dashboard-operator-xks-certificate
-  namespace: {{ .Values.namespace }}
-{{- end }}
-`,
-		"values.yaml": "xks:\n  enabled: false\n",
-	}
-	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(chartDir, name), []byte(content), 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-	}
-	return root
-}
-
-func TestDeleteOperatorResources_XKSRemovesXKSOnlyResources(t *testing.T) {
-	g := NewWithT(t)
-	h := dashboard.NewHandler()
-
-	const ns = "redhat-ods-applications"
-	role := &unstructured.Unstructured{}
-	role.SetGroupVersionKind(gvk.Role)
-	role.SetName("dashboard-operator-xks-certificate")
-	role.SetNamespace(ns)
-
-	cli, err := fakeclient.New(fakeclient.WithObjects(role))
-	g.Expect(err).ShouldNot(HaveOccurred())
-
-	platform := &modules.PlatformContext{
-		ApplicationsNamespace: ns,
-		ChartsBasePath:        writeXKSRoleChart(t),
-		Release:               common.Release{Name: cluster.XKS},
-	}
-	g.Expect(h.DeleteOperatorResources(t.Context(), cli, platform)).Should(Succeed())
-
-	got := &unstructured.Unstructured{}
-	got.SetGroupVersionKind(gvk.Role)
-	err = cli.Get(t.Context(), client.ObjectKey{Namespace: ns, Name: role.GetName()}, got)
-	g.Expect(k8serr.IsNotFound(err)).Should(BeTrue(), "xKS-only Role should be deleted, got: %v", err)
 }
