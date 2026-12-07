@@ -350,56 +350,7 @@ func main() { //nolint:funlen,maintidx,gocyclo
 		os.Exit(1)
 	}
 
-	cacheOptions := cache.Options{
-		Scheme: scheme,
-		ByObject: map[client.Object]cache.ByObject{
-			// Cannot find a label on various secrets, so we need to watch all secrets
-			// this includes, monitoring, dashboard, trustcabundle default cert etc for these NS
-			&corev1.Secret{}: {
-				Namespaces: secretCache,
-			},
-			// it is hard to find a label can be used for both trustCAbundle configmap and inferenceservice-config and deletionCM
-			&corev1.ConfigMap{}: {
-				Namespaces: oDHCache,
-			},
-			// for prometheus and black-box deployment and ones we owns
-			&appsv1.Deployment{}: {
-				Namespaces: oDHCache,
-			},
-			&networkingv1.NetworkPolicy{}: {
-				Namespaces: oDHCache,
-			},
-			&rbacv1.Role{}: {
-				Namespaces: oDHCache,
-			},
-			&rbacv1.RoleBinding{}: {
-				Namespaces: oDHCache,
-			},
-		},
-		DefaultTransform: func(in any) (any, error) {
-			// Nilcheck managed fields to avoid hitting https://github.com/kubernetes/kubernetes/issues/124337
-			if obj, err := meta.Accessor(in); err == nil && obj.GetManagedFields() != nil {
-				obj.SetManagedFields(nil)
-			}
-
-			return in, nil
-		},
-	}
-
-	// OpenShift-specific cache filters: only register when running on OpenShift
-	if cluster.GetClusterInfo().Type == cluster.ClusterTypeOpenShift {
-		cacheOptions.ByObject[&operatorv1.IngressController{}] = cache.ByObject{
-			Namespaces: map[string]cache.Config{
-				cluster.IngressControllerName.Namespace: {},
-			},
-		}
-		cacheOptions.ByObject[&configv1.Authentication{}] = cache.ByObject{
-			Field: fields.Set{"metadata.name": cluster.ClusterAuthenticationObj}.AsSelector(),
-		}
-		cacheOptions.ByObject[&routev1.Route{}] = cache.ByObject{
-			Namespaces: oDHCache,
-		}
-	}
+	cacheOptions := createCacheOptions(scheme, secretCache, oDHCache)
 
 	// Prometheus operator cache filters: only register when the API is available
 	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &promv1.PrometheusRule{}, gvk.PrometheusRule, cache.ByObject{Namespaces: oDHCache})
@@ -662,6 +613,69 @@ func createODHGeneralCacheConfig() (map[string]cache.Config, error) {
 	namespaceConfigs["kuadrant-system"] = cache.Config{}             // for kuadrant admin rolebinding
 
 	return namespaceConfigs, nil
+}
+
+func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string]cache.Config) cache.Options {
+	cacheOptions := cache.Options{
+		Scheme: scheme,
+		ByObject: map[client.Object]cache.ByObject{
+			// Cannot find a label on various secrets, so we need to watch all secrets
+			// this includes, monitoring, dashboard, trustcabundle default cert etc for these NS
+			&corev1.Secret{}: {
+				Namespaces: secretCache,
+			},
+			// it is hard to find a label can be used for both trustCAbundle configmap and inferenceservice-config and deletionCM
+			&corev1.ConfigMap{}: {
+				Namespaces: oDHCache,
+			},
+			// for prometheus and black-box deployment and ones we owns
+			&appsv1.Deployment{}: {
+				Namespaces: oDHCache,
+			},
+			&networkingv1.NetworkPolicy{}: {
+				Namespaces: oDHCache,
+			},
+			&rbacv1.Role{}: {
+				Namespaces: oDHCache,
+			},
+			&rbacv1.RoleBinding{}: {
+				Namespaces: oDHCache,
+			},
+			// Only the gateway service reads HTTPRoutes; operator-managed
+			// routes live in the gateway and application namespaces.
+			&gwapiv1.HTTPRoute{}: {
+				Namespaces: map[string]cache.Config{
+					gateway.GetGatewayNamespace():     {},
+					cluster.GetApplicationNamespace(): {},
+				},
+			},
+		},
+		DefaultTransform: func(in any) (any, error) {
+			// Nilcheck managed fields to avoid hitting https://github.com/kubernetes/kubernetes/issues/124337
+			if obj, err := meta.Accessor(in); err == nil && obj.GetManagedFields() != nil {
+				obj.SetManagedFields(nil)
+			}
+
+			return in, nil
+		},
+	}
+
+	// OpenShift-specific cache filters: only register when running on OpenShift
+	if cluster.GetClusterInfo().Type == cluster.ClusterTypeOpenShift {
+		cacheOptions.ByObject[&operatorv1.IngressController{}] = cache.ByObject{
+			Namespaces: map[string]cache.Config{
+				cluster.IngressControllerName.Namespace: {},
+			},
+		}
+		cacheOptions.ByObject[&configv1.Authentication{}] = cache.ByObject{
+			Field: fields.Set{"metadata.name": cluster.ClusterAuthenticationObj}.AsSelector(),
+		}
+		cacheOptions.ByObject[&routev1.Route{}] = cache.ByObject{
+			Namespaces: oDHCache,
+		}
+	}
+
+	return cacheOptions
 }
 
 // addCacheIfAvailable adds obj to the ByObject cache map only when its API is
