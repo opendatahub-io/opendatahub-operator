@@ -619,53 +619,47 @@ func backupResourceToTempFile(obj *unstructured.Unstructured, prefix string) (st
 
 func RestoreDSCIFromBackup(t *testing.T, dsciBackupPath string) {
 	t.Helper()
-	tc, err := NewTestContext(t)
-	require.NoError(t, err, "Failed to initialize test context")
 	if dsciBackupPath == "" {
-		tc.DeleteResource(
-			WithMinimalObject(gvk.DSCInitialization, tc.DSCInitializationNamespacedName),
-			WithWaitForDeletion(true),
-			WithIgnoreNotFound(true),
-		)
+		t.Logf("No DSCI backup found, skipping DSCI restore")
 		return
 	}
-	RestoreResourceFromBackup(t, tc, dsciBackupPath)
+	tc, err := NewTestContext(t)
+	require.NoError(t, err, "Failed to initialize test context")
+	backedUpObject := RestoreResourceFromBackup(t, tc, dsciBackupPath)
 	t.Logf("Restore completed for DSCI: %s. Waiting for reconciliation\n", dsciBackupPath)
-	tc.EnsureResourceExists(
+	restored := tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DSCInitialization, tc.DSCInitializationNamespacedName),
 		WithCondition(jq.Match(`.status.phase == "%s"`, status.ConditionTypeReady)),
 	)
+	requireSpecMatchesBackup(t, backedUpObject, restored)
 	t.Logf("DSCI reconciled successfully")
 }
 
 func RestoreDSCFromBackup(t *testing.T, dscBackupPath string) {
 	t.Helper()
-	tc, err := NewTestContext(t)
-	require.NoError(t, err, "Failed to initialize test context")
 	if dscBackupPath == "" {
-		tc.DeleteResource(
-			WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
-			WithWaitForDeletion(true),
-			WithIgnoreNotFound(true),
-		)
+		t.Logf("No DSC backup found, skipping DSC restore")
 		return
 	}
+	tc, err := NewTestContext(t)
+	require.NoError(t, err, "Failed to initialize test context")
 	tc.DeleteResource(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithWaitForDeletion(true),
 		WithIgnoreNotFound(true),
 	)
 
-	RestoreResourceFromBackup(t, tc, dscBackupPath)
+	backedUpObject := RestoreResourceFromBackup(t, tc, dscBackupPath)
 	t.Logf("Restore completed for DSC: %s. Waiting for reconciliation\n", dscBackupPath)
-	tc.EnsureResourceExists(
+	restored := tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithCondition(jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, status.ConditionTypeReady, metav1.ConditionTrue)),
 	)
+	requireSpecMatchesBackup(t, backedUpObject, restored)
 	t.Logf("DSC reconciled successfully")
 }
 
-func RestoreResourceFromBackup(t *testing.T, tc *TestContext, backupPath string) {
+func RestoreResourceFromBackup(t *testing.T, tc *TestContext, backupPath string) *unstructured.Unstructured {
 	t.Helper()
 	backedUpObject, err := loadResourceFromTempFile(backupPath)
 	require.NoError(t, err, "Failed to load backup from file: %s", backupPath)
@@ -695,6 +689,17 @@ func RestoreResourceFromBackup(t *testing.T, tc *TestContext, backupPath string)
 	} else {
 		t.Logf("%s backup file %s removed successfully", backedUpObject.GetKind(), backupPath)
 	}
+	return backedUpObject
+}
+
+func requireSpecMatchesBackup(t *testing.T, backedUpObject, restored *unstructured.Unstructured) {
+	t.Helper()
+	require.NotNil(t, restored, "%s %s not found after restore", backedUpObject.GetKind(), backedUpObject.GetName())
+	backedUpSpec, err := json.Marshal(backedUpObject.Object["spec"])
+	require.NoError(t, err, "Failed to marshal backed up %s spec", backedUpObject.GetKind())
+	restoredSpec, err := json.Marshal(restored.Object["spec"])
+	require.NoError(t, err, "Failed to marshal restored %s spec", restored.GetKind())
+	require.JSONEq(t, string(backedUpSpec), string(restoredSpec), "Restored %s spec differs from the backup", restored.GetKind())
 }
 
 func loadResourceFromTempFile(path string) (*unstructured.Unstructured, error) {

@@ -326,19 +326,12 @@ func TestOdhOperator(t *testing.T) {
 
 	if testOpts.backupAndRestoreDSCIandDSC {
 		dsciBackupPath, dscBackupPath := BackupDSCIandDSC(t)
-		restoreDSCI := func() {
-			RestoreDSCIFromBackup(t, dsciBackupPath)
-		}
-		restoreDSC := func() {
+		t.Cleanup(func() {
 			RestoreDSCFromBackup(t, dscBackupPath)
-		}
-		if dsciBackupPath == "" {
-			t.Cleanup(restoreDSCI)
-			t.Cleanup(restoreDSC)
-		} else {
-			t.Cleanup(restoreDSC)
-			t.Cleanup(restoreDSCI)
-		}
+		})
+		t.Cleanup(func() {
+			RestoreDSCIFromBackup(t, dsciBackupPath)
+		})
 	}
 
 	// Remove any leftover resources from previous test runs before starting if the cleanup flag is enabled
