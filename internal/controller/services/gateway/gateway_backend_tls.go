@@ -28,15 +28,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
-	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
@@ -191,15 +188,12 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 	for _, backend := range backends {
 		bundleConfigMap, ok := bundles[backend.Namespace]
 		if !ok {
-			bundleConfigMap, err = buildBackendTLSCABundleConfigMap(gatewayConfig, backend.Namespace, bundle, rr.Client.Scheme())
-			if err != nil {
-				return fmt.Errorf("failed to build backend TLS bundle ConfigMap for namespace %s: %w", backend.Namespace, err)
-			}
+			bundleConfigMap = buildBackendTLSCABundleConfigMap(backend.Namespace, bundle)
 			bundles[backend.Namespace] = bundleConfigMap
 			resources = append(resources, bundleConfigMap)
 		}
 
-		policies, err := buildBackendTLSPolicies(ctx, rr.Client, gatewayConfig, backend, bundleConfigMap.Name)
+		policies, err := buildBackendTLSPolicies(ctx, rr.Client, backend, bundleConfigMap.Name)
 		if err != nil {
 			return fmt.Errorf("failed to build BackendTLSPolicy for %s/%s: %w", backend.Namespace, backend.Name, err)
 		}
@@ -364,10 +358,10 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 			for _, backendRef := range rule.BackendRefs {
 				ref := backendRef.BackendObjectReference
 
-				if ref.Kind != nil && string(*ref.Kind) != "Service" {
+				if ref.Kind != nil && string(*ref.Kind) != gvk.Service.Kind {
 					continue
 				}
-				if ref.Group != nil && string(*ref.Group) != "" {
+				if ref.Group != nil && string(*ref.Group) != gvk.Service.Group {
 					continue
 				}
 
@@ -413,11 +407,7 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 
 // One per namespace: BackendTLSPolicy requires the ConfigMap in the policy's
 // own namespace.
-func buildBackendTLSCABundleConfigMap(
-	owner *serviceApi.GatewayConfig,
-	namespace, bundle string,
-	scheme *runtime.Scheme,
-) (*corev1.ConfigMap, error) {
+func buildBackendTLSCABundleConfigMap(namespace, bundle string) *corev1.ConfigMap {
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      BackendTLSCABundleConfigMapName,
@@ -430,11 +420,7 @@ func buildBackendTLSCABundleConfigMap(
 			BackendTLSCABundleConfigMapKey: bundle,
 		},
 	}
-	if err := controllerutil.SetControllerReference(owner, configMap, scheme); err != nil {
-		return nil, fmt.Errorf("failed to set owner reference on backend TLS bundle ConfigMap: %w", err)
-	}
-
-	return configMap, nil
+	return configMap
 }
 
 // The validation hostname doubles as SNI and expected SAN (authority-derived
@@ -442,7 +428,6 @@ func buildBackendTLSCABundleConfigMap(
 func buildBackendTLSPolicies(
 	ctx context.Context,
 	cli client.Client,
-	owner *serviceApi.GatewayConfig,
 	backend backendTLSTarget,
 	bundleConfigMapName string,
 ) ([]client.Object, error) {
@@ -459,11 +444,7 @@ func buildBackendTLSPolicies(
 	}
 
 	if serviceLookupFailed || len(service.Spec.Ports) <= 1 {
-		policy, err := buildBackendTLSPolicy(owner, backend, "", bundleConfigMapName, cli.Scheme())
-		if err != nil {
-			return nil, err
-		}
-		return []client.Object{policy}, nil
+		return []client.Object{buildBackendTLSPolicy(backend, "", bundleConfigMapName)}, nil
 	}
 
 	portNames := make(map[int32]string, len(service.Spec.Ports))
@@ -477,26 +458,13 @@ func buildBackendTLSPolicies(
 		if !ok {
 			continue
 		}
-		policy, err := buildBackendTLSPolicy(owner, backend, portName, bundleConfigMapName, cli.Scheme())
-		if err != nil {
-			return nil, err
-		}
-		policies = append(policies, policy)
+		policies = append(policies, buildBackendTLSPolicy(backend, portName, bundleConfigMapName))
 	}
 
 	return policies, nil
 }
 
-func buildBackendTLSPolicy(
-	owner *serviceApi.GatewayConfig,
-	backend backendTLSTarget,
-	sectionName, bundleConfigMapName string,
-	scheme *runtime.Scheme,
-) (*gwapiv1.BackendTLSPolicy, error) {
-	coreGroup := ""
-	serviceKind := "Service"
-	configMapKind := "ConfigMap"
-
+func buildBackendTLSPolicy(backend backendTLSTarget, sectionName, bundleConfigMapName string) *gwapiv1.BackendTLSPolicy {
 	name := backend.Name
 	var targetSectionName *gwapiv1.SectionName
 	if sectionName != "" {
@@ -516,8 +484,8 @@ func buildBackendTLSPolicy(
 		Spec: gwapiv1.BackendTLSPolicySpec{
 			TargetRefs: []gwapiv1.LocalPolicyTargetReferenceWithSectionName{{
 				LocalPolicyTargetReference: gwapiv1.LocalPolicyTargetReference{
-					Group: gwapiv1.Group(coreGroup),
-					Kind:  gwapiv1.Kind(serviceKind),
+					Group: gwapiv1.Group(gvk.Service.Group),
+					Kind:  gwapiv1.Kind(gvk.Service.Kind),
 					Name:  gwapiv1.ObjectName(backend.Name),
 				},
 				SectionName: targetSectionName,
@@ -525,18 +493,14 @@ func buildBackendTLSPolicy(
 			Validation: gwapiv1.BackendTLSPolicyValidation{
 				Hostname: gwapiv1.PreciseHostname(fmt.Sprintf("%s.%s.svc.cluster.local", backend.Name, backend.Namespace)),
 				CACertificateRefs: []gwapiv1.LocalObjectReference{{
-					Group: gwapiv1.Group(coreGroup),
-					Kind:  gwapiv1.Kind(configMapKind),
+					Group: gwapiv1.Group(gvk.Service.Group),
+					Kind:  gwapiv1.Kind(gvk.ConfigMap.Kind),
 					Name:  gwapiv1.ObjectName(bundleConfigMapName),
 				}},
 			},
 		},
 	}
-	if err := controllerutil.SetControllerReference(owner, policy, scheme); err != nil {
-		return nil, fmt.Errorf("failed to set owner reference on BackendTLSPolicy: %w", err)
-	}
-
-	return policy, nil
+	return policy
 }
 
 const (

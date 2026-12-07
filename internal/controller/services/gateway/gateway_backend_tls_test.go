@@ -607,6 +607,10 @@ func TestCreateBackendTLSPolicies(t *testing.T) {
 		g.Expect(policy.Spec.TargetRefs[0].SectionName).NotTo(gomega.BeNil())
 		g.Expect(string(*policy.Spec.TargetRefs[0].SectionName)).To(gomega.Equal("https"))
 		g.Expect(string(policy.Spec.Validation.CACertificateRefs[0].Name)).To(gomega.Equal(BackendTLSCABundleConfigMapName))
+
+		// Ownership is applied by the deploy action for owned GVKs.
+		g.Expect(bundle.GetOwnerReferences()).To(gomega.BeEmpty())
+		g.Expect(policy.GetOwnerReferences()).To(gomega.BeEmpty())
 	})
 
 	t.Run("renders one service-wide policy for single-port services across namespaces", func(t *testing.T) {
