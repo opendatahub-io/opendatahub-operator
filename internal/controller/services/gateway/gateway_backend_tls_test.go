@@ -372,7 +372,9 @@ func TestEnumerateBackendTLSTargets(t *testing.T) {
 		backends, err := enumerateBackendTLSTargets(ctx, cli, []string{defaultGateway})
 		g.Expect(err).NotTo(gomega.HaveOccurred())
 		g.Expect(backends).To(gomega.HaveLen(1))
+		g.Expect(backends[0].Namespace).To(gomega.Equal(GetGatewayNamespace()))
 		g.Expect(backends[0].Name).To(gomega.Equal("kube-auth-proxy"))
+		g.Expect(backends[0].Ports).To(gomega.ConsistOf(int32(8443)))
 	})
 
 	t.Run("excludes foreign routes without the platform part-of label", func(t *testing.T) {

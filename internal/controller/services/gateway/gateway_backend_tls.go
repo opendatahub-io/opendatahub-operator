@@ -327,6 +327,8 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 	backends := make(map[backendKey]*backendTLSTarget)
 
 	for _, route := range routeList.Items {
+		// Any non-empty part-of value opts a route into verification;
+		// component routes carry component-specific values.
 		if route.Labels[labels.PlatformPartOf] == "" || !allowedNamespaces[route.Namespace] {
 			continue
 		}
@@ -456,6 +458,10 @@ func buildBackendTLSPolicies(
 	for _, referencedPort := range backend.Ports {
 		portName, ok := portNames[referencedPort]
 		if !ok {
+			// The backend keeps the wildcard rule until the Service exposes
+			// the port again (watch gap tracked in RHAI-60405).
+			logf.FromContext(ctx).V(1).Info("route references a port the Service does not expose; keeping the wildcard rule",
+				"service", backend.Name, "namespace", backend.Namespace, "port", referencedPort)
 			continue
 		}
 		policies = append(policies, buildBackendTLSPolicy(backend, portName, bundleConfigMapName))

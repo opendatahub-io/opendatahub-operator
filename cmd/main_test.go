@@ -332,7 +332,7 @@ func patternCaptures(patterns []*regexp.Regexp, path, wantCapture string) bool {
 // TestCreateSecretCacheConfigIncludesCertManagerNamespace pins the Secret
 // cache contract for the platform issuer CA: a ClusterIssuer's CA Secret lives
 // in the cert-manager namespace, so that namespace must be cached or the
-// cached client cannot read it (review DB-12 on PR #4361).
+// cached client cannot read it.
 func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
 	// Pin the env override end to end: both the cache setup and the CA read
 	// resolve the namespace through DefaultBootstrapConfig, and drift between
@@ -357,6 +357,7 @@ func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
 	require.NoError(t, err)
 
 	cmNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
+	require.NotEmpty(t, cmNamespace)
 	_, cached := cfg[cmNamespace]
 	assert.True(t, cached,
 		"secret cache must include the cert-manager namespace %q so ClusterIssuer CA Secrets are readable through the cached client",
