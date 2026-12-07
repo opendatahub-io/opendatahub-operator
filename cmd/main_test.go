@@ -14,12 +14,16 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opendatahub-io/opendatahub-operator/pkg/scoperules"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
@@ -362,4 +366,38 @@ func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
 	assert.True(t, cached,
 		"secret cache must include the cert-manager namespace %q so ClusterIssuer CA Secrets are readable through the cached client",
 		cmNamespace)
+}
+
+// TestCreateCacheOptionsScopesHTTPRouteCache pins the HTTPRoute cache scope:
+// only the gateway service reads HTTPRoutes, and the routes it manages live
+// in the gateway and application namespaces (the listener's allowedRoutes).
+func TestCreateCacheOptionsScopesHTTPRouteCache(t *testing.T) {
+	t.Setenv("CI", "true")
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
+		ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+		Status: configv1.ClusterVersionStatus{
+			History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+		},
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, cluster.Init(t.Context(), cli, operatorconfig.OperatorSettings{
+		OperatorNamespace: "test-operator-ns",
+		PlatformType:      "OpenDataHub",
+	}))
+
+	opts := createCacheOptions(k8sruntime.NewScheme(), nil, nil)
+	var entry cache.ByObject
+	found := false
+	for obj, cfg := range opts.ByObject {
+		if _, ok := obj.(*gwapiv1.HTTPRoute); ok {
+			entry, found = cfg, true
+			break
+		}
+	}
+	require.True(t, found, "HTTPRoute must have a ByObject cache entry")
+	require.Len(t, entry.Namespaces, 2)
+	require.Contains(t, entry.Namespaces, gateway.GetGatewayNamespace())
+	require.Contains(t, entry.Namespaces, cluster.GetApplicationNamespace())
 }
