@@ -420,6 +420,27 @@ spec:
                   type: object
                 type: array
                 x-kubernetes-list-type: atomic
+              dag:
+                description: |-
+                  DAG records the versioned deployment checkpoint managed by the Platform
+                  controller. PlatformModule controllers use it to determine whether their
+                  runlevel has been opened for the active release.
+                properties:
+                  clearedRunlevel:
+                    description: |-
+                      ClearedRunlevel is the highest runlevel the Platform controller has
+                      opened for deployment.
+                    type: integer
+                  release:
+                    description: Release identifies the platform release currently
+                      being orchestrated.
+                    properties:
+                      name:
+                        type: string
+                      version:
+                        type: string
+                    type: object
+                type: object
               observedGeneration:
                 description: The generation observed by the resource controller.
                 format: int64
@@ -837,6 +858,27 @@ spec:
                   type: object
                 type: array
                 x-kubernetes-list-type: atomic
+              dag:
+                description: |-
+                  DAG records the versioned deployment checkpoint managed by the Platform
+                  controller. PlatformModule controllers use it to determine whether their
+                  runlevel has been opened for the active release.
+                properties:
+                  clearedRunlevel:
+                    description: |-
+                      ClearedRunlevel is the highest runlevel the Platform controller has
+                      opened for deployment.
+                    type: integer
+                  release:
+                    description: Release identifies the platform release currently
+                      being orchestrated.
+                    properties:
+                      name:
+                        type: string
+                      version:
+                        type: string
+                    type: object
+                type: object
               observedGeneration:
                 description: The generation observed by the resource controller.
                 format: int64

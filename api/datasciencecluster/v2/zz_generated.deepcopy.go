@@ -38,6 +38,7 @@ func (in *Components) DeepCopyInto(out *Components) {
 	out.ModelRegistry = in.ModelRegistry
 	out.TrainingOperator = in.TrainingOperator
 	out.FeastOperator = in.FeastOperator
+	in.Data.DeepCopyInto(&out.Data)
 	out.LlamaStackOperator = in.LlamaStackOperator
 	out.OGX = in.OGX
 	in.MLflowOperator.DeepCopyInto(&out.MLflowOperator)
