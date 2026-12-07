@@ -34,11 +34,11 @@ components:
   ray:
     odh:
       repo: opendatahub-io/ray-module-operator
-      ref: main@70f297a08edc4e2ee4c0cdd36256c75b7fe58d27
+      ref: main@fba66aa5882b93580abc4fedc4aab730f8d75ec8
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ray-module-operator
-      ref: rhoai-3.7-ea.1@44990a751fe350770c2db0b5ace0fbe20452ba6d
+      ref: rhoai-3.7-ea.1@2de79dbbbbe6444b106acdf43e9e84f3a898f4dd
       sourcePath: config
   trustyai:
     odh:
@@ -266,10 +266,10 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/kuberay-operator"
-      digest: "sha256:9b66e5c07885c02433343829d3d5047282846ed7f6dd62071a84be13c41d0d46"
+      digest: "sha256:a42c91f096d6b9dde1b6696272459358b3bcdb658f54ce63d53bea5f5541a76b"
     rhoai:
       base: quay.io/rhoai/odh-kuberay-operator-controller-rhel9
-      digest: "sha256:4daa874ae9a77396dc70f7b5cb4d5e8513265912081cad808325e92fee3b8fd2"
+      digest: "sha256:13ac2c49c03f0a9bdc2cd09e97696b10a1398d433974d577cb7162734beda1d8"
   RELATED_IMAGE_ODH_TRUSTYAI_SERVICE_OPERATOR_IMAGE:
     component: trustyai
     tagTemplate: "{SHA}"
@@ -945,10 +945,10 @@ imageOverrides:
     source: "csv"
     odh:
       base: "quay.io/opendatahub/odh-ray-module-operator"
-      digest: "sha256:9472ccda11eca3f01cb17181b9ed7479437aa72e07daf11693544d03e66349a1"
+      digest: "sha256:4256fda2e1e82ad53dfa91910c63b82c665f3ea4de1b0f9e2894dd2c5428cdcc"
     rhoai:
       base: "quay.io/rhoai/odh-ray-module-operator-rhel9"
-      digest: "sha256:d79741d88149b8b56b93f57703f55eaad265f60a36264d12155ecd087f096db7"
+      digest: "sha256:778eab81cc5e28fb1c314a252f2685eb6f1a84c1eb0468f316595499d131c7f2"
   RELATED_IMAGE_ODH_RHAII_CLUSTER_VALIDATOR_IMAGE:
     source: "csv"
     odh:
