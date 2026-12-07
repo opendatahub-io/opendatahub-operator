@@ -21,8 +21,6 @@ import (
 
 type mockHandler struct {
 	modules.BaseHandler
-
-	enabled bool
 }
 
 func newMockHandler(name string) *mockHandler {
@@ -34,12 +32,11 @@ func newMockHandler(name string) *mockHandler {
 				GVK:    schema.GroupVersionKind{Group: "test.io", Version: "v1", Kind: "Mock"},
 			},
 		},
-		enabled: true,
 	}
 }
 
 func (m *mockHandler) IsEnabled(_ *configApi.PlatformModules) bool {
-	return m.enabled
+	return true
 }
 
 func (m *mockHandler) BuildModuleCR(_ context.Context, _ client.Client, _ *modules.DSCContext, _ *modules.ModuleCRConfig) (*unstructured.Unstructured, error) {
@@ -137,54 +134,6 @@ func TestRegistryReAddAfterDisableReenables(t *testing.T) {
 	g.Expect(inBatches).Should(BeTrue(), "re-Add after Disable must re-enable the provision node")
 }
 
-func TestRegistryForEachSkipsDisabled(t *testing.T) {
-	g := NewWithT(t)
-	reg := &modules.Registry{}
-
-	reg.Add(newMockHandler("a"))
-	reg.Add(newMockHandler("b"))
-	reg.Disable("b")
-
-	var visited []string
-	err := reg.ForEach(func(h modules.ModuleHandler) error {
-		visited = append(visited, h.GetName())
-		return nil
-	})
-
-	g.Expect(err).ShouldNot(HaveOccurred())
-	g.Expect(visited).Should(ConsistOf("a"))
-}
-
-func TestRegistryForEachCollectsErrors(t *testing.T) {
-	g := NewWithT(t)
-	reg := &modules.Registry{}
-
-	reg.Add(newMockHandler("a"))
-	reg.Add(newMockHandler("b"))
-
-	err := reg.ForEach(func(h modules.ModuleHandler) error {
-		return errors.New("fail-" + h.GetName())
-	})
-
-	g.Expect(err).Should(HaveOccurred())
-	g.Expect(err.Error()).Should(ContainSubstring("fail-a"))
-	g.Expect(err.Error()).Should(ContainSubstring("fail-b"))
-}
-
-func TestRegistryEmptyForEachIsNoop(t *testing.T) {
-	g := NewWithT(t)
-	reg := &modules.Registry{}
-
-	g.Expect(reg.HasEntries()).Should(BeFalse())
-
-	err := reg.ForEach(func(_ modules.ModuleHandler) error {
-		t.Fatal("should not be called")
-		return nil
-	})
-
-	g.Expect(err).ShouldNot(HaveOccurred())
-}
-
 func TestBaseHandlerDefaultsHelmOnly(t *testing.T) {
 	g := NewWithT(t)
 
@@ -198,7 +147,6 @@ func TestBaseHandlerDefaultsHelmOnly(t *testing.T) {
 				ReleaseName: "mymodule-operator",
 			},
 		},
-		enabled: true,
 	}
 
 	g.Expect(h.GetName()).Should(Equal("helm-mod"))
@@ -225,7 +173,6 @@ func TestBaseHandlerDefaultsKustomizeOnly(t *testing.T) {
 				SourcePath:  "overlays/production",
 			},
 		},
-		enabled: true,
 	}
 
 	manifests := h.GetOperatorManifests(nil)
@@ -387,4 +334,55 @@ func TestRegisteredModuleDefaultsToDSCConfigured(t *testing.T) {
 
 	g.Expect(dscVisited).Should(ConsistOf("default-source"))
 	g.Expect(dsciVisited).Should(BeEmpty())
+}
+
+func TestRegistryForAllReportsStaticSuppression(t *testing.T) {
+	g := NewWithT(t)
+	reg := &modules.Registry{}
+
+	reg.Add(newMockHandler("a"))
+	reg.Add(newMockHandler("b"))
+	reg.Disable("b")
+
+	var visited []string
+	err := reg.ForAll(func(h modules.ModuleHandler, registryEnabled bool) error {
+		if !registryEnabled {
+			return nil
+		}
+		visited = append(visited, h.GetName())
+		return nil
+	})
+
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(visited).Should(ConsistOf("a"))
+}
+
+func TestRegistryForAllCollectsErrors(t *testing.T) {
+	g := NewWithT(t)
+	reg := &modules.Registry{}
+
+	reg.Add(newMockHandler("a"))
+	reg.Add(newMockHandler("b"))
+
+	err := reg.ForAll(func(h modules.ModuleHandler, _ bool) error {
+		return errors.New("fail-" + h.GetName())
+	})
+
+	g.Expect(err).Should(HaveOccurred())
+	g.Expect(err.Error()).Should(ContainSubstring("fail-a"))
+	g.Expect(err.Error()).Should(ContainSubstring("fail-b"))
+}
+
+func TestRegistryEmptyForAllIsNoop(t *testing.T) {
+	g := NewWithT(t)
+	reg := &modules.Registry{}
+
+	g.Expect(reg.HasEntries()).Should(BeFalse())
+
+	err := reg.ForAll(func(_ modules.ModuleHandler, _ bool) error {
+		t.Fatal("should not be called")
+		return nil
+	})
+
+	g.Expect(err).ShouldNot(HaveOccurred())
 }

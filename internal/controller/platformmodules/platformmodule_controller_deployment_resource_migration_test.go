@@ -1,5 +1,5 @@
 //nolint:testpackage // Exercises package-private deployment migration wiring directly.
-package modules
+package platformmodules
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/deploy"
 
 	. "github.com/onsi/gomega"
@@ -35,7 +36,7 @@ func previousDefaultResources(cpuLimit string) corev1.ResourceRequirements {
 }
 
 func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
-	t.Parallel()
+	withCleanRegistries(t)
 
 	tests := map[string]struct {
 		deploymentName    string
@@ -89,19 +90,19 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 		},
 	}
 
-	reg := &Registry{}
-	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+	reg := modules.DefaultRegistry()
+	reg.Add(&stubModuleHandler{BaseHandler: modules.BaseHandler{Config: modules.ModuleConfig{
 		Name:                     "migrating-module",
 		DeploymentName:           migrationDeploymentName,
 		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefaultResources("500m")},
 	}}})
-	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+	reg.Add(&stubModuleHandler{BaseHandler: modules.BaseHandler{Config: modules.ModuleConfig{
 		Name:                     "custom-container-module",
 		DeploymentName:           "custom-container-controller",
 		ContainerName:            "operator",
 		PreviousDefaultResources: []corev1.ResourceRequirements{previousDefaultResources("500m")},
 	}}})
-	reg.Add(&testDSCConfiguredHandler{BaseHandler: BaseHandler{Config: ModuleConfig{
+	reg.Add(&stubModuleHandler{BaseHandler: modules.BaseHandler{Config: modules.ModuleConfig{
 		Name:           "another-module",
 		DeploymentName: "another-module-controller",
 	}}})
@@ -109,7 +110,6 @@ func TestModuleDeploymentCustomizerMigratesOnlyPreviousDefaults(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			g := NewWithT(t)
 
 			containerName := tc.containerName

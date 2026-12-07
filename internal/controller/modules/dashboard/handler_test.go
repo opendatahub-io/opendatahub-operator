@@ -315,6 +315,44 @@ func TestGetOperatorManifests(t *testing.T) {
 	}
 }
 
+func TestGetOperatorManifests_XKSEnablesChartXKSValues(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	platform := &modules.PlatformContext{
+		ApplicationsNamespace: "redhat-ods-applications",
+		ChartsBasePath:        "/opt/charts",
+		Release:               common.Release{Name: cluster.XKS},
+	}
+
+	manifests := h.GetOperatorManifests(platform)
+	g.Expect(manifests.HelmCharts).Should(HaveLen(1))
+
+	vals, err := manifests.HelmCharts[0].Values(context.Background())
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(vals["namespace"]).Should(Equal("redhat-ods-applications"))
+	g.Expect(vals["namePrefix"]).Should(Equal(""))
+	g.Expect(vals).Should(HaveKey("relatedImages"))
+	g.Expect(vals["xks"]).Should(Equal(map[string]any{"enabled": true}))
+}
+
+func TestGetOperatorManifests_NonXKSLeavesChartXKSDefault(t *testing.T) {
+	for _, release := range []common.Platform{cluster.OpenDataHub, cluster.SelfManagedRhoai} {
+		t.Run(string(release), func(t *testing.T) {
+			g := NewWithT(t)
+			h := dashboard.NewHandler()
+			platform := &modules.PlatformContext{
+				ApplicationsNamespace: "opendatahub",
+				ChartsBasePath:        "/opt/charts",
+				Release:               common.Release{Name: release},
+			}
+
+			vals, err := h.GetOperatorManifests(platform).HelmCharts[0].Values(context.Background())
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(vals).ShouldNot(HaveKey("xks"))
+		})
+	}
+}
+
 func newDSCCtxWithNamespaces(
 	mgmtState operatorv1.ManagementState,
 	workbenchMgmt operatorv1.ManagementState,

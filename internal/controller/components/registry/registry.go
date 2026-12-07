@@ -39,7 +39,7 @@ type ComponentHandler interface {
 
 // RegistrationOption configures optional orchestration metadata when adding
 // a component to the registry.
-type RegistrationOption func(*HandlerEntry)
+type RegistrationOption func(*registryEntry)
 
 // WithRunlevel sets the runlevel for DAG-based ordering. Lower runlevels
 // are provisioned first; all nodes in a runlevel must be Ready before the
@@ -47,37 +47,26 @@ type RegistrationOption func(*HandlerEntry)
 // (e.g. dag.RL(20)). Components without an explicit runlevel default
 // to dag.RL(99) (provisioned last).
 func WithRunlevel(level dag.Runlevel) RegistrationOption {
-	return func(e *HandlerEntry) {
+	return func(e *registryEntry) {
 		e.runlevel = level
 	}
 }
 
-// HandlerEntry wraps a ComponentHandler with DAG ordering metadata.
-type HandlerEntry struct {
+type registryEntry struct {
 	handler  ComponentHandler
 	enabled  bool
 	runlevel dag.Runlevel
 }
 
-func (e HandlerEntry) GetName() string           { return e.handler.GetName() }
-func (e HandlerEntry) GetRunlevel() dag.Runlevel { return e.runlevel }
-
 // Registry maintains a set of registered ComponentHandlers.
+// Ordering and readiness gating belong to the unified provisioning registry.
 // All public methods are safe for concurrent use.
 type Registry struct {
-	mu            sync.RWMutex
-	entries       map[string]HandlerEntry
-	order         []string
-	resolvedCache [][]HandlerEntry
+	mu      sync.RWMutex
+	entries map[string]registryEntry
 }
 
 var r = &Registry{}
-
-// resolveBatches is the DAG resolver used by ForEach. Tests override it to
-// exercise the alphabetical fallback path.
-var resolveBatches = func(r *Registry) ([][]HandlerEntry, error) {
-	return r.resolvedBatchesLocked()
-}
 
 // Add registers a new ComponentHandler to the registry.
 func (r *Registry) Add(ch ComponentHandler, opts ...RegistrationOption) {
@@ -85,23 +74,18 @@ func (r *Registry) Add(ch ComponentHandler, opts ...RegistrationOption) {
 	defer r.mu.Unlock()
 
 	if r.entries == nil {
-		r.entries = make(map[string]HandlerEntry)
+		r.entries = make(map[string]registryEntry)
 	}
 
 	name := ch.GetName()
 
-	e := HandlerEntry{handler: ch, enabled: true, runlevel: dag.RL(99)}
+	e := registryEntry{handler: ch, enabled: true, runlevel: dag.RL(99)}
 	for _, opt := range opts {
 		opt(&e)
 	}
 
-	if _, exists := r.entries[name]; !exists {
-		r.order = append(r.order, name)
-	}
 	r.entries[name] = e
-	r.resolvedCache = nil
 	provision.Add(name, provision.KindComponent, e.runlevel)
-	provision.InvalidateCache()
 }
 
 // Disable suppresses the named component at operator startup and keeps the
@@ -113,9 +97,7 @@ func (r *Registry) Disable(name string) {
 	if e, ok := r.entries[name]; ok {
 		e.enabled = false
 		r.entries[name] = e
-		r.resolvedCache = nil
 		provision.Disable(name)
-		provision.InvalidateCache()
 	}
 }
 
@@ -130,59 +112,19 @@ func (r *Registry) sortedNames() []string {
 	return names
 }
 
-// ForEach iterates over all registered ComponentHandlers in DAG-resolved
-// order and applies the given function. Handlers whose enabled flag is false
-// are skipped. If DAG resolution fails, falls back to alphabetical order.
-// If any handler returns an error, that error is collected and returned at the end.
+// ForEach visits enabled handlers alphabetically and collects callback errors.
 func (r *Registry) ForEach(f func(ch ComponentHandler) error) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	var errs *multierror.Error
-
-	batches, resolveErr := resolveBatches(r)
-	if resolveErr != nil {
-		ctrl.Log.WithName("component-registry").Error(resolveErr, "DAG resolution failed, falling back to alphabetical order", "controllerKind", "DataScienceCluster")
-		for _, name := range r.sortedNames() {
-			e := r.entries[name]
-			if !e.enabled {
-				continue
-			}
-			errs = multierror.Append(errs, f(e.handler))
-		}
-		return errs.ErrorOrNil()
-	}
-
-	for _, batch := range batches {
-		for _, e := range batch {
-			errs = multierror.Append(errs, f(e.handler))
-		}
-	}
-
-	return errs.ErrorOrNil()
-}
-
-// resolvedBatchesLocked resolves and caches batches. Caller must hold r.mu.
-func (r *Registry) resolvedBatchesLocked() ([][]HandlerEntry, error) {
-	if r.resolvedCache != nil {
-		return r.resolvedCache, nil
-	}
-
-	g := dag.NewGraph[HandlerEntry]()
-	for _, name := range r.order {
+	for _, name := range r.sortedNames() {
 		e := r.entries[name]
-		if !e.enabled {
-			continue
+		if e.enabled {
+			errs = multierror.Append(errs, f(e.handler))
 		}
-		g.Add(e)
 	}
-
-	batches, err := g.Resolve()
-	if err != nil {
-		return nil, err
-	}
-	r.resolvedCache = batches
-	return batches, nil
+	return errs.ErrorOrNil()
 }
 
 // Lookup returns the handler for a named component, or nil if not found.

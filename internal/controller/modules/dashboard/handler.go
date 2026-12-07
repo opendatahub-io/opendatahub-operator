@@ -3,7 +3,9 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 
+	fwtypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -95,6 +97,42 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	default:
 		pm.Dashboard.ManagementState = operatorv1.Removed
 	}
+}
+
+// GetOperatorManifests sets Values.xks.enabled on xKS. The dashboard-operator
+// detects xKS at runtime and watches its rhaii-dashboard-tls Certificate, but
+// the chart only renders the Role that grants that access (and the other
+// xKS-only RBAC) when xks.enabled is true. Without it the controller cannot
+// sync its Certificate cache and exits.
+func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) modules.OperatorManifests {
+	result := h.BaseHandler.GetOperatorManifests(platform)
+	if platform == nil || platform.Release.Name != cluster.XKS || len(result.HelmCharts) == 0 {
+		return result
+	}
+
+	// Wrap the chart's Values func so the flag is injected at render time with
+	// the renderer's context instead of eagerly with a detached one.
+	base := result.HelmCharts[0].Values
+	result.HelmCharts[0].Values = func(ctx context.Context) (fwtypes.Values, error) {
+		vals := map[string]any{}
+		if base != nil {
+			v, err := base(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("evaluating dashboard chart values: %w", err)
+			}
+			if v != nil {
+				vals = v
+			}
+		}
+		xks, _ := vals["xks"].(map[string]any)
+		if xks == nil {
+			xks = map[string]any{}
+		}
+		xks["enabled"] = true
+		vals["xks"] = xks
+		return vals, nil
+	}
+	return result
 }
 
 // IsEnabled checks whether the dashboard module should be deployed based on
