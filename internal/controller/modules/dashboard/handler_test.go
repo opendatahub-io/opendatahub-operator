@@ -8,7 +8,6 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	routev1 "github.com/openshift/api/route/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -92,37 +91,11 @@ func newModuleCRConfig(gatewayDomain string) *modules.ModuleCRConfig {
 	}
 }
 
-func newDashboardCRD(redirectsSupported bool) *apiextensionsv1.CustomResourceDefinition {
-	specProperties := map[string]apiextensionsv1.JSONSchemaProps{}
-	if redirectsSupported {
-		specProperties["legacyRedirects"] = apiextensionsv1.JSONSchemaProps{Type: "object"}
-	}
-	return &apiextensionsv1.CustomResourceDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "dashboards.components.platform.opendatahub.io"},
-		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-			Group: "components.platform.opendatahub.io",
-			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: "dashboards", Kind: "Dashboard"},
-			Scope: apiextensionsv1.ClusterScoped,
-			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
-				Name: "v1alpha1", Served: true, Storage: true,
-				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
-					Type: "object",
-					Properties: map[string]apiextensionsv1.JSONSchemaProps{
-						"spec": {Type: "object", Properties: specProperties},
-					},
-				}},
-			}},
-		},
-	}
-}
-
 func newRedirectClient(t *testing.T, objects ...client.Object) client.Client {
 	t.Helper()
 	g := NewWithT(t)
 	scheme := runtime.NewScheme()
 	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
-	g.Expect(apiextensionsv1.AddToScheme(scheme)).To(Succeed())
-	objects = append(objects, newDashboardCRD(true))
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
@@ -231,42 +204,6 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	g.Expect(dataRegistryComp["managementState"]).Should(Equal("Managed"))
 }
 
-func TestBuildModuleCR_OmitsLegacyRedirectsWhenCRDSchemaDoesNotSupportIt(t *testing.T) {
-	g := NewWithT(t)
-	scheme := runtime.NewScheme()
-	g.Expect(apiextensionsv1.AddToScheme(scheme)).To(Succeed())
-	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(newDashboardCRD(false)).Build()
-
-	u, err := dashboard.NewHandler().BuildModuleCR(
-		context.Background(), cli, newDSCCtx(operatorv1.Managed), newModuleCRConfig("dashboard.example.com"),
-	)
-	g.Expect(err).ShouldNot(HaveOccurred())
-	spec, ok := u.Object["spec"].(map[string]any)
-	g.Expect(ok).Should(BeTrue())
-	g.Expect(spec).ShouldNot(HaveKey("legacyRedirects"),
-		"older dashboard CRDs reject unknown spec fields")
-	g.Expect(spec).Should(HaveKeyWithValue("gateway", map[string]any{"domain": "dashboard.example.com"}))
-}
-
-func TestBuildModuleCR_PropagatesDashboardCRDReadFailure(t *testing.T) {
-	g := NewWithT(t)
-	scheme := runtime.NewScheme()
-	g.Expect(apiextensionsv1.AddToScheme(scheme)).To(Succeed())
-	cli := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithInterceptorFuncs(interceptor.Funcs{
-			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-				return errors.New("crd read denied")
-			},
-		}).
-		Build()
-
-	_, err := dashboard.NewHandler().BuildModuleCR(
-		context.Background(), cli, newDSCCtx(operatorv1.Managed), newModuleCRConfig("dashboard.example.com"),
-	)
-	g.Expect(err).Should(MatchError(ContainSubstring("check Dashboard CRD redirect support: crd read denied")))
-}
-
 func TestBuildModuleCR_ProjectsActualLegacyRouteHostname(t *testing.T) {
 	g := NewWithT(t)
 	legacyRoute := &routev1.Route{
@@ -353,7 +290,6 @@ func TestBuildModuleCR_RetainsLegacyHostnameWhenRemovedRouteReadFails(t *testing
 	h := dashboard.NewHandler()
 	scheme := runtime.NewScheme()
 	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
-	g.Expect(apiextensionsv1.AddToScheme(scheme)).To(Succeed())
 	currentDashboard := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{
 			"legacyRedirects": map[string]any{
@@ -366,7 +302,7 @@ func TestBuildModuleCR_RetainsLegacyHostnameWhenRemovedRouteReadFails(t *testing
 	currentDashboard.SetName(componentApi.DashboardInstanceName)
 	cli := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(currentDashboard, newDashboardCRD(true)).
+		WithObjects(currentDashboard).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if _, isRoute := obj.(*routev1.Route); isRoute {
@@ -393,15 +329,10 @@ func TestBuildModuleCR_PropagatesDashboardReadFailureWhenRedirectsRemoved(t *tes
 	h := dashboard.NewHandler()
 	scheme := runtime.NewScheme()
 	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
-	g.Expect(apiextensionsv1.AddToScheme(scheme)).To(Succeed())
 	cli := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(newDashboardCRD(true)).
 		WithInterceptorFuncs(interceptor.Funcs{
-			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-				if _, isCRD := obj.(*apiextensionsv1.CustomResourceDefinition); isCRD {
-					return c.Get(ctx, key, obj, opts...)
-				}
+			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
 				if _, isRoute := obj.(*routev1.Route); isRoute {
 					return errors.New("route read denied")
 				}

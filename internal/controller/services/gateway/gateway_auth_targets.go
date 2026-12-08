@@ -58,7 +58,9 @@ func gatewayAuthState(rr *odhtypes.ReconciliationRequest) map[string]authProxyRe
 // Match kind and name so unrelated resources and removed targets still use normal GC.
 func gatewayAuthResourceCollectable(rr *odhtypes.ReconciliationRequest, resource unstructured.Unstructured) (bool, error) {
 	// Keep the Gateway-owned redirect resources alive during the ownership handoff.
-	// The dashboard-operator adopts these names after it rolls out.
+	// The dashboard-operator adopts the Deployment, Service, ConfigMap and Routes
+	// with these names in the applications namespace. The old NetworkPolicy is
+	// excluded so Gateway GC can remove it.
 	// TODO(RHOAIENG-104135): Remove this compatibility exception after the RHOAI 3.7 migration release.
 	if isLegacyDashboardRedirectResource(resource) {
 		return false, nil

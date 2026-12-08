@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -48,14 +46,12 @@ func (tc *GatewayTestCtx) DashboardRedirectTestSuite(t *testing.T) {
 	if !tc.isOcpRouteMode(t) {
 		t.Skip("Dashboard redirects are only created in OcpRoute ingress mode")
 	}
-	if !tc.dashboardCRDSupportsLegacyRedirects(t) {
-		t.Skip("Dashboard redirects are not supported by the installed Dashboard CRD")
-	}
 
 	// Dashboard CR must exist for its controller to create redirect resources.
 	tc.ensureDashboardCRExists(t)
 
 	testCases := []TestCase{
+		{"Validate Dashboard CR redirect settings", tc.ValidateDashboardRedirectProjection},
 		{"Validate dashboard redirect ConfigMap", tc.ValidateDashboardRedirectConfigMap},
 		{"Validate dashboard redirect Deployment", tc.ValidateDashboardRedirectDeployment},
 		{"Validate dashboard redirect configuration rollout", tc.ValidateDashboardRedirectRollout},
@@ -68,31 +64,19 @@ func (tc *GatewayTestCtx) DashboardRedirectTestSuite(t *testing.T) {
 	RunTestCases(t, testCases)
 }
 
-func (tc *GatewayTestCtx) dashboardCRDSupportsLegacyRedirects(t *testing.T) bool {
+// ValidateDashboardRedirectProjection verifies the platform-to-Dashboard API contract.
+func (tc *GatewayTestCtx) ValidateDashboardRedirectProjection(t *testing.T) {
 	t.Helper()
 
-	crd := &apiextensionsv1.CustomResourceDefinition{}
-	err := tc.Client().Get(tc.Context(), types.NamespacedName{
-		Name: "dashboards.components.platform.opendatahub.io",
-	}, crd)
-	if k8serr.IsNotFound(err) {
-		return false
-	}
-	require.NoError(t, err)
-
-	for _, version := range crd.Spec.Versions {
-		if version.Name != gvk.Dashboard.Version || !version.Served || version.Schema == nil || version.Schema.OpenAPIV3Schema == nil {
-			continue
-		}
-		specSchema, found := version.Schema.OpenAPIV3Schema.Properties["spec"]
-		if !found {
-			return false
-		}
-		_, found = specSchema.Properties["legacyRedirects"]
-		return found
-	}
-
-	return false
+	hostname := tc.getExpectedGatewayHostname(t)
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.Dashboard, types.NamespacedName{Name: "default-dashboard"}),
+		WithCondition(And(
+			jq.Match(`.spec.gateway.domain == "%s"`, hostname),
+			jq.Match(`.spec.legacyRedirects.managementState == "Managed"`),
+		)),
+		WithCustomErrorMsg("the Dashboard CR must contain the Gateway domain and legacy redirect settings"),
+	)
 }
 
 // ensureDashboardCRExists sets Dashboard to Managed in the DSC and waits for the
