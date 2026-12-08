@@ -95,6 +95,17 @@ spec:
                         - Removed
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
+                      metering:
+                        description: Metering controls the AI Metering Service sub-component.
+                        properties:
+                          managementState:
+                            default: Removed
+                            enum:
+                            - Managed
+                            - Removed
+                            pattern: ^(Managed|Unmanaged|Force|Removed)$
+                            type: string
+                        type: object
                       modelsAsAService:
                         description: |-
                           ModelsAsAService controls the Models as a Service sub-component.
@@ -1865,6 +1876,17 @@ spec:
                         - Removed
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
+                      metering:
+                        description: Metering controls the AI Metering Service sub-component.
+                        properties:
+                          managementState:
+                            default: Removed
+                            enum:
+                            - Managed
+                            - Removed
+                            pattern: ^(Managed|Unmanaged|Force|Removed)$
+                            type: string
+                        type: object
                       modelsAsAService:
                         description: |-
                           ModelsAsAService controls the Models as a Service sub-component.
