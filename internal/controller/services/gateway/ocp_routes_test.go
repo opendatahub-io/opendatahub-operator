@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"testing"
 
 	routev1 "github.com/openshift/api/route/v1"
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -39,6 +41,31 @@ func TestBuildAdditionalIngressRouteUsesHTTPSPort(t *testing.T) {
 	g.Expect(route.Spec.TLS.InsecureEdgeTerminationPolicy).To(Equal(routev1.InsecureEdgeTerminationPolicyRedirect))
 	g.Expect(route.Annotations).To(HaveKeyWithValue(serviceCAAnnotation, "true"))
 	g.Expect(route.Annotations).NotTo(HaveKey("haproxy.router.openshift.io/timeout"))
+	// HSTS is enabled only for the default shared Gateway Route, not for
+	// additional ingress Routes that may front unrelated hostnames.
+	g.Expect(route.Annotations).NotTo(HaveKey(routeHSTSHeaderAnnotation))
+}
+
+func TestGatewayOCPRouteTemplateEnablesHSTS(t *testing.T) {
+	g := NewWithT(t)
+	data := map[string]any{
+		"GatewayName":        GetDefaultGatewayName(),
+		"GatewayNamespace":   GetGatewayNamespace(),
+		"GatewayHostname":    "gateway.apps.example.com",
+		"GatewayServiceName": GetDefaultGatewayServiceFullName(),
+		"StandardHTTPSPort":  StandardHTTPSPort,
+		"RouteLabels":        gatewayRouteLabels(nil),
+		"RouteServerTimeout": "",
+		"RouteHSTSHeader":    gatewayRouteHSTSHeader,
+	}
+
+	var rendered bytes.Buffer
+	g.Expect(ocpRouteTemplateParsed.Execute(&rendered, data)).To(Succeed())
+
+	route := &routev1.Route{}
+	g.Expect(k8syaml.Unmarshal(rendered.Bytes(), route)).To(Succeed())
+	g.Expect(route.Annotations).To(HaveKeyWithValue(routeHSTSHeaderAnnotation, gatewayRouteHSTSHeader))
+	g.Expect(route.Annotations).To(HaveKeyWithValue(serviceCAAnnotation, "true"))
 }
 
 func TestCreateAdditionalIngressRoutesUsePerIngressGatewayServices(t *testing.T) {

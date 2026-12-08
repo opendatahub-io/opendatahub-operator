@@ -2207,6 +2207,7 @@ func (tc *GatewayTestCtx) validateOCPRoute(t *testing.T) {
 	t.Log("Validating OCP Route for Gateway")
 
 	expectedHostname := tc.getExpectedGatewayHostname(t)
+	const hstsHeader = "max-age=31536000;includeSubDomains;preload"
 
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.Route, types.NamespacedName{
@@ -2220,9 +2221,29 @@ func (tc *GatewayTestCtx) validateOCPRoute(t *testing.T) {
 			jq.Match(`.spec.port.targetPort == %d`, standardHTTPSPort),
 			jq.Match(`.spec.tls.termination == "reencrypt"`),
 			jq.Match(`.spec.tls.insecureEdgeTerminationPolicy == "Redirect"`),
+
+			// HSTS is enforced at the router (HAProxy) for the shared Gateway hostname.
+			jq.Match(`.metadata.annotations."haproxy.router.openshift.io/hsts_header" == "%s"`, hstsHeader),
 		)),
 		WithCustomErrorMsg("OCP Route should exist with correct configuration for hostname %s", expectedHostname),
 	)
+
+	// The annotation is configuration only; verify the router also emits the header on a live
+	// HTTPS response from the Gateway host. The router reloads its configuration asynchronously,
+	// so poll with a fresh request until the header shows up. The unauthenticated request is
+	// redirected to OAuth, which is enough to inspect the response headers.
+	httpClient := tc.createHTTPClient()
+	tc.g.Eventually(func(g Gomega) {
+		requestCtx, cancel := context.WithTimeout(tc.Context(), 30*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, "https://"+expectedHostname+"/", nil)
+		g.Expect(err).NotTo(HaveOccurred(), "Failed to build HTTPS request for HSTS validation")
+		resp, err := httpClient.Do(req)
+		g.Expect(err).NotTo(HaveOccurred(), "Failed to reach Gateway host %s", expectedHostname)
+		defer resp.Body.Close()
+		g.Expect(resp.Header.Get("Strict-Transport-Security")).To(Equal(hstsHeader),
+			"Gateway host %s should emit the configured HSTS header", expectedHostname)
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed())
 
 	t.Log("OCP Route validation completed")
 }

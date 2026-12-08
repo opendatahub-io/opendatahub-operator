@@ -641,6 +641,7 @@ func getTemplateData(ctx context.Context, rr *odhtypes.ReconciliationRequest) (m
 		"LegacyHostname":       legacyInfo.LegacyHostname,
 		"RouteLabels":          gatewayRouteLabels(nil),
 		"RouteServerTimeout":   serverTimeout,
+		"RouteHSTSHeader":      gatewayRouteHSTSHeader,
 		"ProviderCA":           providerCA,
 	}
 
