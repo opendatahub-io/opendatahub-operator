@@ -23,6 +23,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 
 	. "github.com/onsi/gomega"
 )
@@ -223,13 +224,12 @@ func TestBuildModuleCR_ProjectsActualLegacyRouteHostname(t *testing.T) {
 	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.apps.cluster.example"))
 }
 
-func TestBuildModuleCR_DotlessGatewayDomainOnlyFailsForManagedRedirects(t *testing.T) {
+func TestBuildModuleCR_DotlessGatewayDomainDoesNotBlockProjection(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		disable bool
-		wantErr string
 	}{
-		{name: "managed", wantErr: `gateway hostname "localhost" must contain a subdomain`},
+		{name: "managed"},
 		{name: "removed", disable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,19 +237,18 @@ func TestBuildModuleCR_DotlessGatewayDomainOnlyFailsForManagedRedirects(t *testi
 			cfg := newModuleCRConfig("localhost")
 			if tt.disable {
 				cfg.GatewayConfig.Annotations = map[string]string{
-					"platform.opendatahub.io/dashboard-redirects": "disabled",
+					annotations.DashboardRedirects: "disabled",
 				}
 			}
 
 			u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), newRedirectClient(t), newDSCCtx(operatorv1.Managed), cfg)
-			if tt.wantErr != "" {
-				g.Expect(err).Should(MatchError(ContainSubstring(tt.wantErr)))
-				return
-			}
-
 			g.Expect(err).ShouldNot(HaveOccurred())
 			spec, ok := u.Object["spec"].(map[string]any)
 			g.Expect(ok).Should(BeTrue())
+			if !tt.disable {
+				g.Expect(spec).ShouldNot(HaveKey("legacyRedirects"))
+				return
+			}
 			redirects, ok := spec["legacyRedirects"].(map[string]any)
 			g.Expect(ok).Should(BeTrue())
 			g.Expect(redirects["managementState"]).Should(Equal("Removed"))
@@ -324,7 +323,7 @@ func TestBuildModuleCR_RetainsLegacyHostnameWhenRemovedRouteReadFails(t *testing
 	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.apps.cluster.example"))
 }
 
-func TestBuildModuleCR_PropagatesDashboardReadFailureWhenRedirectsRemoved(t *testing.T) {
+func TestBuildModuleCR_FallsBackWhenLegacyHostnameReadsFail(t *testing.T) {
 	g := NewWithT(t)
 	h := dashboard.NewHandler()
 	scheme := runtime.NewScheme()
@@ -340,11 +339,72 @@ func TestBuildModuleCR_PropagatesDashboardReadFailureWhenRedirectsRemoved(t *tes
 			},
 		}).
 		Build()
-	cfg := newModuleCRConfig("")
-	cfg.GatewayConfig.Spec.Subdomain = "ai"
+	for _, tt := range []struct {
+		domain string
+		state  operatorv1.ManagementState
+		host   string
+	}{
+		{domain: "ai.apps.example.com", state: operatorv1.Managed, host: "data-science-gateway.apps.example.com"},
+		{state: operatorv1.Removed},
+	} {
+		t.Run(string(tt.state), func(t *testing.T) {
+			g := NewWithT(t)
+			cfg := newModuleCRConfig(tt.domain)
+			u, err := h.BuildModuleCR(t.Context(), cli, newDSCCtx(operatorv1.Managed), cfg)
+			g.Expect(err).ShouldNot(HaveOccurred())
+			state, _, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "managementState")
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(state).Should(Equal(string(tt.state)))
+			hostname, found, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "legacyHostname")
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(found).Should(Equal(tt.host != ""))
+			g.Expect(hostname).Should(Equal(tt.host))
+		})
+	}
+}
 
-	_, err := h.BuildModuleCR(context.Background(), cli, newDSCCtx(operatorv1.Managed), cfg)
-	g.Expect(err).Should(MatchError(ContainSubstring("read Dashboard CR legacy hostname: dashboard read denied")))
+func TestBuildModuleCR_SkipsRouteProjectionOnXKS(t *testing.T) {
+	g := NewWithT(t)
+	cfg := newModuleCRConfig("ai.apps.example.com")
+	cfg.Release.Name = cluster.XKS
+	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, _, err := unstructured.NestedMap(u.Object, "spec")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(spec).ShouldNot(HaveKey("legacyRedirects"))
+	g.Expect(spec).Should(HaveKeyWithValue("gateway", map[string]any{"domain": "ai.apps.example.com"}))
+}
+
+func TestBuildModuleCR_ProjectsRemovedForLoadBalancer(t *testing.T) {
+	g := NewWithT(t)
+	cfg := newModuleCRConfig("ai.apps.example.com")
+	cfg.GatewayConfig.Spec.IngressMode = serviceApi.IngressModeLoadBalancer
+	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	state, _, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "managementState")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(state).Should(Equal(string(operatorv1.Removed)))
+}
+
+func TestBuildModuleCR_ReenablesRetainedEndpointAfterGatewayDomainChange(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	dsc := newDSCCtx(operatorv1.Managed)
+	cfg := newModuleCRConfig("ai.old.example.com")
+	cfg.GatewayConfig.Annotations = map[string]string{annotations.DashboardRedirects: "disabled"}
+	disabled, err := h.BuildModuleCR(t.Context(), nil, dsc, cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	cfg.GatewayConfig.Status.Domain = "ai.new.example.com"
+	cfg.GatewayConfig.Annotations = nil
+	enabled, err := h.BuildModuleCR(t.Context(), newRedirectClient(t, disabled), dsc, cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	state, _, err := unstructured.NestedString(enabled.Object, "spec", "legacyRedirects", "managementState")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(state).Should(Equal(string(operatorv1.Managed)))
+	hostname, _, err := unstructured.NestedString(enabled.Object, "spec", "legacyRedirects", "legacyHostname")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(hostname).Should(Equal("data-science-gateway.old.example.com"))
 }
 
 func TestBuildModuleCR_ProjectsDataRegistryState(t *testing.T) {
@@ -412,7 +472,7 @@ func TestBuildModuleCR_ProjectsLegacyRedirectOptOuts(t *testing.T) {
 			cfg := newModuleCRConfig("dashboard.example.com")
 			if tt.annotation != "" {
 				cfg.GatewayConfig.Annotations = map[string]string{
-					"platform.opendatahub.io/dashboard-redirects": tt.annotation,
+					annotations.DashboardRedirects: tt.annotation,
 				}
 			}
 

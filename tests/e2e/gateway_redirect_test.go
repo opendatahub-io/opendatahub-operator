@@ -16,8 +16,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/matchers/jq"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/testf"
@@ -29,11 +31,9 @@ const (
 	dashboardRedirectName           = "dashboard-redirect"
 	dashboardRedirectConfigName     = "dashboard-redirect-config"
 	dashboardRedirectHashAnnotation = "opendatahub.io/redirect-config-hash"
-	dashboardRedirectsAnnotation    = "platform.opendatahub.io/dashboard-redirects"
 	dashboardRedirectsDisabledValue = "disabled"
 	dashboardRouteNameODH           = "odh-dashboard"
 	dashboardRouteNameRHOAI         = "rhods-dashboard"
-	legacyGatewaySubdomain          = "data-science-gateway"
 	dashboardPartOf                 = "dashboard"
 )
 
@@ -429,7 +429,7 @@ func (tc *GatewayTestCtx) ValidateDashboardRedirectRoutes(t *testing.T) {
 	// Validate legacy gateway route (conditional based on current subdomain)
 	// Only created when current subdomain != "data-science-gateway"
 	currentSubdomain := gatewaySubdomain
-	if currentSubdomain != legacyGatewaySubdomain {
+	if currentSubdomain != gateway.LegacyGatewaySubdomain {
 		t.Logf("Current gateway subdomain is %s, expecting legacy gateway redirect route to exist", currentSubdomain)
 		dashboard := tc.EnsureResourceExists(
 			WithMinimalObject(gvk.Dashboard, types.NamespacedName{Name: "default-dashboard"}),
@@ -438,7 +438,7 @@ func (tc *GatewayTestCtx) ValidateDashboardRedirectRoutes(t *testing.T) {
 
 		tc.EnsureResourceExists(
 			WithMinimalObject(gvk.Route, types.NamespacedName{
-				Name:      legacyGatewaySubdomain,
+				Name:      gateway.LegacyGatewaySubdomain,
 				Namespace: appNamespace,
 			}),
 			WithCondition(And(
@@ -464,7 +464,7 @@ func (tc *GatewayTestCtx) ValidateDashboardRedirectRoutes(t *testing.T) {
 				// Labels
 				jq.Match(`.metadata.labels["%s"] == "%s"`, labels.PlatformPartOf, dashboardPartOf),
 			)),
-			WithCustomErrorMsg("Legacy gateway route %s should exist when current subdomain is %s", legacyGatewaySubdomain, currentSubdomain),
+			WithCustomErrorMsg("Legacy gateway route %s should exist when current subdomain is %s", gateway.LegacyGatewaySubdomain, currentSubdomain),
 		)
 	} else {
 		t.Logf("Current gateway subdomain is %s, legacy gateway redirect route should NOT be created", currentSubdomain)
@@ -487,8 +487,8 @@ func (tc *GatewayTestCtx) ValidateDashboardRedirectHTTP(t *testing.T) {
 	}
 	appNamespace := tc.AppsNamespace
 	routeNames := []string{dashboardRouteName}
-	if gatewaySubdomain != legacyGatewaySubdomain {
-		routeNames = append(routeNames, legacyGatewaySubdomain)
+	if gatewaySubdomain != gateway.LegacyGatewaySubdomain {
+		routeNames = append(routeNames, gateway.LegacyGatewaySubdomain)
 	}
 	expectedGatewayHostname := tc.getExpectedGatewayHostname(t)
 	httpClient := tc.createHTTPClient()
@@ -579,25 +579,25 @@ func (tc *GatewayTestCtx) ValidateDashboardRedirectAnnotationOptOut(t *testing.T
 		{resourceGVK: gvk.ConfigMap, nn: types.NamespacedName{Name: dashboardRedirectConfigName, Namespace: appNamespace}},
 		{resourceGVK: gvk.Route, nn: types.NamespacedName{Name: dashboardRouteName, Namespace: appNamespace}},
 	}
-	if gatewaySubdomain != legacyGatewaySubdomain {
+	if gatewaySubdomain != gateway.LegacyGatewaySubdomain {
 		redirectResources = append(redirectResources, redirectResource{
 			resourceGVK: gvk.Route,
-			nn:          types.NamespacedName{Name: legacyGatewaySubdomain, Namespace: appNamespace},
+			nn:          types.NamespacedName{Name: gateway.LegacyGatewaySubdomain, Namespace: appNamespace},
 		})
 	}
 
 	setAnnotation := func(disabled bool) {
-		mutation := testf.Transform(`del(.metadata.annotations["%s"])`, dashboardRedirectsAnnotation)
-		condition := jq.Match(`.metadata.annotations["%s"] == null`, dashboardRedirectsAnnotation)
+		mutation := testf.Transform(`del(.metadata.annotations["%s"])`, annotations.DashboardRedirects)
+		condition := jq.Match(`.metadata.annotations["%s"] == null`, annotations.DashboardRedirects)
 		if disabled {
 			mutation = testf.Transform(
 				`(.metadata.annotations //= {}) | .metadata.annotations["%s"] = "%s"`,
-				dashboardRedirectsAnnotation,
+				annotations.DashboardRedirects,
 				dashboardRedirectsDisabledValue,
 			)
 			condition = jq.Match(
 				`.metadata.annotations["%s"] == "%s"`,
-				dashboardRedirectsAnnotation,
+				annotations.DashboardRedirects,
 				dashboardRedirectsDisabledValue,
 			)
 		}

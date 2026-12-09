@@ -18,18 +18,18 @@ import (
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/components"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
 
 const (
-	moduleName                   = componentApi.DashboardComponentName
-	dashboardRedirectsAnnotation = "platform.opendatahub.io/dashboard-redirects"
-	dashboardRedirectsDisabled   = "disabled"
-	defaultGatewaySubdomain      = "rh-ai"
-	legacyGatewayRouteName       = "data-science-gateway"
+	moduleName                 = componentApi.DashboardComponentName
+	dashboardRedirectsDisabled = "disabled"
 	// crName must match dashboard-operator CRD CEL (default-dashboard); see odh-dashboard#8093.
 	crName = componentApi.DashboardInstanceName
 
@@ -174,28 +174,13 @@ func (h *handler) BuildModuleCR(
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil {
-		redirectState := operatorv1.Managed
-		if cfg.GatewayConfig.Status.Domain == "" ||
-			cfg.GatewayConfig.GetAnnotations()[dashboardRedirectsAnnotation] == dashboardRedirectsDisabled ||
-			os.Getenv("DISABLE_DASHBOARD_REDIRECTS") == "true" {
-			redirectState = operatorv1.Removed
-		}
-		legacyRedirects := map[string]any{
-			"managementState": string(redirectState),
-		}
-		legacyHostname, err := h.resolveLegacyRedirectHostname(ctx, cli, cfg, redirectState)
-		if err != nil {
-			return nil, fmt.Errorf("resolve legacy dashboard redirect hostname: %w", err)
-		}
-		if legacyHostname != "" {
-			legacyRedirects["legacyHostname"] = legacyHostname
-		}
-		spec["legacyRedirects"] = legacyRedirects
-
 		if cfg.GatewayConfig.Status.Domain != "" {
 			spec["gateway"] = map[string]any{
 				"domain": cfg.GatewayConfig.Status.Domain,
 			}
+		}
+		if redirects := h.legacyRedirectSpec(ctx, cli, cfg); redirects != nil {
+			spec["legacyRedirects"] = redirects
 		}
 	}
 
@@ -210,35 +195,61 @@ func (h *handler) BuildModuleCR(
 	return u, nil
 }
 
+func (h *handler) legacyRedirectSpec(ctx context.Context, cli client.Client, cfg *modules.ModuleCRConfig) map[string]any {
+	if cfg.Release.Name == cluster.XKS || cluster.GetClusterInfo().Type == cluster.ClusterTypeKubernetes {
+		return nil
+	}
+
+	gc := cfg.GatewayConfig
+	state := operatorv1.Managed
+	domain := strings.TrimSpace(gc.Status.Domain)
+	if domain == "" || gc.Spec.IngressMode == serviceApi.IngressModeLoadBalancer ||
+		gc.GetAnnotations()[annotations.DashboardRedirects] == dashboardRedirectsDisabled ||
+		os.Getenv("DISABLE_DASHBOARD_REDIRECTS") == "true" {
+		state = operatorv1.Removed
+	}
+
+	redirects := map[string]any{"managementState": string(state)}
+	subdomain := strings.TrimSpace(gc.Spec.Subdomain)
+	if subdomain == "" {
+		subdomain = gateway.DefaultGatewaySubdomain
+	}
+	if subdomain == gateway.LegacyGatewaySubdomain {
+		return redirects
+	}
+
+	hostname := h.resolveLegacyRedirectHostname(ctx, cli, cfg, domain)
+	if hostname != "" {
+		redirects["legacyHostname"] = hostname
+	} else if state == operatorv1.Managed {
+		logf.FromContext(ctx).V(1).Info("skipping legacy Dashboard redirect projection without a usable hostname", "domain", domain)
+		return nil
+	}
+	return redirects
+}
+
 func (h *handler) resolveLegacyRedirectHostname(
 	ctx context.Context,
 	cli client.Client,
 	cfg *modules.ModuleCRConfig,
-	redirectState operatorv1.ManagementState,
-) (string, error) {
-	gatewayConfig := cfg.GatewayConfig
-	currentSubdomain := strings.TrimSpace(gatewayConfig.Spec.Subdomain)
-	if currentSubdomain == "" {
-		currentSubdomain = defaultGatewaySubdomain
-	}
-	if currentSubdomain == legacyGatewayRouteName {
-		return "", nil
+	domain string,
+) string {
+	var derived string
+	if _, suffix, ok := strings.Cut(domain, "."); ok && suffix != "" {
+		derived = gateway.LegacyGatewaySubdomain + "." + suffix
 	}
 
 	if cli != nil {
+		log := logf.FromContext(ctx).V(1)
 		route := &routev1.Route{}
-		err := cli.Get(ctx, client.ObjectKey{Name: legacyGatewayRouteName, Namespace: cfg.ApplicationsNamespace}, route)
+		err := cli.Get(ctx, client.ObjectKey{Name: gateway.LegacyGatewaySubdomain, Namespace: cfg.ApplicationsNamespace}, route)
 		switch {
 		case err == nil && strings.TrimSpace(route.Spec.Host) != "":
 			// Preserve the deployed endpoint across Gateway domain changes. The
 			// dashboard-operator owns any later hostname migration and conflict checks.
-			return strings.TrimSpace(route.Spec.Host), nil
+			return strings.TrimSpace(route.Spec.Host)
 		case err != nil && !k8serr.IsNotFound(err) && !meta.IsNoMatchError(err):
-			if redirectState != operatorv1.Removed {
-				return "", fmt.Errorf("read legacy gateway Route: %w", err)
-			}
-			// Redirect cleanup does not depend on reading the optional Route. Keep
-			// the endpoint contract from the current Dashboard CR instead.
+			log.Info("could not read the optional legacy Gateway Route", "error", err.Error())
 		}
 
 		// Dashboard-owned cleanup removes the Route while redirects are disabled.
@@ -250,32 +261,21 @@ func (h *handler) resolveLegacyRedirectHostname(
 		if err == nil {
 			hostname, found, nestedErr := unstructured.NestedString(currentDashboard.Object, "spec", "legacyRedirects", "legacyHostname")
 			if nestedErr != nil {
-				return "", fmt.Errorf("read legacy hostname from Dashboard CR: %w", nestedErr)
+				log.Info("could not read the retained legacy hostname from the Dashboard CR", "error", nestedErr.Error())
 			}
-			if found && strings.TrimSpace(hostname) != "" {
-				return strings.TrimSpace(hostname), nil
+			if hostname = strings.TrimSpace(hostname); nestedErr == nil && found && hostname != "" {
+				if derived != "" && !strings.EqualFold(hostname, derived) {
+					log.Info("retaining the Dashboard legacy hostname despite a different Gateway domain",
+						"legacyHostname", hostname, "domain", domain)
+				}
+				return hostname
 			}
 		} else if !k8serr.IsNotFound(err) && !meta.IsNoMatchError(err) {
-			return "", fmt.Errorf("read Dashboard CR legacy hostname: %w", err)
+			log.Info("could not read the Dashboard CR for the retained legacy hostname", "error", err.Error())
 		}
 	}
 
-	hostname := strings.TrimSpace(gatewayConfig.Status.Domain)
-	_, suffix, ok := strings.Cut(hostname, ".")
-	if !ok || suffix == "" {
-		if hostname == "" {
-			return "", nil
-		}
-		if redirectState == operatorv1.Removed {
-			logf.FromContext(ctx).V(1).Info(
-				"skipping legacy Dashboard redirect hostname projection because the Gateway domain has no subdomain",
-				"domain", hostname,
-			)
-			return "", nil
-		}
-		return "", fmt.Errorf("gateway hostname %q must contain a subdomain", hostname)
-	}
-	return legacyGatewayRouteName + "." + suffix, nil
+	return derived
 }
 
 func dashboardModuleSpec(dashboard componentApi.DSCDashboard) map[string]any {

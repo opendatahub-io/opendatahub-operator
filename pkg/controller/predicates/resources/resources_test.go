@@ -21,6 +21,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/resources"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 	metadatalabels "github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	res "github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 
@@ -40,6 +41,8 @@ func TestGatewayConfigModuleInputsChanged(t *testing.T) {
 	}{
 		{"unchanged", func(*serviceApi.GatewayConfig) {}, false},
 		{"domain", func(c *serviceApi.GatewayConfig) { c.Status.Domain = "apps.example.com" }, true},
+		{"ingress mode", func(c *serviceApi.GatewayConfig) { c.Spec.IngressMode = serviceApi.IngressModeLoadBalancer }, true},
+		{"subdomain", func(c *serviceApi.GatewayConfig) { c.Spec.Subdomain = "custom" }, true},
 		{"add", func(c *serviceApi.GatewayConfig) {
 			c.Status.AdditionalIngresses = append(c.Status.AdditionalIngresses, serviceApi.AdditionalIngressStatus{Name: "beta"})
 		}, true},
@@ -49,7 +52,7 @@ func TestGatewayConfigModuleInputsChanged(t *testing.T) {
 		{"ingress name", func(c *serviceApi.GatewayConfig) { c.Status.AdditionalIngresses[0].Name = "renamed" }, true},
 		{"remove", func(c *serviceApi.GatewayConfig) { c.Status.AdditionalIngresses = nil }, true},
 		{"dashboard redirects annotation", func(c *serviceApi.GatewayConfig) {
-			c.Annotations = map[string]string{"platform.opendatahub.io/dashboard-redirects": "disabled"}
+			c.Annotations = map[string]string{annotations.DashboardRedirects: "disabled"}
 		}, true},
 		{"unrelated annotation", func(c *serviceApi.GatewayConfig) {
 			c.Annotations = map[string]string{"example.com/unrelated": "changed"}

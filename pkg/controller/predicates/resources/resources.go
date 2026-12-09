@@ -19,6 +19,7 @@ import (
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 	metadatalabels "github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 )
@@ -220,8 +221,10 @@ func GatewayConfigModuleInputsChanged() predicate.Predicate {
 			}
 
 			return oldGC.Status.Domain != newGC.Status.Domain ||
-				oldGC.GetAnnotations()["platform.opendatahub.io/dashboard-redirects"] !=
-					newGC.GetAnnotations()["platform.opendatahub.io/dashboard-redirects"] ||
+				oldGC.Spec.IngressMode != newGC.Spec.IngressMode ||
+				oldGC.Spec.Subdomain != newGC.Spec.Subdomain ||
+				oldGC.GetAnnotations()[annotations.DashboardRedirects] !=
+					newGC.GetAnnotations()[annotations.DashboardRedirects] ||
 				!slices.EqualFunc(oldGC.Status.AdditionalIngresses, newGC.Status.AdditionalIngresses,
 					func(a, b serviceApi.AdditionalIngressStatus) bool {
 						return a.Name == b.Name && a.Hostname == b.Hostname && a.GatewayRef == b.GatewayRef
