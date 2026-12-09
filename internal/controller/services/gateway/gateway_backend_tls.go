@@ -67,6 +67,9 @@ type backendTLSTarget struct {
 const backendTLSArtifactsKey = "gateway.backendTLSArtifacts"
 
 type backendTLSArtifacts struct {
+	// Preserve keeps deployed artifacts when no bundle could be assembled,
+	// overriding the generation-based default collector.
+	Preserve bool
 	Policies map[types.NamespacedName]struct{}
 	Bundles  map[types.NamespacedName]struct{}
 }
@@ -118,7 +121,7 @@ func backendTLSArtifactCollectable(
 	case gvk.BackendTLSPolicy.GroupKind():
 		_, desired := artifacts.Policies[key]
 
-		return !desired, true
+		return !artifacts.Preserve && !desired, true
 	case gvk.ConfigMap.GroupKind():
 		// Only the trust bundle ConfigMap belongs to this action.
 		if resource.GetName() != BackendTLSCABundleConfigMapName {
@@ -126,7 +129,7 @@ func backendTLSArtifactCollectable(
 		}
 		_, desired := artifacts.Bundles[key]
 
-		return !desired, true
+		return !artifacts.Preserve && !desired, true
 	default:
 		return false, false
 	}
@@ -180,6 +183,13 @@ func createBackendTLSPolicies(ctx context.Context, rr *odhtypes.ReconciliationRe
 		logf.FromContext(ctx).V(1).Info(
 			"no trust bundle available for backend TLS verification; skipping BackendTLSPolicy rendering",
 			"backends", len(backends))
+		// Preserve what is deployed: falling back to the generation-based
+		// collector would delete artifacts on a generation change and drop
+		// verified backends to the wildcard skip-verify rule.
+		recordBackendTLSArtifacts(rr)
+		artifacts, _ := backendTLSDesiredArtifacts(rr)
+		artifacts.Preserve = true
+		rr.Extensions[backendTLSArtifactsKey] = artifacts
 		return nil
 	}
 
@@ -451,7 +461,9 @@ func buildBackendTLSPolicies(
 
 	portNames := make(map[int32]string, len(service.Spec.Ports))
 	for _, port := range service.Spec.Ports {
-		portNames[port.Port] = port.Name
+		if port.Protocol == "" || port.Protocol == corev1.ProtocolTCP {
+			portNames[port.Port] = port.Name
+		}
 	}
 
 	var policies []client.Object

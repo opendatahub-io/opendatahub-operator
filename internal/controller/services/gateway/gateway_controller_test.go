@@ -121,6 +121,7 @@ func TestGatewayCRDWatchPredicate(t *testing.T) {
 		wantMatch bool
 	}{
 		{name: "cert-manager Certificate CRD", crdName: gvk.CertManagerCertificateCRDName, wantMatch: true},
+		{name: "BackendTLSPolicy CRD", crdName: gvk.BackendTLSPolicyCRDName, wantMatch: true},
 		{name: "unrelated CRD", crdName: "widgets.example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

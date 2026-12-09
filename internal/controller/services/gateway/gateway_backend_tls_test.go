@@ -431,7 +431,7 @@ func TestEnumerateBackendTLSTargets(t *testing.T) {
 		// Gateway API resolves an unset parentRef namespace to the route's
 		// own namespace: such a route in the applications namespace never
 		// attaches to the operator's gateway and must not pull a policy in.
-		implicit := gatewayRoute("implicit-ns-route", appsNamespace, defaultGateway, appsNamespace, "rhods-dashboard", 8443)
+		implicit := gatewayRoute("implicit-ns-route", appsNamespace, defaultGateway, appsNamespace, "implicit-dashboard", 8443)
 		implicit.Spec.ParentRefs[0].Namespace = nil
 		explicit := gatewayRoute("explicit-ns-route", appsNamespace, defaultGateway, appsNamespace, "rhods-dashboard", 8443)
 		cli := setupTestClient().WithObjects(implicit, explicit).Build()
@@ -439,6 +439,7 @@ func TestEnumerateBackendTLSTargets(t *testing.T) {
 		backends, err := enumerateBackendTLSTargets(ctx, cli, []string{defaultGateway})
 		g.Expect(err).NotTo(gomega.HaveOccurred())
 		g.Expect(backends).To(gomega.HaveLen(1))
+		g.Expect(backends[0].Name).To(gomega.Equal("rhods-dashboard"))
 	})
 
 	t.Run("deduplicates backends referenced by multiple routes and merges ports", func(t *testing.T) {
@@ -527,9 +528,13 @@ func TestCreateBackendTLSPolicies(t *testing.T) {
 		g.Expect(createBackendTLSPolicies(ctx, rr)).To(gomega.Succeed())
 		g.Expect(rr.Resources).To(gomega.BeEmpty())
 
-		_, recorded := backendTLSDesiredArtifacts(rr)
-		g.Expect(recorded).To(gomega.BeFalse(),
-			"an unusable bundle must preserve the deployed artifacts, not record an empty desired set")
+		artifacts, recorded := backendTLSDesiredArtifacts(rr)
+		g.Expect(recorded).To(gomega.BeTrue(),
+			"an unusable bundle must record a preservation state so deployed artifacts are not collected")
+		g.Expect(artifacts.Preserve).To(gomega.BeTrue(),
+			"an unusable bundle preserves the deployed artifacts")
+		g.Expect(artifacts.Policies).To(gomega.BeEmpty(),
+			"nothing is desired, only preserved")
 	})
 
 	t.Run("fails instead of deploying a reduced bundle when the platform CA Secret read fails", func(t *testing.T) {
@@ -769,11 +774,12 @@ func TestBackendTLSArtifactCollection(t *testing.T) {
 		}
 	})
 
-	t.Run("leaves the decision to the default rules when artifacts were preserved", func(t *testing.T) {
+	t.Run("preserves deployed artifacts when the bundle is unavailable", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		// The service CA ConfigMap carries no usable PEM block, so no bundle
-		// can be assembled: the action keeps what is deployed and records no
-		// desired set that would collect it.
+		// can be assembled: the action must keep what is deployed — even
+		// across a GatewayConfig generation change, which the default
+		// generation-based collector would treat as collectable.
 		setClusterType(t, cluster.ClusterTypeOpenShift)
 
 		route := gatewayRoute("callback-route", GetGatewayNamespace(), defaultGateway, GetGatewayNamespace(), "kube-auth-proxy", 8443)
@@ -792,17 +798,23 @@ func TestBackendTLSArtifactCollection(t *testing.T) {
 		g.Expect(rr.Resources).To(gomega.BeEmpty())
 
 		_, recorded := backendTLSDesiredArtifacts(rr)
-		g.Expect(recorded).To(gomega.BeFalse())
+		g.Expect(recorded).To(gomega.BeTrue(), "the empty-bundle path must record a preservation state")
 
-		obj := artifact(gvk.BackendTLSPolicy, GetGatewayNamespace(), "kube-auth-proxy")
-		obj.SetAnnotations(map[string]string{
-			"platform.opendatahub.io/version":             "0.0.0",
-			"platform.opendatahub.io/type":                string(cluster.OpenDataHub),
-			"platform.opendatahub.io/instance.uid":        "config",
-			"platform.opendatahub.io/instance.generation": "0",
-		})
-		collectable, err := gatewayResourceCollectable(rr, obj)
-		g.Expect(err).NotTo(gomega.HaveOccurred())
-		g.Expect(collectable).To(gomega.BeFalse(), "preserved artifacts keep the generation-based rules")
+		for _, obj := range []unstructured.Unstructured{
+			artifact(gvk.BackendTLSPolicy, GetGatewayNamespace(), "kube-auth-proxy"),
+			artifact(gvk.ConfigMap, GetGatewayNamespace(), BackendTLSCABundleConfigMapName),
+		} {
+			// Generation annotations deliberately stale: preservation must not
+			// depend on them.
+			obj.SetAnnotations(map[string]string{
+				"platform.opendatahub.io/version":             "0.0.0",
+				"platform.opendatahub.io/type":                string(cluster.OpenDataHub),
+				"platform.opendatahub.io/instance.uid":        "config",
+				"platform.opendatahub.io/instance.generation": "0",
+			})
+			collectable, err := gatewayResourceCollectable(rr, obj)
+			g.Expect(err).NotTo(gomega.HaveOccurred())
+			g.Expect(collectable).To(gomega.BeFalse(), "deployed artifacts survive an unavailable bundle")
+		}
 	})
 }
