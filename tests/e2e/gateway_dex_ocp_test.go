@@ -547,6 +547,24 @@ func (tc *GatewayTestCtx) configureGatewayConfigForDefaultOIDC(t *testing.T) {
 	}).Should(Succeed())
 }
 
+// expectDeploymentRolloutComplete asserts the Deployment has observed its
+// current generation with all desired replicas updated, ready, and no old
+// replicas remaining — the template change has fully reached the pods.
+func expectDeploymentRolloutComplete(g Gomega, deployment *appsv1.Deployment) {
+	g.Expect(deployment.Status.ObservedGeneration).To(BeNumerically(">=", deployment.Generation),
+		"deployment must observe its current generation")
+	desired := int32(2)
+	if deployment.Spec.Replicas != nil {
+		desired = *deployment.Spec.Replicas
+	}
+	g.Expect(deployment.Status.UpdatedReplicas).To(Equal(desired),
+		"all replicas must run the current template")
+	g.Expect(deployment.Status.ReadyReplicas).To(Equal(desired),
+		"all current replicas must be ready")
+	g.Expect(deployment.Status.Replicas).To(Equal(desired),
+		"no old replicas may remain")
+}
+
 // ValidateDefaultGatewayOIDCClientSecretRotation pins at cluster level that
 // the client secret in effect always reflects spec.oidc.clientSecretRef. The
 // unit and envtest suites cover value propagation (gateway_support_test.go,
@@ -579,21 +597,29 @@ func (tc *GatewayTestCtx) ValidateDefaultGatewayOIDCClientSecretRotation(t *test
 	// Baseline: the default gateway carries the Dex client identity before
 	// the rotation starts.
 	creds := &corev1.Secret{}
+	var beforeClient, beforeCookie, beforeHash string
 	g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
 			Name: kubeAuthProxyCredsName, Namespace: tc.gatewayNamespace(),
 		}, creds)).To(Succeed())
 		g.Expect(string(creds.Data[gateway.EnvClientID])).To(Equal(ocpDexDefaultClientID))
-	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
-		"default gateway should use the default Dex client")
 
-	beforeClient, err := tc.fetchClientSecretValue(ctx, kubeAuthProxyCredsName)
-	require.NoError(t, err, "baseline client secret fingerprint")
-	beforeCookie, err := tc.fetchCookieSecretValue(ctx, kubeAuthProxyCredsName)
-	require.NoError(t, err, "baseline cookie secret fingerprint")
-	beforeHash, err := tc.fetchAuthProxySecretHash(ctx, kubeAuthProxyName)
-	require.NoError(t, err, "baseline rollout hash")
-	require.NotEmpty(t, beforeHash, "auth proxy should carry a rollout hash before rotation")
+		deployment := &appsv1.Deployment{}
+		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
+			Name: kubeAuthProxyName, Namespace: tc.gatewayNamespace(),
+		}, deployment)).To(Succeed())
+		expectDeploymentRolloutComplete(g, deployment)
+
+		var err error
+		beforeClient, err = tc.fetchClientSecretValue(ctx, kubeAuthProxyCredsName)
+		g.Expect(err).NotTo(HaveOccurred())
+		beforeCookie, err = tc.fetchCookieSecretValue(ctx, kubeAuthProxyCredsName)
+		g.Expect(err).NotTo(HaveOccurred())
+		beforeHash, err = tc.fetchAuthProxySecretHash(ctx, kubeAuthProxyName)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(beforeHash).NotTo(BeEmpty(), "auth proxy should carry a rollout hash before rotation")
+	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
+		"default gateway must settle on the Dex identity before the rotation baseline is captured")
 
 	// Rotate the administrator-managed credential in place. The watch on the
 	// referenced Secret (IsGatewayReferencedSecret) must trigger the
@@ -644,8 +670,14 @@ func (tc *GatewayTestCtx) ValidateDefaultGatewayOIDCClientSecretRotation(t *test
 		current, err := tc.fetchAuthProxySecretHash(ctx, kubeAuthProxyName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(authFingerprintEquals(current, beforeHash)).To(BeFalse())
+
+		deployment := &appsv1.Deployment{}
+		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
+			Name: kubeAuthProxyName, Namespace: tc.gatewayNamespace(),
+		}, deployment)).To(Succeed())
+		expectDeploymentRolloutComplete(g, deployment)
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(Succeed(),
-		"auth proxy rollout hash must change after the client secret rotation")
+		"auth proxy rollout must complete after the client secret rotation")
 	tc.requireOIDCProxyPodsSettled(t, kubeAuthProxyName)
 }
 
