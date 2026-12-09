@@ -1406,13 +1406,13 @@ func (tc *GatewayTestCtx) ValidateAdditionalIngressCredentialRotationRecovery(t 
 		if err != nil {
 			return false, err
 		}
-		return cookieFingerprintEquals(current, originalSecret), nil
+		return authFingerprintEquals(current, originalSecret), nil
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(BeFalse(),
 		"alpha's cookie secret must rotate after its credentials Secret is deleted")
 	for credsName, expected := range siblingCookies {
 		value, fetchErr := tc.fetchCookieSecretValue(ctx, credsName)
 		require.NoError(t, fetchErr, "credentials secret %s should exist", credsName)
-		require.True(t, cookieFingerprintEquals(expected, value),
+		require.True(t, authFingerprintEquals(expected, value),
 			"cookie secret of %s must be preserved by alpha's rotation", credsName)
 	}
 
