@@ -460,7 +460,7 @@ func TestAuthenticationCleanupPreservesLegacyDashboardRedirectsDuringOwnershipHa
 			obj.SetName(name)
 			obj.SetNamespace(cluster.GetApplicationNamespace())
 			obj.SetAnnotations(map[string]string{"platform.opendatahub.io/instance.generation": "old"})
-			g.Expect(gatewayAuthResourceCollectable(rr, obj)).To(BeFalse(), "%s %s must survive the ownership handoff", kind.Kind, name)
+			g.Expect(gatewayResourceCollectable(rr, obj)).To(BeFalse(), "%s %s must survive the ownership handoff", kind.Kind, name)
 		}
 	}
 
@@ -469,14 +469,14 @@ func TestAuthenticationCleanupPreservesLegacyDashboardRedirectsDuringOwnershipHa
 	gatewayRoute.SetName(LegacyGatewaySubdomain)
 	gatewayRoute.SetNamespace(GetGatewayNamespace())
 	gatewayRoute.SetAnnotations(map[string]string{"platform.opendatahub.io/instance.generation": "old"})
-	g.Expect(gatewayAuthResourceCollectable(rr, gatewayRoute)).To(BeTrue(), "the Gateway Route must use normal garbage collection")
+	g.Expect(gatewayResourceCollectable(rr, gatewayRoute)).To(BeTrue(), "the Gateway Route must use normal garbage collection")
 
 	otherNamespaceDeployment := unstructured.Unstructured{}
 	otherNamespaceDeployment.SetGroupVersionKind(gvk.Deployment)
 	otherNamespaceDeployment.SetName(legacyDashboardRedirectName)
 	otherNamespaceDeployment.SetNamespace("other-namespace")
 	otherNamespaceDeployment.SetAnnotations(map[string]string{"platform.opendatahub.io/instance.generation": "old"})
-	g.Expect(gatewayAuthResourceCollectable(rr, otherNamespaceDeployment)).To(BeTrue(), "same-named resources outside the applications namespace must use normal garbage collection")
+	g.Expect(gatewayResourceCollectable(rr, otherNamespaceDeployment)).To(BeTrue(), "same-named resources outside the applications namespace must use normal garbage collection")
 
 	for kind, name := range map[schema.GroupVersionKind]string{
 		gvk.NetworkPolicy: "dashboard-redirect",
@@ -487,7 +487,7 @@ func TestAuthenticationCleanupPreservesLegacyDashboardRedirectsDuringOwnershipHa
 		obj.SetGroupVersionKind(kind)
 		obj.SetName(name)
 		obj.SetAnnotations(map[string]string{"platform.opendatahub.io/instance.generation": "old"})
-		g.Expect(gatewayAuthResourceCollectable(rr, obj)).To(BeTrue(), "%s %s must use normal garbage collection", kind.Kind, name)
+		g.Expect(gatewayResourceCollectable(rr, obj)).To(BeTrue(), "%s %s must use normal garbage collection", kind.Kind, name)
 	}
 }
 
