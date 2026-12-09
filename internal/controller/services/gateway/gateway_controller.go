@@ -47,11 +47,17 @@ import (
 	odhtypes "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 )
 
-// gatewayCRDWatchPredicate matches the cert-manager Certificate CRD, which gates
-// certificate handling and retries a previously blocked XKS reconcile when
-// cert-manager is installed after the operator.
+// gatewayCRDWatchPredicate matches CRD events that must re-trigger a GatewayConfig reconcile:
+//
+//   - the cert-manager Certificate CRD, which gates certificate handling and retries a
+//     previously blocked XKS reconcile when cert-manager is installed after the operator;
+//   - the BackendTLSPolicy CRD, which gates backend TLS rendering — including a version
+//     upgrade that starts serving v1 (e.g. Gateway API v1alpha3-only to v1).
 func gatewayCRDWatchPredicate() predicate.Predicate {
-	return resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName)
+	return predicate.Or(
+		resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
+		resources.CreatedOrUpdatedOrDeletedNamed(gvk.BackendTLSPolicyCRDName),
+	)
 }
 
 // Only changes to the cluster authentication type alter whether the proxy is desired.

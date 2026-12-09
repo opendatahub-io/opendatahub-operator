@@ -2766,13 +2766,12 @@ func RunBackendTLSPolicyTest(t *testing.T, setup TestSetup) {
 
 	// The service-wide policy from the first render (before the Service with
 	// its port list existed) is replaced by the port-scoped one.
-	g.Eventually(func() bool {
-		err := setup.TC.K8sClient.Get(setup.TC.Ctx, types.NamespacedName{
+	waitForGatewayResourcesRemoved(t, setup.TC, &gwapiv1.BackendTLSPolicy{
+		ObjectMeta: metav1.ObjectMeta{
 			Name:      gateway.KubeAuthProxyName,
 			Namespace: gateway.GetGatewayNamespace(),
-		}, &gwapiv1.BackendTLSPolicy{})
-		return k8serr.IsNotFound(err)
-	}, TestTimeout, TestInterval).Should(BeTrue(), "service-wide policy must be replaced by the port-scoped policy")
+		},
+	})
 }
 
 // RunGatewayConfigStatusDomainTest validates that GatewayConfig status domain is set to the expected FQDN.
