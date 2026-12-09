@@ -131,6 +131,17 @@ func authSecretDigest(value []byte) string {
 	return "sha256:" + hex.EncodeToString(digest[:])
 }
 
+// credsKeyFingerprint returns the SHA-256 fingerprint of the given key of a
+// credentials secret object. Missing or empty values are errors so callers
+// cannot fingerprint an absent credential.
+func credsKeyFingerprint(secret *corev1.Secret, key string) (string, error) {
+	value, ok := secret.Data[key]
+	if !ok || len(value) == 0 {
+		return "", fmt.Errorf("credentials secret %s has no %s", secret.Name, key)
+	}
+	return authSecretDigest(value), nil
+}
+
 // fetchClientSecretValue returns a SHA-256 fingerprint of the
 // OAUTH2_PROXY_CLIENT_SECRET of the named credentials Secret in the gateway
 // namespace. Fingerprints preserve equality semantics (distinct secrets yield
@@ -140,11 +151,7 @@ func (tc *GatewayTestCtx) fetchClientSecretValue(ctx context.Context, credsName 
 	if err := tc.Client().Get(ctx, types.NamespacedName{Name: credsName, Namespace: tc.gatewayNamespace()}, secret); err != nil {
 		return "", err
 	}
-	value, ok := secret.Data["OAUTH2_PROXY_CLIENT_SECRET"]
-	if !ok || len(value) == 0 {
-		return "", fmt.Errorf("credentials secret %s has no OAUTH2_PROXY_CLIENT_SECRET", credsName)
-	}
-	return authSecretDigest(value), nil
+	return credsKeyFingerprint(secret, gateway.EnvClientSecret)
 }
 
 // fetchCookieSecretValue returns a SHA-256 fingerprint of the
@@ -171,16 +178,15 @@ func authFingerprintEquals(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// fetchAuthProxySecretHash returns the named kube-auth-proxy Deployment's
-// pod-template rollout hash. The operator folds the current client ID,
-// client secret and cookie secret into this annotation, so a credentials
-// rotation must change it (and roll the pods).
-func (tc *GatewayTestCtx) fetchAuthProxySecretHash(ctx context.Context, proxyName string) (string, error) {
-	deployment := &appsv1.Deployment{}
-	if err := tc.Client().Get(ctx, types.NamespacedName{Name: proxyName, Namespace: tc.gatewayNamespace()}, deployment); err != nil {
-		return "", err
+// deploymentSecretHash returns the pod-template rollout hash of the given
+// Deployment object. A missing or empty annotation is an error so a cleared
+// hash cannot satisfy a change check.
+func deploymentSecretHash(deployment *appsv1.Deployment) (string, error) {
+	hash, ok := deployment.Spec.Template.Annotations[SecretHashAnnotation]
+	if !ok || hash == "" {
+		return "", fmt.Errorf("deployment %s/%s has no %s annotation", deployment.Namespace, deployment.Name, SecretHashAnnotation)
 	}
-	return deployment.Spec.Template.Annotations[SecretHashAnnotation], nil
+	return hash, nil
 }
 
 // authProxyDeploymentAvailable reports whether the named kube-auth-proxy
