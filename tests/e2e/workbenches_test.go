@@ -431,17 +431,17 @@ func (tc *WorkbenchesTestCtx) ValidateWorkbenchesV2DefaultRemoved(t *testing.T) 
 		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
 		WithCondition(
 			And(
-				jq.Match(`.status.conditions[] | select(.type == "WorkbenchesV2Ready") | .status == "False"`),
-				jq.Match(`.status.conditions[] | select(.type == "WorkbenchesV2Ready") | .reason == "%s"`, status.RemovedReason),
-				jq.Match(`.status.components.workbenchesV2.managementState == "Removed"`),
+				jq.Match(`.status.conditions[] | select(.type == "WorkspacesReady") | .status == "False"`),
+				jq.Match(`.status.conditions[] | select(.type == "WorkspacesReady") | .reason == "%s"`, status.RemovedReason),
+				jq.Match(`.status.components.workspaces.managementState == "Removed"`),
 			),
 		),
-		WithCustomErrorMsg("DSC WorkbenchesV2Ready should be False/Removed when workbenchesV2 is Removed"),
+		WithCustomErrorMsg("DSC WorkspacesReady should be False/Removed when workbenchesV2 is Removed"),
 	)
 }
 
 // ValidateWorkbenchesV2ParentDisabled checks that disabling the parent Workbenches
-// module forces WorkbenchesV2 to Removed on the DSC, even when the submodule was Managed.
+// component preserves the independent Workspaces lifecycle.
 func (tc *WorkbenchesTestCtx) ValidateWorkbenchesV2ParentDisabled(t *testing.T) {
 	t.Helper()
 
@@ -468,8 +468,8 @@ func (tc *WorkbenchesTestCtx) ValidateWorkbenchesV2ParentDisabled(t *testing.T) 
 
 	tc.EventuallyResourcePatched(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
-		WithMutateFunc(testf.Transform(`.spec.components.workbenches.workbenchesV2.managementState = "Managed"`)),
-		WithCondition(jq.Match(`.spec.components.workbenches.workbenchesV2.managementState == "Managed"`)),
+		WithMutateFunc(testf.Transform(`.spec.components.workspaces.managementState = "Managed"`)),
+		WithCondition(jq.Match(`.spec.components.workspaces.managementState == "Managed"`)),
 	)
 
 	tc.EnsureResourceExists(
@@ -482,8 +482,8 @@ func (tc *WorkbenchesTestCtx) ValidateWorkbenchesV2ParentDisabled(t *testing.T) 
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
-		WithCondition(jq.Match(`.status.components.workbenchesV2.managementState == "Managed"`)),
-		WithCustomErrorMsg("DSC status.components.workbenchesV2 should be Managed before parent is disabled"),
+		WithCondition(jq.Match(`.status.components.workspaces.managementState == "Managed"`)),
+		WithCustomErrorMsg("DSC status.components.workspaces should be Managed before parent is disabled"),
 	)
 
 	tc.EventuallyResourcePatched(
@@ -492,18 +492,15 @@ func (tc *WorkbenchesTestCtx) ValidateWorkbenchesV2ParentDisabled(t *testing.T) 
 		WithCondition(jq.Match(`.spec.components.workbenches.managementState == "Removed"`)),
 	)
 
-	// Cleanup must complete before ComputeModulesStatus updates submodule conditions.
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
-		WithCondition(
-			And(
-				jq.Match(`.status.conditions[] | select(.type == "WorkbenchesV2Ready") | .status == "False"`),
-				jq.Match(`.status.conditions[] | select(.type == "WorkbenchesV2Ready") | .reason == "%s"`, status.RemovedReason),
-				jq.Match(`.status.components.workbenchesV2.managementState == "Removed"`),
-			),
-		),
-		WithCustomErrorMsg("WorkbenchesV2Ready should show Removed when parent workbenches is disabled"),
+		WithCondition(jq.Match(`.status.components.workspaces.managementState == "Managed"`)),
+	)
+	tc.EventuallyResourcePatched(
+		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
+		WithMutateFunc(testf.Transform(`.spec.components.workspaces.managementState = "Removed"`)),
+		WithCondition(jq.Match(`.spec.components.workspaces.managementState == "Removed"`)),
 	)
 }
 

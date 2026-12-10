@@ -870,17 +870,17 @@ spec:
                         x-kubernetes-validations:
                         - message: WorkbenchNamespace is immutable
                           rule: self == oldSelf
-                      workbenchesV2:
-                        description: WorkbenchesV2 controls the workbenches-v2 sub-component.
-                        properties:
-                          managementState:
-                            default: Removed
-                            enum:
-                            - Managed
-                            - Removed
-                            pattern: ^(Managed|Unmanaged|Force|Removed)$
-                            type: string
-                        type: object
+                    type: object
+                  workspaces:
+                    description: Workspaces component configuration.
+                    properties:
+                      managementState:
+                        default: Removed
+                        enum:
+                        - Managed
+                        - Removed
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
+                        type: string
                     type: object
                 type: object
             type: object
@@ -1609,8 +1609,8 @@ spec:
                       workbenchNamespace:
                         type: string
                     type: object
-                  workbenchesV2:
-                    description: WorkbenchesV2 submodule status (submodule of Workbenches).
+                  workspaces:
+                    description: Workspaces component status.
                     properties:
                       managementState:
                         description: |-
@@ -2592,17 +2592,17 @@ spec:
                         x-kubernetes-validations:
                         - message: WorkbenchNamespace is immutable
                           rule: self == oldSelf
-                      workbenchesV2:
-                        description: WorkbenchesV2 controls the workbenches-v2 sub-component.
-                        properties:
-                          managementState:
-                            default: Removed
-                            enum:
-                            - Managed
-                            - Removed
-                            pattern: ^(Managed|Unmanaged|Force|Removed)$
-                            type: string
-                        type: object
+                    type: object
+                  workspaces:
+                    description: Workspaces component configuration.
+                    properties:
+                      managementState:
+                        default: Removed
+                        enum:
+                        - Managed
+                        - Removed
+                        pattern: ^(Managed|Unmanaged|Force|Removed)$
+                        type: string
                     type: object
                 type: object
             type: object
@@ -3254,8 +3254,8 @@ spec:
                       workbenchNamespace:
                         type: string
                     type: object
-                  workbenchesV2:
-                    description: WorkbenchesV2 submodule status (submodule of Workbenches).
+                  workspaces:
+                    description: Workspaces component status.
                     properties:
                       managementState:
                         description: |-

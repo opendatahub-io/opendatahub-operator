@@ -38,15 +38,15 @@ type WorkbenchesCommonStatus struct {
 	WorkbenchNamespace            string `json:"workbenchNamespace,omitempty"`
 }
 
-// WorkbenchesV2Spec configures the workbenches-v2 sub-component lifecycle.
-type WorkbenchesV2Spec struct {
+// WorkspacesSpec configures the Workspaces component lifecycle.
+type WorkspacesSpec struct {
 	// +kubebuilder:validation:Enum=Managed;Removed
 	// +kubebuilder:default=Removed
 	ManagementState operatorv1.ManagementState `json:"managementState,omitempty"`
 }
 
-// DSCWorkbenchesV2Status contains the observed state of the WorkbenchesV2 submodule.
-type DSCWorkbenchesV2Status struct {
+// DSCWorkspacesStatus contains the observed state of the Workspaces component.
+type DSCWorkspacesStatus struct {
 	common.ManagementSpec `json:",inline"`
 }
 

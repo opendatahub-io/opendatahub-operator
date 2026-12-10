@@ -51,7 +51,8 @@ func populatedV2DSC() *DataScienceCluster {
 		},
 	}
 	src.Spec.Components.Dashboard.ManagementState = operatorv1.Managed
-	src.Spec.Components.Workbenches.ManagementState = operatorv1.Managed
+	src.Spec.Components.Workbenches.ManagementState = operatorv1.Removed
+	src.Spec.Components.Workspaces.ManagementState = operatorv1.Managed
 	src.Spec.Components.AIPipelines.ManagementState = operatorv1.Managed
 	src.Spec.Components.Kserve.ManagementState = operatorv1.Managed
 	src.Spec.Components.Kueue.ManagementState = operatorv1.Managed
@@ -74,7 +75,7 @@ func populatedV2DSC() *DataScienceCluster {
 		Type: "MaaSConsumerPortalAvailable", Status: metav1.ConditionTrue, Reason: "Available",
 	})
 	src.Status.Components.Workbenches.ManagementState = operatorv1.Managed
-	src.Status.Components.WorkbenchesV2.ManagementState = operatorv1.Managed
+	src.Status.Components.Workspaces.ManagementState = operatorv1.Managed
 	src.Status.Components.AIPipelines.ManagementState = operatorv1.Managed
 	src.Status.Components.Kserve.ManagementState = operatorv1.Managed
 	src.Status.Components.Kueue.ManagementState = operatorv1.Managed

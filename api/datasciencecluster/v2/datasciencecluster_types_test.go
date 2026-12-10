@@ -30,6 +30,7 @@ var expectedDSCComponentNames = []string{
 	"trainingoperator",
 	"trustyai",
 	"workbenches",
+	"workspaces",
 }
 
 func TestComponentsComponentNames(t *testing.T) {
