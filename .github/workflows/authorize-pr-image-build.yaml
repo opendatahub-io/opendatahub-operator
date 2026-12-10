@@ -1,0 +1,77 @@
+# Pwn-request gate for PR image-build workflows; must run before any checkout
+# or secret use. Local reusable workflows resolve from the trusted base branch
+# under pull_request_target, preserving the trust boundary.
+name: Check PR image build authorization
+
+on:
+  workflow_call:
+    outputs:
+      authorized:
+        description: "Whether the PR event is authorized to build and push PR images ('true' or 'false')"
+        value: ${{ jobs.authorize.outputs.authorized }}
+
+permissions: {}
+
+jobs:
+  authorize:
+    name: Check authorization
+    runs-on: ubuntu-latest
+    outputs:
+      authorized: ${{ steps.authorization.outputs.authorized }}
+    steps:
+      - name: Verify caller event
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request_target" ]]; then
+            echo "::error::This authorization workflow only accepts 'pull_request_target' callers (got '$EVENT_NAME'). It relies on the pull_request event payload (head repo, sender, label) and must never be reused for other triggers."
+            exit 1
+          fi
+
+      - name: Check authorization
+        id: authorization
+        env:
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          EVENT_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
+        run: |
+          TRUSTED_BOTS=("odh-release-bot[bot]" "jira-autofix[bot]" "dependabot[bot]")
+
+          not_authorized() {
+            echo "authorized=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$1"
+            exit 0
+          }
+
+          if [[ "$HEAD_REPO" == "$REPOSITORY" ]]; then
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            echo "Head branch lives in $REPOSITORY (write access required to push) — building automatically"
+            exit 0
+          fi
+
+          for bot in "${TRUSTED_BOTS[@]}"; do
+            if [[ "$AUTHOR_LOGIN" == "$bot" ]]; then
+              echo "authorized=true" >> "$GITHUB_OUTPUT"
+              echo "Trusted bot ($AUTHOR_LOGIN) — building automatically"
+              exit 0
+            fi
+          done
+
+          # Fork PRs: match the 'labeled' event (never pull_request.labels, which
+          # persist across pushes) so authorization covers only the reviewed head.
+          # 'run-pr-image-build' is not requestable via Prow /label and requires
+          # Triage access (same trust boundary as 'run-xks-e2e').
+          if [[ "$EVENT_ACTION" == "labeled" && "$LABEL_NAME" == "run-pr-image-build" ]]; then
+            if [[ "$SENDER_TYPE" != "User" ]]; then
+              echo "::error::The 'run-pr-image-build' label was applied by a bot or an unexpected sender type ('$SENDER_TYPE'); that does not authorize builds, because anyone can ask a bot to apply a label. The label must be applied by a user account with permission to apply labels (e.g. from the GitHub UI)."
+              exit 1
+            fi
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            echo "Authorized by the '$LABEL_NAME' label — building PR images"
+            exit 0
+          fi
+
+          not_authorized "PR images not built: this is a fork PR and the 'run-pr-image-build' label has not been added for the current head. Someone with permission to apply labels (e.g. a repository writer) can add it after reviewing the head; it must be re-added after each push. The images are an optional convenience, so this does not fail CI."
