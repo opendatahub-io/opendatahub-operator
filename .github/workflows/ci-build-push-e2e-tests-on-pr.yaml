@@ -1,11 +1,7 @@
 name: Build and push E2E Test Image On PR
 on:
   pull_request_target:
-    # Keep push/reopen events for same-repo branches (pushing to them requires
-    # write access). Fork PRs only build when the 'run-pr-image-build' label is
-    # added by a user account for the current head; the label authorizes
-    # exactly the head it was added on, so it must be re-added after every
-    # push. Labels applied by bots never authorize a build.
+    # Push/reopen for same-repo PRs, 'labeled' for fork PRs (gated by authorize-pr-image-build.yaml).
     types: [ opened, synchronize, reopened, labeled ]
     branches:
       - main
@@ -24,76 +20,9 @@ env:
 jobs:
   authorize:
     name: Check authorization
-    # Entry point of the workflow: label filtering lives here so unrelated
-    # label events do not trigger builds. Image builds are an optional
-    # convenience: a PR that is simply not opted in never fails CI — this job
-    # succeeds with authorized=false and the rest of the run skips. A label
-    # that was applied but cannot authorize still fails, so whoever applied
-    # it sees why.
     if: (github.event.action != 'labeled' || github.event.label.name == 'run-pr-image-build')
-    outputs:
-      authorized: ${{ steps.authorization.outputs.authorized }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check authorization
-        # Must run before any checkout or secret use in the build job. Fork PRs
-        # are only authorized by the 'run-pr-image-build' label applied to the
-        # current head; the PR's label set is never consulted for
-        # authorization because labels persist across pushes.
-        id: authorization
-        env:
-          REPOSITORY: ${{ github.repository }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
-          EVENT_ACTION: ${{ github.event.action }}
-          LABEL_NAME: ${{ github.event.label.name }}
-          SENDER_TYPE: ${{ github.event.sender.type }}
-        run: |
-          TRUSTED_BOTS=("odh-release-bot[bot]" "jira-autofix[bot]" "dependabot[bot]")
-
-          not_authorized() {
-            # Optional convenience builds never fail CI when a PR is simply not
-            # opted in: record the decision (the rest of the run skips) and
-            # surface the reason as a notice instead of an error.
-            echo "authorized=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$1"
-            exit 0
-          }
-
-          # 1) Same-repository head branch: pushing to it requires write access,
-          #    so every commit in the merge tree was pushed by a trusted writer.
-          if [[ "$HEAD_REPO" == "$REPOSITORY" ]]; then
-            echo "authorized=true" >> "$GITHUB_OUTPUT"
-            echo "Head branch lives in $REPOSITORY (write access required to push) — building automatically"
-            exit 0
-          fi
-
-          # 2) Vetted automation accounts.
-          for bot in "${TRUSTED_BOTS[@]}"; do
-            if [[ "$AUTHOR_LOGIN" == "$bot" ]]; then
-              echo "authorized=true" >> "$GITHUB_OUTPUT"
-              echo "Trusted bot ($AUTHOR_LOGIN) — building automatically"
-              exit 0
-            fi
-          done
-
-          # 3) Fork PRs: the 'run-pr-image-build' label authorizes the head it
-          #    was added on when applied by a user account. The label is not
-          #    requestable through Prow's /label command; applying it requires
-          #    at least Triage access — the same approval boundary the e2e
-          #    workflows accept for 'run-xks-e2e'. Bot-applied labels never
-          #    authorize (anyone can ask a bot to apply a label).
-          if [[ "$EVENT_ACTION" == "labeled" && "$LABEL_NAME" == "run-pr-image-build" ]]; then
-            if [[ "$SENDER_TYPE" != "User" ]]; then
-              echo "::error::The 'run-pr-image-build' label was applied by a bot or an unexpected sender type ('$SENDER_TYPE'); that does not authorize builds, because anyone can ask a bot to apply a label. The label must be applied by a user account with permission to apply labels (e.g. from the GitHub UI)."
-              exit 1
-            fi
-            echo "authorized=true" >> "$GITHUB_OUTPUT"
-            echo "Authorized by the '$LABEL_NAME' label — building PR images"
-            exit 0
-          fi
-
-          not_authorized "PR images not built: this is a fork PR and the 'run-pr-image-build' label has not been added for the current head. Someone with permission to apply labels (e.g. a repository writer) can add it after reviewing the head; it must be re-added after each push. The images are an optional convenience, so this does not fail CI."
+    permissions: {}
+    uses: ./.github/workflows/authorize-pr-image-build.yaml
 
   get-merge-commit:
     name: Get merge commit
