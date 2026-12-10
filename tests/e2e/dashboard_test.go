@@ -1,7 +1,9 @@
 package e2e_test
 
 import (
-	"slices"
+	"bytes"
+	"flag"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -15,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -145,6 +146,9 @@ func dashboardSecretGrantTestSuite(t *testing.T) {
 	tc, err := NewModuleTestCtx(t, dashboardModule.NewHandler())
 	require.NoError(t, err)
 	tc.SkipIfXKSCluster(t)
+	if !bundledDashboardChartHasScopedSecretGrants(t, tc.TestContext) {
+		t.Skip("The bundled Dashboard chart has no scoped operator Secret grant template")
+	}
 
 	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
 	dsc := tc.EnsureResourceExists(dscRef)
@@ -180,16 +184,11 @@ func dashboardSecretGrantTestSuite(t *testing.T) {
 	t.Cleanup(func() { setStates(workbenches, dashboard) })
 	setStates(string(operatorv1.Managed), string(operatorv1.Managed))
 
-	// Other suites can leave Dashboard disabled. Wait for the newly enabled
-	// operator and distinguish an older bundled chart from missing grants.
-	roleObject := tc.EnsureResourceExists(WithMinimalObject(gvk.ClusterRole, types.NamespacedName{Name: "dashboard-operator-role"}))
-	operatorRole := &rbacv1.ClusterRole{}
-	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(roleObject.Object, operatorRole))
-	for _, rule := range operatorRole.Rules {
-		if slices.Contains(rule.APIGroups, "") && slices.Contains(rule.Resources, "secrets") {
-			t.Skip("The installed Dashboard chart still grants cluster-wide Secret access")
-		}
-	}
+	// A pre-upgrade ClusterRole can still exist while the scoped chart reconciles.
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.ClusterRole, types.NamespacedName{Name: "dashboard-operator-role"}),
+		WithCondition(jq.Match(`all(.rules[]; ((.apiGroups // []) | any(. == "" or . == "*") | not) or ((.resources // []) | any(. == "secrets" or . == "*") | not))`)),
+	)
 
 	grant := types.NamespacedName{Namespace: target, Name: "dashboard-operator-notebooks-secret-role"}
 	roleRef := WithMinimalObject(gvk.Role, grant)
@@ -208,6 +207,37 @@ func dashboardSecretGrantTestSuite(t *testing.T) {
 	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == null`)))
 	tc.EnsureResourceGone(bindingRef)
 	tc.EnsureResourceGone(roleRef)
+}
+
+// Inspect the chart in the platform operator image before modifying the DSC.
+func bundledDashboardChartHasScopedSecretGrants(t *testing.T, tc *TestContext) bool {
+	t.Helper()
+
+	clusterCLI, err := exec.LookPath("oc")
+	if err != nil {
+		clusterCLI, err = exec.LookPath("kubectl")
+	}
+	require.NoError(t, err, "inspect the bundled Dashboard chart with oc or kubectl")
+	args := []string{"-n", tc.OperatorNamespace}
+	if kubeconfig := flag.Lookup("kubeconfig"); kubeconfig != nil && kubeconfig.Value.String() != "" {
+		args = append(args, "--kubeconfig", kubeconfig.Value.String())
+	}
+	deployment := "deployment/" + getControllerDeploymentNameByPlatform(tc.FetchPlatformRelease())
+	args = append(args, "exec", deployment, "--", "sh", "-ec", `
+chart="${DEFAULT_CHARTS_PATH:-/opt/charts}/dashboard-operator"
+test -r "$chart/Chart.yaml"
+if test -f "$chart/templates/operator-secret-rbac.yaml"; then
+    printf scoped
+else
+    printf legacy
+fi`)
+	var stderr bytes.Buffer
+	command := exec.CommandContext(tc.Context(), clusterCLI, args...)
+	command.Stderr = &stderr
+	output, err := command.Output()
+	require.NoError(t, err, "inspect bundled Dashboard chart in %s: %s", deployment, stderr.String())
+	require.Contains(t, []string{"scoped", "legacy"}, string(output))
+	return string(output) == "scoped"
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR
