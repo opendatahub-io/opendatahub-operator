@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	configv1 "github.com/openshift/api/config/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/yaml"
 
@@ -368,13 +370,17 @@ func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
 		cmNamespace)
 }
 
-// TestCreateCacheOptionsScopesHTTPRouteCache pins the HTTPRoute cache scope:
-// only the gateway service reads HTTPRoutes, and the routes it manages live
-// in the gateway and application namespaces (the listener's allowedRoutes).
-func TestCreateCacheOptionsScopesHTTPRouteCache(t *testing.T) {
+// TestCreateCacheOptionsLeavesHTTPRouteToGuardedRegistration pins the
+// HTTPRoute cache wiring: the entry is not registered unconditionally (an
+// eager informer for an unserved kind fails manager startup on vanilla
+// Kubernetes without the Gateway API CRDs); addCacheIfAvailable registers
+// it only when the API is served, scoped to the gateway and application
+// namespaces where the operator-managed routes live (the listener's
+// allowedRoutes).
+func TestCreateCacheOptionsLeavesHTTPRouteToGuardedRegistration(t *testing.T) {
 	t.Setenv("CI", "true")
 
-	cli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
+	servingCli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
 		ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
 		Status: configv1.ClusterVersionStatus{
 			History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
@@ -382,22 +388,50 @@ func TestCreateCacheOptionsScopesHTTPRouteCache(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	require.NoError(t, cluster.Init(t.Context(), cli, operatorconfig.OperatorSettings{
+	require.NoError(t, cluster.Init(t.Context(), servingCli, operatorconfig.OperatorSettings{
 		OperatorNamespace: "test-operator-ns",
 		PlatformType:      "OpenDataHub",
 	}))
 
-	opts := createCacheOptions(k8sruntime.NewScheme(), nil, nil)
-	var entry cache.ByObject
-	found := false
-	for obj, cfg := range opts.ByObject {
-		if _, ok := obj.(*gwapiv1.HTTPRoute); ok {
-			entry, found = cfg, true
-			break
-		}
+	byObject := createCacheOptions(k8sruntime.NewScheme(), nil, nil).ByObject
+	for obj := range byObject {
+		_, isHTTPRoute := obj.(*gwapiv1.HTTPRoute)
+		require.False(t, isHTTPRoute,
+			"HTTPRoute must not be registered unconditionally; an eager informer without the Gateway API CRDs fails manager startup")
 	}
-	require.True(t, found, "HTTPRoute must have a ByObject cache entry")
+
+	httpRouteEntry := func(byObject map[client.Object]cache.ByObject) (cache.ByObject, bool) {
+		for obj, cfg := range byObject {
+			if _, ok := obj.(*gwapiv1.HTTPRoute); ok {
+				return cfg, true
+			}
+		}
+		return cache.ByObject{}, false
+	}
+
+	addCacheIfAvailable(servingCli, byObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
+	entry, found := httpRouteEntry(byObject)
+	require.True(t, found, "HTTPRoute must be cache-registered when the Gateway API CRDs are served")
 	require.Len(t, entry.Namespaces, 2)
 	require.Contains(t, entry.Namespaces, gateway.GetGatewayNamespace())
 	require.Contains(t, entry.Namespaces, cluster.GetApplicationNamespace())
+
+	// A cluster that does not serve Gateway API v1 must not get the entry:
+	// the fake REST mapper resolves exactly the scheme's kinds.
+	unservedScheme := k8sruntime.NewScheme()
+	require.NoError(t, configv1.Install(unservedScheme))
+	unservedCli, err := fakeclient.New(
+		fakeclient.WithScheme(unservedScheme),
+		fakeclient.WithObjects(&configv1.ClusterVersion{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+			Status: configv1.ClusterVersionStatus{
+				History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+			},
+		}))
+	require.NoError(t, err)
+
+	byObject = createCacheOptions(k8sruntime.NewScheme(), nil, nil).ByObject
+	addCacheIfAvailable(unservedCli, byObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
+	_, found = httpRouteEntry(byObject)
+	require.False(t, found, "HTTPRoute must not be cache-registered when the Gateway API CRDs are absent")
 }

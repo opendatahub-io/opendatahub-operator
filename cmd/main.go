@@ -356,6 +356,10 @@ func main() { //nolint:funlen,maintidx,gocyclo
 	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &promv1.PrometheusRule{}, gvk.PrometheusRule, cache.ByObject{Namespaces: oDHCache})
 	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &promv1.ServiceMonitor{}, gvk.ServiceMonitor, cache.ByObject{Namespaces: oDHCache})
 
+	// The Gateway API CRDs are absent on vanilla Kubernetes; an eager
+	// HTTPRoute informer would fail manager startup there.
+	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
+
 	// Fetch the cluster TLS security profile for webhook and metrics servers
 	// Bound the read: a deadline is transient-classified, so a nonresponding
 	// API server falls back to hardened defaults with watcher recovery instead
@@ -641,14 +645,6 @@ func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string
 			&rbacv1.RoleBinding{}: {
 				Namespaces: oDHCache,
 			},
-			// Only the gateway service reads HTTPRoutes; operator-managed
-			// routes live in the gateway and application namespaces.
-			&gwapiv1.HTTPRoute{}: {
-				Namespaces: map[string]cache.Config{
-					gateway.GetGatewayNamespace():     {},
-					cluster.GetApplicationNamespace(): {},
-				},
-			},
 		},
 		DefaultTransform: func(in any) (any, error) {
 			// Nilcheck managed fields to avoid hitting https://github.com/kubernetes/kubernetes/issues/124337
@@ -676,6 +672,18 @@ func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string
 	}
 
 	return cacheOptions
+}
+
+// httpRouteCacheOptions scopes the HTTPRoute informer to the namespaces the
+// gateway service reads: only the gateway and application namespaces host
+// the operator-managed routes (the listener's allowedRoutes).
+func httpRouteCacheOptions() cache.ByObject {
+	return cache.ByObject{
+		Namespaces: map[string]cache.Config{
+			gateway.GetGatewayNamespace():     {},
+			cluster.GetApplicationNamespace(): {},
+		},
+	}
 }
 
 // addCacheIfAvailable adds obj to the ByObject cache map only when its API is

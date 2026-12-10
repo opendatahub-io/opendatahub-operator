@@ -442,6 +442,36 @@ func TestEnumerateBackendTLSTargets(t *testing.T) {
 		g.Expect(backends[0].Name).To(gomega.Equal("rhods-dashboard"))
 	})
 
+	t.Run("lists only in the allowed namespaces", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+
+		route := gatewayRoute("dashboard-route", appsNamespace, defaultGateway, appsNamespace, "rhods-dashboard", 8443)
+		var listedNamespaces []string
+		cli := setupTestClient().
+			WithObjects(route).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, isRouteList := list.(*gwapiv1.HTTPRouteList); isRouteList {
+						listOpts := &client.ListOptions{}
+						for _, opt := range opts {
+							opt.ApplyToList(listOpts)
+						}
+						if listOpts.Namespace != "" {
+							listedNamespaces = append(listedNamespaces, listOpts.Namespace)
+						}
+					}
+					return c.List(ctx, list, opts...)
+				},
+			}).
+			Build()
+
+		backends, err := enumerateBackendTLSTargets(ctx, cli, []string{defaultGateway})
+		g.Expect(err).NotTo(gomega.HaveOccurred())
+		g.Expect(backends).To(gomega.HaveLen(1))
+		g.Expect(listedNamespaces).To(gomega.ConsistOf(GetGatewayNamespace(), appsNamespace),
+			"the read scope must be explicit at the call site, not inherited from the cache configuration")
+	})
+
 	t.Run("deduplicates backends referenced by multiple routes and merges ports", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 
