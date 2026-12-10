@@ -139,6 +139,9 @@ components:
 
   dashboard:
     aliases: [dashboard-operator]
+    deps: [dashboard-secret-grants]
+
+  dashboard-secret-grants: {}
 
   aigateway: {}
   mcplifecycleoperator: {}
