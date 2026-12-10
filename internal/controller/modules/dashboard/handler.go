@@ -109,14 +109,10 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	}
 }
 
-// GetOperatorManifests sets Values.xks.enabled on xKS. The dashboard-operator
-// detects xKS at runtime and watches its rhaii-dashboard-tls Certificate, but
-// the chart only renders the Role that grants that access (and the other
-// xKS-only RBAC) when xks.enabled is true. Without it the controller cannot
-// sync its Certificate cache and exits.
+// GetOperatorManifests supplies installer RBAC inputs to the Dashboard chart.
 func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) modules.OperatorManifests {
 	result := h.BaseHandler.GetOperatorManifests(platform)
-	if platform == nil || platform.Release.Name != cluster.XKS || len(result.HelmCharts) == 0 {
+	if platform == nil || len(result.HelmCharts) == 0 {
 		return result
 	}
 
@@ -134,12 +130,22 @@ func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) module
 				vals = v
 			}
 		}
-		xks, _ := vals["xks"].(map[string]any)
-		if xks == nil {
-			xks = map[string]any{}
+		if platform.Release.Name == cluster.XKS {
+			// The controller needs the xKS chart Role to watch its serving Certificate.
+			xks, _ := vals["xks"].(map[string]any)
+			if xks == nil {
+				xks = map[string]any{}
+			}
+			xks["enabled"] = true
+			vals["xks"] = xks
+		} else if platform.Reader != nil {
+			targets, err := readDashboardSecretTargets(ctx, platform.Reader, platform.Release)
+			if err != nil {
+				return nil, err
+			}
+			vals["notebooksNamespace"] = targets.notebooks
+			vals["modelRegistryNamespace"] = targets.modelRegistry
 		}
-		xks["enabled"] = true
-		vals["xks"] = xks
 		return vals, nil
 	}
 	return result
@@ -166,11 +172,12 @@ func (h *handler) BuildModuleCR(
 
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
-	if ns := resolveNotebooksNamespace(dscCtx, cfg); ns != "" {
-		spec["notebooksNamespace"] = ns
+	targets := dashboardSecretTargetsFromDSC(dscCtx, cfg)
+	if targets.notebooks != "" {
+		spec["notebooksNamespace"] = targets.notebooks
 	}
-	if ns := resolveAIHubNamespace(dscCtx); ns != "" {
-		spec["modelRegistryNamespace"] = ns
+	if targets.modelRegistry != "" {
+		spec["modelRegistryNamespace"] = targets.modelRegistry
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil {

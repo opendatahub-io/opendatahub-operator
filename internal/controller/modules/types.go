@@ -292,6 +292,10 @@ type DSCContext struct {
 // and passed to each module handler. It centralizes the platform contract
 // so handlers don't need to fetch shared resources individually.
 type PlatformContext struct {
+	// Reader supplies cluster inputs to handlers whose chart values depend on
+	// resources beyond the Platform CR.
+	Reader client.Reader
+
 	// ApplicationsNamespace is the namespace where module operands deploy.
 	ApplicationsNamespace string
 
@@ -324,6 +328,18 @@ type PlatformContext struct {
 	// manifests. Handlers using ManifestDir resolve their overlay paths
 	// relative to this directory.
 	ManifestsBasePath string
+}
+
+// OperatorResourceStager applies and verifies prerequisite resources before
+// the PlatformModule controller applies the rest of the rendered chart.
+type OperatorResourceStager interface {
+	StageOperatorResources(
+		ctx context.Context,
+		cli client.Client,
+		release common.Release,
+		rendered []unstructured.Unstructured,
+		apply func([]unstructured.Unstructured) error,
+	) error
 }
 
 // ConfigSource identifies where a module's user-facing configuration lives.
