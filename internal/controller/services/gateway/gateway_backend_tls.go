@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -322,13 +323,17 @@ func enumerateBackendTLSTargets(ctx context.Context, cli client.Client, gatewayN
 		gatewaySet[name] = true
 	}
 
-	routeList := &gwapiv1.HTTPRouteList{}
-	if err := cli.List(ctx, routeList); err != nil {
-		return nil, fmt.Errorf("failed to list HTTPRoutes: %w", err)
-	}
-
-	gatewayNamespace := GetGatewayNamespace()
 	allowedNamespaces := backendTLSAllowedNamespaces()
+
+	routeList := &gwapiv1.HTTPRouteList{}
+	gatewayNamespace := GetGatewayNamespace()
+	for _, namespace := range slices.Sorted(maps.Keys(allowedNamespaces)) {
+		namespacedList := &gwapiv1.HTTPRouteList{}
+		if err := cli.List(ctx, namespacedList, client.InNamespace(namespace)); err != nil {
+			return nil, fmt.Errorf("failed to list HTTPRoutes in namespace %s: %w", namespace, err)
+		}
+		routeList.Items = append(routeList.Items, namespacedList.Items...)
+	}
 
 	type backendKey struct {
 		namespace string

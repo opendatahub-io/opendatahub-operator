@@ -40,6 +40,8 @@ const (
 	backendTLSTrustedPath = "/backend-tls-trusted"
 	backendTLSPort        = int32(8443)
 
+	backendTLSHostileReaderName = backendTLSHostileName + "-reader"
+
 	backendTLSEnvoyConfigMapName = "backend-tls-envoy-config"
 	backendTLSTokenExpiration    = int64(3600)
 )
@@ -211,6 +213,13 @@ func (tc *GatewayTestCtx) ValidateBackendTLSRejectsUntrustedCertificate(t *testi
 	}
 
 	gatewayURL := fmt.Sprintf("https://%s", tc.getExpectedGatewayHostname(t))
+	// Deleted by name: the helper creates the ServiceAccount after this
+	// defer is registered, so there is no object to capture yet.
+	defer func() {
+		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{Name: backendTLSHostileReaderName, Namespace: appsNamespace},
+		}))).To(Succeed())
+	}()
 	token := tc.createBackendTLSTestToken(t, appsNamespace)
 
 	httpClient := &http.Client{
@@ -474,7 +483,7 @@ func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace stri
 	ctx := tc.Context()
 
 	serviceAccount := &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{Name: backendTLSHostileName + "-reader", Namespace: namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: backendTLSHostileReaderName, Namespace: namespace},
 	}
 	err := tc.Client().Create(ctx, serviceAccount)
 	tc.g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
