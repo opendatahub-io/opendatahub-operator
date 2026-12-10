@@ -135,12 +135,6 @@ jobs:
           username: ${{ env.QUAY_ID }}
           password: ${{ env.QUAY_TOKEN }}
 
-      - name: Set up Go
-        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
-        if: needs.get-merge-commit.outputs.mergedSha
-        with:
-          go-version-file: go.mod
-
       - name: Build and push E2E test image
         if: needs.get-merge-commit.outputs.mergedSha
         env:
