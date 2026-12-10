@@ -31,65 +31,65 @@ func allHandlers() []modules.ModuleHandler {
 
 func managedDSCContext() (*modules.DSCContext, *modules.ModuleCRConfig) {
 	return &modules.DSCContext{
-			DSC: &dscApi.DataScienceCluster{
-				Spec: dscApi.DataScienceClusterSpec{
-					Components: dscApi.Components{
-						AIPipelines: componentApi.DSCDataSciencePipelines{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						Dashboard: componentApi.DSCDashboard{
-							DashboardCommonSpec: componentApi.DashboardCommonSpec{
-								Standard: componentApi.DashboardStandardSpec{
-									ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-								},
-							},
-						},
-						AIGateway: componentApi.DSCAIGateway{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						Kserve: componentApi.DSCKserve{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						Workbenches: componentApi.DSCWorkbenches{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						Data: componentApi.DSCData{
-							FeatureStore: componentApi.DSCFeatureStore{
+		DSC: &dscApi.DataScienceCluster{
+			Spec: dscApi.DataScienceClusterSpec{
+				Components: dscApi.Components{
+					AIPipelines: componentApi.DSCDataSciencePipelines{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					Dashboard: componentApi.DSCDashboard{
+						DashboardCommonSpec: componentApi.DashboardCommonSpec{
+							Standard: componentApi.DashboardStandardSpec{
 								ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 							},
 						},
-						MLflowOperator: componentApi.DSCMLflowOperator{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						MCPLifecycleOperator: componentApi.DSCMCPLifecycleOperator{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						DatabaseService: componentApi.DSCDatabaseService{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						OGX: componentApi.DSCOGX{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						Ray: componentApi.DSCRay{
-							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
-						},
-						TrustyAI: componentApi.DSCTrustyAI{
+					},
+					AIGateway: componentApi.DSCAIGateway{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					Kserve: componentApi.DSCKserve{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					Workbenches: componentApi.DSCWorkbenches{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					Data: componentApi.DSCData{
+						FeatureStore: componentApi.DSCFeatureStore{
 							ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 						},
 					},
-				},
-			},
-			DSCI: &dsciv2.DSCInitialization{
-				Spec: dsciv2.DSCInitializationSpec{
-					Monitoring: serviceApi.DSCIMonitoring{
+					MLflowOperator: componentApi.DSCMLflowOperator{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					MCPLifecycleOperator: componentApi.DSCMCPLifecycleOperator{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					DatabaseService: componentApi.DSCDatabaseService{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					OGX: componentApi.DSCOGX{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					Ray: componentApi.DSCRay{
+						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+					},
+					TrustyAI: componentApi.DSCTrustyAI{
 						ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 					},
 				},
 			},
-		}, &modules.ModuleCRConfig{
-			ApplicationsNamespace: "opendatahub",
-			Release:               common.Release{Name: "Open Data Hub"},
-		}
+		},
+		DSCI: &dsciv2.DSCInitialization{
+			Spec: dsciv2.DSCInitializationSpec{
+				Monitoring: serviceApi.DSCIMonitoring{
+					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
+				},
+			},
+		},
+	}, &modules.ModuleCRConfig{
+		ApplicationsNamespace: "opendatahub",
+		Release:               common.Release{Name: "Open Data Hub"},
+	}
 }
 
 func managedDSCPlatformContext() *modules.PlatformContext {
