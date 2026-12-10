@@ -118,6 +118,7 @@ func buildPlatformContext(ctx context.Context, rr *odhtype.ReconciliationRequest
 	}
 
 	return &PlatformContext{
+		Reader:                rr.Client,
 		ApplicationsNamespace: inputs.ApplicationsNamespace,
 		MonitoringNamespace:   inputs.MonitoringNamespace,
 		Release:               rr.Release,

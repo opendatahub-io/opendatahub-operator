@@ -1,18 +1,21 @@
 package e2e_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -132,6 +135,79 @@ func dashboardTestSuite(t *testing.T) {
 
 	// Run the test suite.
 	RunTestCases(t, testCases)
+}
+
+// dashboardSecretGrantTestSuite exercises the platform-managed Workbenches
+// Secret grant after the Dashboard and Workbenches suites finish.
+func dashboardSecretGrantTestSuite(t *testing.T) {
+	t.Helper()
+	skipUnless(t, Smoke, Tier1)
+	tc, err := NewModuleTestCtx(t, dashboardModule.NewHandler())
+	require.NoError(t, err)
+	tc.SkipIfXKSCluster(t)
+
+	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
+	dsc := tc.EnsureResourceExists(dscRef)
+	target, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "workbenchNamespace")
+	require.NoError(t, err)
+	require.NotEmpty(t, target)
+
+	workbenches, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
+	require.NoError(t, err)
+	require.NotEmpty(t, workbenches)
+	dashboard, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "dashboard", "standard", "managementState")
+	require.NoError(t, err)
+	require.NotEmpty(t, dashboard)
+
+	namespace := &corev1.Namespace{}
+	err = tc.Client().Get(tc.Context(), client.ObjectKey{Name: target}, namespace)
+	if k8serr.IsNotFound(err) {
+		namespace.Name = target
+		require.NoError(t, tc.Client().Create(tc.Context(), namespace))
+		t.Cleanup(func() {
+			require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
+		})
+	} else {
+		require.NoError(t, err)
+	}
+
+	setStates := func(workbenchesState, dashboardState string) {
+		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+			testf.Transform(`.spec.components.workbenches.managementState = %q`, workbenchesState),
+			testf.Transform(`.spec.components.dashboard.standard.managementState = %q`, dashboardState),
+		)))
+	}
+	t.Cleanup(func() { setStates(workbenches, dashboard) })
+	setStates(string(operatorv1.Managed), string(operatorv1.Managed))
+
+	// Other suites can leave Dashboard disabled. Wait for the newly enabled
+	// operator and distinguish an older bundled chart from missing grants.
+	roleObject := tc.EnsureResourceExists(WithMinimalObject(gvk.ClusterRole, types.NamespacedName{Name: "dashboard-operator-role"}))
+	operatorRole := &rbacv1.ClusterRole{}
+	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(roleObject.Object, operatorRole))
+	for _, rule := range operatorRole.Rules {
+		if slices.Contains(rule.APIGroups, "") && slices.Contains(rule.Resources, "secrets") {
+			t.Skip("The installed Dashboard chart still grants cluster-wide Secret access")
+		}
+	}
+
+	grant := types.NamespacedName{Namespace: target, Name: "dashboard-operator-notebooks-secret-role"}
+	roleRef := WithMinimalObject(gvk.Role, grant)
+	bindingRef := WithMinimalObject(gvk.RoleBinding, types.NamespacedName{Namespace: target, Name: grant.Name + "binding"})
+	dashboardRef := WithMinimalObject(gvk.Dashboard, tc.NamespacedName)
+	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, target)))
+	tc.EnsureResourceExists(roleRef, WithCondition(jq.Match(
+		`any(.rules[]; .apiGroups == [""] and .resources == ["secrets"] and (.verbs | sort) == ["create","get","update"])`,
+	)))
+	tc.EnsureResourceExists(bindingRef, WithCondition(And(
+		jq.Match(`.roleRef.kind == "Role" and .roleRef.name == %q`, grant.Name),
+		jq.Match(`.subjects == [{kind:"ServiceAccount",name:"dashboard-operator",namespace:%q}]`, tc.AppsNamespace),
+	)))
+
+	setStates(string(operatorv1.Removed), string(operatorv1.Managed))
+	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == null`)))
+	tc.EnsureResourceGone(bindingRef)
+	tc.EnsureResourceGone(roleRef)
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR

@@ -46,6 +46,10 @@ import (
 // NewPlatformModuleReconciler creates the controller that reconciles
 // PlatformModule CRs, one instance per registered module.
 func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
+	liveClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper()})
+	if err != nil {
+		return fmt.Errorf("creating live client for module deployment stages: %w", err)
+	}
 	b := reconciler.ReconcilerFor(mgr, &configApi.PlatformModule{}).
 		WithInstanceName("platformmodule").
 		WithDynamicOwnership(reconciler.ExcludeGVKs(gvk.Lease)).
@@ -67,9 +71,9 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 				resourcepredicates.CreatedOrUpdatedOrDeletedLabeled(gates.UpgradeGateLabel, "true"),
 			)),
 		).
-		WithFinalizer(handlePlatformModuleDeletion).
+		WithFinalizer(withModuleDeploymentClient(liveClient, modules.DefaultRegistry(), handlePlatformModuleDeletion)).
 		WithAction(checkPlatformModuleRunlevelGate).
-		WithAction(provisionModuleOperator).
+		WithAction(withModuleDeploymentClient(liveClient, modules.DefaultRegistry(), provisionModuleOperator)).
 		WithAction(helmrender.NewAction()).
 		WithAction(kustomizerender.NewAction()).
 		WithAction(provision.ExtractUpgradeGates).
@@ -77,6 +81,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
 		WithAction(recordIntendedInventory).
+		WithAction(stageModuleOperatorResources(modules.DefaultRegistry())).
 		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
 			// and from platform on upgrades from 3.6.
@@ -131,7 +136,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		return registeredPlatformModuleRequests(ctx, mgr.GetClient())
 	})
 
-	_, err := b.WithConditions(reconciler.DependentConditions(
+	_, err = b.WithConditions(reconciler.DependentConditions(
 		status.ConditionTypeModuleCRReady,
 		status.ConditionDeploymentsAvailable,
 	)...).Build(ctx)

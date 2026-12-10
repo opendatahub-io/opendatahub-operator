@@ -62,6 +62,7 @@ func buildModulePlatformContext(ctx context.Context, rr *odhtype.ReconciliationR
 	}
 
 	return &modules.PlatformContext{
+		Reader:                       rr.Client,
 		ApplicationsNamespace:        inputs.ApplicationsNamespace,
 		MonitoringNamespace:          inputs.MonitoringNamespace,
 		OTelOperatorNamespace:        otelOperatorNS,
