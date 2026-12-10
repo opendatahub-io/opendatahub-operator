@@ -185,12 +185,6 @@ jobs:
           make catalog-build
           make catalog-push
 
-      - name: Report success and give further instructions
-        run: |
-          echo "Catalog image built and pushed successfully!"
-          echo "** Dependent action will be triggered, please await GitHub Bot to comment '/test-integration' on the PR. **"
-          echo "This comment will trigger the integration test run."
-
   add-pr-comment-to-trigger-tests:
     name: Add PR comment to trigger integration tests
     # Posts the privileged '/test-integration' comment from this trusted job
