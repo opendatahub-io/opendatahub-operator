@@ -255,9 +255,12 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 	case gvk.CertManagerIssuer.Kind:
 		issuer.SetGroupVersionKind(gvk.CertManagerIssuer)
 		issuer.SetNamespace(secretNamespace)
-	default:
+	case gvk.CertManagerClusterIssuer.Kind:
 		issuer.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
 		secretNamespace = certmanager.DefaultBootstrapConfig().CertManagerNamespace
+	default:
+		// A typo must fail the reconcile, not silently resolve the wrong issuer.
+		return "", fmt.Errorf("unsupported platform issuer kind %q", issuerKind)
 	}
 	issuer.SetName(issuerName)
 

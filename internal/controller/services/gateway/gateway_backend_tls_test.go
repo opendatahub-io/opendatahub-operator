@@ -298,6 +298,24 @@ func TestFetchPlatformIssuerCA(t *testing.T) {
 		g.Expect(ca).To(gomega.Equal(testPEMA))
 	})
 
+	t.Run("errors on an unsupported issuerRef kind instead of resolving the wrong issuer", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		// RHAI_ISSUER_REF_KIND is unvalidated; a typo must fail the
+		// reconcile, not silently read the same-named ClusterIssuer.
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"},
+			Data:       map[string][]byte{"ca.crt": []byte(testPEMB)},
+		}
+		cli := setupTestClient().WithObjects(clusterIssuer("opendatahub-ca"), secret).Build()
+
+		certSpec := &infrav1.CertificateSpec{IssuerRef: &infrav1.IssuerRef{Name: "opendatahub-ca-issuer", Kind: "issuer"}}
+		ca, err := fetchPlatformIssuerCA(ctx, cli, certSpec)
+		g.Expect(err).To(gomega.HaveOccurred())
+		g.Expect(ca).To(gomega.Equal(""))
+	})
+
 	t.Run("skips (empty) when the issuer does not exist", func(t *testing.T) {
 		g := gomega.NewWithT(t)
 		setClusterType(t, cluster.ClusterTypeOpenShift)
