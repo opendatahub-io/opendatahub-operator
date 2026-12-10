@@ -153,6 +153,10 @@ linters:
                 - github.com/onsi/ginkgo/v2
                 - github.com/onsi/gomega
                 - github.com/onsi/gomega/gstruct
+    modernize:
+      disable:
+        # Keep embedded fields explicit in composite literals.
+        - embedlit
   exclusions:
     generated: lax
     presets:
