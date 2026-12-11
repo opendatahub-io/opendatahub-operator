@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [azure, coreweave, aws]
+        provider: [azure, coreweave, aws, gcloud]
     steps:
       - name: Check authorization
         env:

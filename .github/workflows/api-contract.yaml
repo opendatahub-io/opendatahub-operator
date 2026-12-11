@@ -40,6 +40,7 @@ jobs:
         config/crd/bases/*.*.yaml
         config/rhoai/crd/bases/*.*.yaml
         config/rhaii/crd/bases/*.*.yaml
+        config/cloudmanager/*/crd/bases/*.*.yaml
       # Mocked CRDs used as helm-render test data, deliberately not checked.
       crd-exclude-globs: pkg/controller/actions/render/helm/testdata/**
       yq-version: "4.45.1"
