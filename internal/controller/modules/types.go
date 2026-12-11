@@ -292,6 +292,10 @@ type DSCContext struct {
 // and passed to each module handler. It centralizes the platform contract
 // so handlers don't need to fetch shared resources individually.
 type PlatformContext struct {
+	// OperatorValues holds DSC-derived chart inputs for the current module.
+	// It is empty on platforms without a DSC, including XKS.
+	OperatorValues map[string]string
+
 	// ApplicationsNamespace is the namespace where module operands deploy.
 	ApplicationsNamespace string
 
@@ -324,6 +328,23 @@ type PlatformContext struct {
 	// manifests. Handlers using ManifestDir resolve their overlay paths
 	// relative to this directory.
 	ManifestsBasePath string
+}
+
+// DSCOperatorValuesProvider projects DSC configuration into module chart inputs.
+type DSCOperatorValuesProvider interface {
+	OperatorValuesFromDSC(dsc *DSCContext, release common.Release) map[string]string
+}
+
+// OperatorResourceStager applies and verifies prerequisite resources before
+// the PlatformModule controller applies the rest of the rendered chart.
+type OperatorResourceStager interface {
+	StageOperatorResources(
+		ctx context.Context,
+		cli client.Client,
+		operatorValues map[string]string,
+		rendered []unstructured.Unstructured,
+		apply func([]unstructured.Unstructured) error,
+	) error
 }
 
 // ConfigSource identifies where a module's user-facing configuration lives.

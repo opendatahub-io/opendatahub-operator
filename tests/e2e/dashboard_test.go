@@ -1,12 +1,16 @@
 package e2e_test
 
 import (
+	"bytes"
+	"flag"
+	"os/exec"
 	"strings"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/rs/xid"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -132,6 +136,108 @@ func dashboardTestSuite(t *testing.T) {
 
 	// Run the test suite.
 	RunTestCases(t, testCases)
+}
+
+// dashboardSecretGrantTestSuite exercises the platform-managed Workbenches
+// Secret grant after the Dashboard and Workbenches suites finish.
+func dashboardSecretGrantTestSuite(t *testing.T) {
+	t.Helper()
+	skipUnless(t, Smoke, Tier1)
+	tc, err := NewModuleTestCtx(t, dashboardModule.NewHandler())
+	require.NoError(t, err)
+	tc.SkipIfXKSCluster(t)
+	if !bundledDashboardChartHasScopedSecretGrants(t, tc.TestContext) {
+		t.Skip("The bundled Dashboard chart has no scoped operator Secret grant template")
+	}
+
+	dscRef := WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName)
+	dsc := tc.EnsureResourceExists(dscRef)
+	target, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "workbenchNamespace")
+	require.NoError(t, err)
+	require.NotEmpty(t, target)
+
+	workbenches, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "workbenches", "managementState")
+	require.NoError(t, err)
+	require.NotEmpty(t, workbenches)
+	dashboard, _, err := unstructured.NestedString(dsc.Object, "spec", "components", "dashboard", "standard", "managementState")
+	require.NoError(t, err)
+	require.NotEmpty(t, dashboard)
+
+	namespace := &corev1.Namespace{}
+	err = tc.Client().Get(tc.Context(), client.ObjectKey{Name: target}, namespace)
+	if k8serr.IsNotFound(err) {
+		namespace.Name = target
+		require.NoError(t, tc.Client().Create(tc.Context(), namespace))
+		t.Cleanup(func() {
+			require.NoError(t, client.IgnoreNotFound(tc.Client().Delete(tc.Context(), namespace)))
+		})
+	} else {
+		require.NoError(t, err)
+	}
+
+	setStates := func(workbenchesState, dashboardState string) {
+		tc.EventuallyResourcePatched(dscRef, WithMutateFunc(testf.TransformPipeline(
+			testf.Transform(`.spec.components.workbenches.managementState = %q`, workbenchesState),
+			testf.Transform(`.spec.components.dashboard.standard.managementState = %q`, dashboardState),
+		)))
+	}
+	t.Cleanup(func() { setStates(workbenches, dashboard) })
+	setStates(string(operatorv1.Managed), string(operatorv1.Managed))
+
+	// A pre-upgrade ClusterRole can still exist while the scoped chart reconciles.
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.ClusterRole, types.NamespacedName{Name: "dashboard-operator-role"}),
+		WithCondition(jq.Match(`all(.rules[]; ((.apiGroups // []) | any(. == "" or . == "*") | not) or ((.resources // []) | any(. == "secrets" or . == "*") | not))`)),
+	)
+
+	grant := types.NamespacedName{Namespace: target, Name: "dashboard-operator-notebooks-secret-role"}
+	roleRef := WithMinimalObject(gvk.Role, grant)
+	bindingRef := WithMinimalObject(gvk.RoleBinding, types.NamespacedName{Namespace: target, Name: grant.Name + "binding"})
+	dashboardRef := WithMinimalObject(gvk.Dashboard, tc.NamespacedName)
+	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, target)))
+	tc.EnsureResourceExists(roleRef, WithCondition(jq.Match(
+		`any(.rules[]; .apiGroups == [""] and .resources == ["secrets"] and (.verbs | sort) == ["create","get","update"])`,
+	)))
+	tc.EnsureResourceExists(bindingRef, WithCondition(And(
+		jq.Match(`.roleRef.kind == "Role" and .roleRef.name == %q`, grant.Name),
+		jq.Match(`.subjects == [{kind:"ServiceAccount",name:"dashboard-operator",namespace:%q}]`, tc.AppsNamespace),
+	)))
+
+	setStates(string(operatorv1.Removed), string(operatorv1.Managed))
+	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == null`)))
+	tc.EnsureResourceGone(bindingRef)
+	tc.EnsureResourceGone(roleRef)
+}
+
+// Inspect the chart in the platform operator image before modifying the DSC.
+func bundledDashboardChartHasScopedSecretGrants(t *testing.T, tc *TestContext) bool {
+	t.Helper()
+
+	clusterCLI, err := exec.LookPath("oc")
+	if err != nil {
+		clusterCLI, err = exec.LookPath("kubectl")
+	}
+	require.NoError(t, err, "inspect the bundled Dashboard chart with oc or kubectl")
+	args := []string{"-n", tc.OperatorNamespace}
+	if kubeconfig := flag.Lookup("kubeconfig"); kubeconfig != nil && kubeconfig.Value.String() != "" {
+		args = append(args, "--kubeconfig", kubeconfig.Value.String())
+	}
+	deployment := "deployment/" + getControllerDeploymentNameByPlatform(tc.FetchPlatformRelease())
+	args = append(args, "exec", deployment, "--", "sh", "-ec", `
+chart="${DEFAULT_CHARTS_PATH:-/opt/charts}/dashboard-operator"
+test -r "$chart/Chart.yaml"
+if test -f "$chart/templates/operator-secret-rbac.yaml"; then
+    printf scoped
+else
+    printf legacy
+fi`)
+	var stderr bytes.Buffer
+	command := exec.CommandContext(tc.Context(), clusterCLI, args...)
+	command.Stderr = &stderr
+	output, err := command.Output()
+	require.NoError(t, err, "inspect bundled Dashboard chart in %s: %s", deployment, stderr.String())
+	require.Contains(t, []string{"scoped", "legacy"}, string(output))
+	return string(output) == "scoped"
 }
 
 // ValidateIndependentDataComponentProjection verifies that the Dashboard CR

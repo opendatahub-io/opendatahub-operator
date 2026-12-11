@@ -169,6 +169,9 @@ func provisionModuleOperator(ctx context.Context, rr *odhtype.ReconciliationRequ
 			"module", name, "reason", prereqReason)
 	}
 
+	if err := platformCtx.ResolveModuleOperatorValues(ctx, rr.Client, handler); err != nil {
+		return err
+	}
 	operatorManifests := handler.GetOperatorManifests(platformCtx)
 	if refreshWithoutPrerequisites {
 		if provider, ok := handler.(modules.ModulePrerequisite); ok {
