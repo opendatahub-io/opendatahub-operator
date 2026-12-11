@@ -25,6 +25,15 @@ type AIGatewayCommonSpec struct {
 	BatchGateway AIGatewayBatchGatewaySpec `json:"batchGateway,omitempty"`
 	// AIGrid controls the AI Grid sub-component.
 	AIGrid AIGatewayAIGridSpec `json:"aiGrid,omitempty"`
+	// Metering controls the AI Metering Service sub-component.
+	Metering AIGatewayMeteringSpec `json:"metering,omitempty"`
+}
+
+// AIGatewayMeteringSpec configures the AI Metering Service lifecycle.
+type AIGatewayMeteringSpec struct {
+	// +kubebuilder:validation:Enum=Managed;Removed
+	// +kubebuilder:default=Removed
+	ManagementState operatorv1.ManagementState `json:"managementState,omitempty"`
 }
 
 // AIGatewayBatchGatewaySpec configures the batch-gateway operator lifecycle.
