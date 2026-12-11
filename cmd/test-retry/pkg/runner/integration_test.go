@@ -347,6 +347,32 @@ func TestGitHubNotificationNotCalledOnFailure(t *testing.T) {
 	require.False(t, mockClient.addCommentCalled, "Expected AddComment NOT to be called on success")
 }
 
+func TestRunnerPersistsJUnitBeforeRetry(t *testing.T) {
+	reportPath := filepath.Join(t.TempDir(), "junit.xml")
+	probePath := filepath.Join(t.TempDir(), "probe.log")
+	t.Setenv("PROBE_REPORT_PATH", reportPath)
+	t.Setenv("PROBE_OUTPUT_PATH", probePath)
+
+	runner := NewE2ETestRunner(types.E2ETestOptions{
+		MaxRetries:        2,
+		TestPath:          "./testdata/checkpoint",
+		Config:            &config.Config{Verbose: false},
+		NeverSkipPrefixes: []string{},
+		SkipAtPrefixes:    []string{},
+		JUnitOutputPath:   reportPath,
+	})
+	err := runner.Run()
+	require.EqualError(t, err, "1 tests failed after retries")
+
+	// initial run: no report yet; retries: persisted checkpoints exist
+	probe, readErr := os.ReadFile(probePath)
+	require.NoError(t, readErr)
+	require.Equal(t, "missing\nexists\nexists\n", string(probe))
+
+	suite := readJUnitFile(t, reportPath)
+	require.Equal(t, 3, suite.Tests) // 3 failed attempts aggregated
+}
+
 func readJUnitFile(t *testing.T, path string) formatter.TestSuite {
 	t.Helper()
 

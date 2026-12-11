@@ -440,6 +440,40 @@ func TestExportToJUnit(t *testing.T) {
 	}
 }
 
+func TestExportToJUnitAtomicWrite(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "junit.xml")
+	result := &types.TestResult{PassedTest: []types.TestCase{{Name: "TestA"}}}
+	require.NoError(t, ExportToJUnit(result, JUnitExportOptions{OutputPath: out, SuiteName: "s1"}))
+	require.FileExists(t, out)
+	require.NoFileExists(t, out+".tmp")
+
+	// re-export replaces cleanly
+	result2 := &types.TestResult{PassedTest: []types.TestCase{{Name: "TestB"}}}
+	require.NoError(t, ExportToJUnit(result2, JUnitExportOptions{OutputPath: out, SuiteName: "s2"}))
+	suite := readJUnitFile(t, out)
+	require.Equal(t, "TestB", suite.TestCases[0].Name)
+	require.NoFileExists(t, out+".tmp")
+}
+
+func TestExportToJUnitCleanupOnWriteFailure(t *testing.T) {
+	// Use a regular file as the parent "directory" of the output path: the
+	// write fails with ENOTDIR regardless of process permissions (root or
+	// any process with CAP_DAC_OVERRIDE bypasses directory mode bits).
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0644))
+	out := filepath.Join(blocker, "junit.xml")
+
+	err := ExportToJUnit(&types.TestResult{}, JUnitExportOptions{OutputPath: out, SuiteName: "s"})
+	require.Error(t, err)
+	// report never created, blocker untouched, no leftovers anywhere
+	require.NoFileExists(t, out)
+	require.FileExists(t, blocker)
+	entries, readErr := os.ReadDir(dir)
+	require.NoError(t, readErr)
+	require.Len(t, entries, 1) // only the blocker file
+}
+
 func readJUnitFile(t *testing.T, path string) TestSuite {
 	t.Helper()
 
