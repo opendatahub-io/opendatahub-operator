@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	operatorv1 "github.com/openshift/api/operator/v1"
+
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 )
 
@@ -27,7 +29,17 @@ const (
 	RayKind         = "Ray"
 )
 
-type RayCommonSpec struct{}
+type RayCommonSpec struct {
+	// PodMonitor controls automatic UWM monitoring for Ray workloads.
+	// Removed deletes existing owned PodMonitors and metrics ingress policies.
+	// Defaults to Managed when omitted.
+	// +kubebuilder:validation:Enum=Managed;Removed
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=7
+	// +kubebuilder:default=Managed
+	// +optional
+	PodMonitor operatorv1.ManagementState `json:"podMonitor,omitempty"`
+}
 
 // RayCommonStatus defines the shared observed state of Ray
 type RayCommonStatus struct {
