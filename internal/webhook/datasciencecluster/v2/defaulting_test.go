@@ -25,7 +25,7 @@ func TestDefaulterV2_DataConnectHubNamespace(t *testing.T) {
 		namespace string
 		want      string
 	}{
-		{"Managed empty namespace", operatorv1.Managed, "", componentApi.DefaultDataConnectHubNamespace},
+		{"Managed empty namespace", operatorv1.Managed, "", ""},
 		{"Managed override", operatorv1.Managed, "custom-dch", "custom-dch"},
 		{"Removed empty namespace", operatorv1.Removed, "", ""},
 		{"Removed override", operatorv1.Removed, "custom-dch", "custom-dch"},

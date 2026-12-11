@@ -70,8 +70,10 @@ func TestDataConnectHubConfigurationProjection(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
 				Spec:       configv1.AuthenticationSpec{ServiceAccountIssuer: "https://discovered.example"},
 			}).Build()
+			before := dsc.DeepCopy()
 			obj, err := data.NewHandler().BuildModuleCR(context.Background(), cli, &modules.DSCContext{DSC: dsc}, nil)
 			require.NoError(t, err)
+			require.Equal(t, before, dsc, "runtime defaults must not be written back into the DSC")
 			require.NotPanics(t, func() { _ = obj.DeepCopy() }, "module CR must contain valid unstructured JSON values")
 			namespace, _, err := unstructured.NestedString(obj.Object, "spec", "capabilities", "dataConnectHub", "namespace")
 			require.NoError(t, err)

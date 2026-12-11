@@ -1,6 +1,7 @@
 package v2_test
 
 import (
+	"strconv"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -26,6 +27,89 @@ import (
 
 	. "github.com/onsi/gomega"
 )
+
+func TestDCHNamespaceOverrideRoundTripsWithoutDefaulting(t *testing.T) {
+	g := NewWithT(t)
+	ctx, env, teardown := envtestutil.SetupEnvAndClient(t,
+		[]envt.RegisterWebhooksFn{v3webhook.RegisterWebhooks, dsciv1webhook.RegisterWebhooks, v2webhook.RegisterWebhooks, dsciv2webhook.RegisterWebhooks},
+		nil, envtestutil.DefaultWebhookTimeout)
+	t.Cleanup(teardown)
+	cli := env.Client()
+	createDSCI(g, ctx, cli)
+	g.Expect(env.ConfigureCRDConversion(ctx, "datascienceclusters.datasciencecluster.opendatahub.io")).To(Succeed())
+
+	// These versions exercise the same singleton DSC sequentially.
+	for _, version := range []string{"v2", "v3"} {
+		t.Run(version, func(t *testing.T) {
+			g := NewWithT(t)
+			obj := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "datasciencecluster.opendatahub.io/" + version,
+				"kind":       "DataScienceCluster",
+				"metadata":   map[string]any{"name": "dch-namespace-override"},
+				"spec": map[string]any{"components": map[string]any{"data": map[string]any{
+					"dataConnectHub": map[string]any{"managementState": "Removed"},
+				}}},
+			}}
+			g.Expect(cli.Create(ctx, obj)).To(Succeed())
+			t.Cleanup(func() { g.Expect(cli.Delete(ctx, obj)).To(Succeed()) })
+
+			// Read the wire object through both versions: a typed empty string
+			// alone would not prove that the namespace field stayed absent.
+			assertNamespace := func(namespace string) {
+				t.Helper()
+				for _, readVersion := range []string{"v2", "v3"} {
+					fetched := &unstructured.Unstructured{}
+					fetched.SetAPIVersion("datasciencecluster.opendatahub.io/" + readVersion)
+					fetched.SetKind("DataScienceCluster")
+					g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(obj), fetched)).To(Succeed())
+					value, found, err := unstructured.NestedString(fetched.Object, "spec", "components", "data", "dataConnectHub", "namespace")
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(value).To(Equal(namespace))
+					g.Expect(found).To(Equal(namespace != ""), "namespace field presence through %s", readVersion)
+				}
+			}
+			assertNamespace("")
+			for i, transition := range []struct {
+				name      string
+				state     string
+				namespace string
+				allowed   bool
+			}{
+				{"enable without override", "Managed", "", true},
+				{"reject default to custom", "Managed", "custom-dch-infra", false},
+				{"unrelated update with omitted namespace", "Managed", "", true},
+				{"make runtime default explicit", "Managed", componentApi.DefaultDataConnectHubNamespace, true},
+				{"remove previously persisted default", "Managed", "", true},
+				{"disable without override", "Removed", "", true},
+				{"set override while disabled", "Removed", "custom-dch-infra", true},
+				{"enable override", "Managed", "custom-dch-infra", true},
+				{"reject clearing custom override", "Managed", "", false},
+				{"reject custom to explicit default", "Managed", componentApi.DefaultDataConnectHubNamespace, false},
+				{"disable custom override", "Removed", "custom-dch-infra", true},
+				{"enable default after disabling", "Managed", "", true},
+			} {
+				g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(obj), obj)).To(Succeed())
+				g.Expect(unstructured.SetNestedField(obj.Object, transition.state,
+					"spec", "components", "data", "dataConnectHub", "managementState")).To(Succeed())
+				path := []string{"spec", "components", "data", "dataConnectHub", "namespace"}
+				if transition.namespace == "" {
+					unstructured.RemoveNestedField(obj.Object, path...)
+				} else {
+					g.Expect(unstructured.SetNestedField(obj.Object, transition.namespace, path...)).To(Succeed())
+				}
+				obj.SetLabels(map[string]string{"transition": strconv.Itoa(i)})
+				err := cli.Update(ctx, obj)
+				if transition.allowed {
+					g.Expect(err).NotTo(HaveOccurred(), transition.name)
+					assertNamespace(transition.namespace)
+				} else {
+					g.Expect(k8serr.IsInvalid(err)).To(BeTrue(), "%s: %v", transition.name, err)
+					g.Expect(err.Error()).To(ContainSubstring("DCH namespace is immutable while Managed"))
+				}
+			}
+		})
+	}
+}
 
 func TestV2DCHUpdatesPreserveV3Configuration(t *testing.T) {
 	t.Parallel()
@@ -131,11 +215,7 @@ func TestV2DCHUpdatesPreserveV3Configuration(t *testing.T) {
 		g.Expect(cli.Update(ctx, legacy)).To(Succeed())
 		g.Expect(cli.Get(ctx, key, application)).To(Succeed())
 		g.Expect(application.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(transition.state))
-		wantNamespace := transition.namespace
-		if wantNamespace == "" && transition.state == operatorv1.Managed {
-			wantNamespace = componentApi.DefaultDataConnectHubNamespace
-		}
-		g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(wantNamespace))
+		g.Expect(application.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(transition.namespace))
 		g.Expect(application.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(expected.Gateway))
 		g.Expect(application.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal(expected.TokenReviewAudiences))
 	}
@@ -181,7 +261,7 @@ func TestV2ClientAgainstV3Storage(t *testing.T) {
 	g.Expect(v3.Spec.Components.Data.FeatureStore.ManagementState).To(Equal(operatorv1.Managed))
 	g.Expect(v3.Spec.Components.Data.DataRegistry.ManagementState).To(Equal(operatorv1.Removed))
 	g.Expect(v3.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
-	g.Expect(v3.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(componentApi.DefaultDataConnectHubNamespace))
+	g.Expect(v3.Spec.Components.Data.DataConnectHub.Namespace).To(BeEmpty())
 	g.Expect(v3.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(v2.Spec.Components.Data.DataConnectHub.Gateway))
 	g.Expect(v3.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal(v2.Spec.Components.Data.DataConnectHub.TokenReviewAudiences))
 	g.Expect(v3.Spec.Components.AIGateway.ModelsAsAService.ManagementState).To(Equal(operatorv1.Managed))

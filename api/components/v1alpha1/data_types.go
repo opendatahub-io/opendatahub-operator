@@ -48,10 +48,6 @@ type DataConnectHubGateway struct {
 	Namespace string `json:"namespace"`
 }
 
-// CEL escapes the reserved field name namespace as __namespace__.
-// +kubebuilder:validation:XValidation:rule="!has(self.managementState) || self.managementState != 'Managed' || !has(oldSelf.managementState) || oldSelf.managementState != 'Managed' || !has(oldSelf.__namespace__) || oldSelf.__namespace__ == '' || (has(self.__namespace__) && self.__namespace__ == oldSelf.__namespace__)",message="DCH namespace is immutable while Managed; set Removed before changing it"
-//nolint:lll
-
 // DSCDataConnectHub configures DCH within the shared Data module.
 type DSCDataConnectHub struct {
 	common.ManagementSpec `json:",inline"`

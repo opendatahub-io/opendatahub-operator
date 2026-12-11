@@ -19,9 +19,10 @@ func TestDefaulterV3_DataConnectHubNamespace(t *testing.T) {
 		namespace string
 		want      string
 	}{
-		{"managed default", operatorv1.Managed, "", componentApi.DefaultDataConnectHubNamespace},
+		{"managed without override", operatorv1.Managed, "", ""},
 		{"managed override", operatorv1.Managed, "custom-dch-infra", "custom-dch-infra"},
 		{"removed", operatorv1.Removed, "", ""},
+		{"removed override", operatorv1.Removed, "custom-dch-infra", "custom-dch-infra"},
 		{"omitted", "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

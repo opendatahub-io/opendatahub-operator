@@ -171,11 +171,10 @@ func validateDCHSampleConfiguration(t *testing.T, ctx context.Context, cli clien
 	t.Helper()
 	g := NewWithT(t)
 
-	// The schema supplies the namespace even while DCH is Removed. The
-	// webhook only fills empty namespaces when Managed, so this also proves
-	// that the distribution-specific API default is present in the CRD.
+	// Namespace is an optional override, not a default persisted by admission.
+	// Runtime namespace resolution must not expand the shipped DSC sample.
 	g.Expect(fetched.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Removed))
-	g.Expect(fetched.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(componentApi.DefaultDataConnectHubNamespace))
+	g.Expect(fetched.Spec.Components.Data.DataConnectHub.Namespace).To(BeEmpty())
 
 	// Prove the new capability is admitted and preserved, not silently pruned
 	// from the v3 schema. No module controllers or operands run in this envtest.
@@ -189,7 +188,7 @@ func validateDCHSampleConfiguration(t *testing.T, ctx context.Context, cli clien
 	updated := &dscApi.DataScienceCluster{}
 	g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(fetched), updated)).To(Succeed())
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
-	g.Expect(updated.Spec.Components.Data.DataConnectHub.Namespace).To(Equal(componentApi.DefaultDataConnectHubNamespace))
+	g.Expect(updated.Spec.Components.Data.DataConnectHub.Namespace).To(BeEmpty())
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.Gateway).To(Equal(expectedGateway))
 	g.Expect(updated.Spec.Components.Data.DataConnectHub.TokenReviewAudiences).To(Equal([]string{"https://issuer.example"}))
 	invalid := updated.DeepCopy()

@@ -93,7 +93,10 @@ func (ctx *DataModuleTestCtx) ValidateDataConnectHubProjection(t *testing.T) {
 				"tokenReviewAudiences":[%q]
 			}`, gatewayName, ctx.AppsNamespace, audience),
 		)),
-		WithCondition(jq.Match(`.spec.components.data.dataConnectHub.managementState == "Managed"`)),
+		WithCondition(And(
+			jq.Match(`.spec.components.data.dataConnectHub.managementState == "Managed"`),
+			jq.Match(`.spec.components.data.dataConnectHub | has("namespace") | not`),
+		)),
 	)
 	ctx.EnsureResourceExists(
 		WithMinimalObject(gvk.Platform, ctx.PlatformNamespacedName),
@@ -111,13 +114,21 @@ func (ctx *DataModuleTestCtx) ValidateDataConnectHubProjection(t *testing.T) {
 			jq.Match(`.spec.capabilities.dataConnectHub.tokenReviewAudiences == [%q]`, audience),
 		)),
 	)
+	// The runtime default is projected into Feast, not persisted into the DSC.
+	ctx.EnsureResourceExists(
+		WithMinimalObject(gvk.DataScienceCluster, ctx.DataScienceClusterNamespacedName),
+		WithCondition(jq.Match(`.spec.components.data.dataConnectHub | has("namespace") | not`)),
+	)
 	ctx.EventuallyResourcePatched(
 		WithMinimalObject(gvk.DataScienceCluster, ctx.DataScienceClusterNamespacedName),
 		WithMutateFunc(testf.TransformPipeline(
 			testf.Transform(`.spec.components.data.featureStore.managementState = "Managed"`),
 			testf.Transform(`.spec.components.data.dataConnectHub.managementState = "Removed"`),
 		)),
-		WithCondition(jq.Match(`.spec.components.data.dataConnectHub.managementState == "Removed"`)),
+		WithCondition(And(
+			jq.Match(`.spec.components.data.dataConnectHub.managementState == "Removed"`),
+			jq.Match(`.spec.components.data.dataConnectHub | has("namespace") | not`),
+		)),
 	)
 	ctx.EnsureResourceExists(
 		WithMinimalObject(dataModuleCRGVK, moduleNN),

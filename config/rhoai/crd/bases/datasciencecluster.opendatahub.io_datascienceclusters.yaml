@@ -237,12 +237,11 @@ spec:
                             pattern: ^(Managed|Unmanaged|Force|Removed)$
                             type: string
                           namespace:
-                            default: redhat-dch-infra
                             description: |-
-                              Namespace contains the DCH services, not the module/controller.
-                              Defaults to "redhat-dch-infra" when omitted, or when empty and Managed.
-                              A non-empty namespace cannot change while DCH remains Managed;
-                              set Removed before changing it.
+                              Namespace optionally overrides where DCH services run, not the module/controller.
+                              When omitted or empty, the runtime uses "redhat-dch-infra" without
+                              writing the default into the DSC. The effective namespace cannot change
+                              while DCH remains Managed; set Removed before changing it.
                             maxLength: 63
                             pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
                             type: string
@@ -266,9 +265,10 @@ spec:
                             before changing it
                           rule: '!has(self.managementState) || self.managementState
                             != ''Managed'' || !has(oldSelf.managementState) || oldSelf.managementState
-                            != ''Managed'' || !has(oldSelf.__namespace__) || oldSelf.__namespace__
-                            == '''' || (has(self.__namespace__) && self.__namespace__
-                            == oldSelf.__namespace__)'
+                            != ''Managed'' || (has(self.__namespace__) && size(self.__namespace__)
+                            > 0 ? self.__namespace__ : ''redhat-dch-infra'') == (has(oldSelf.__namespace__)
+                            && size(oldSelf.__namespace__) > 0 ? oldSelf.__namespace__
+                            : ''redhat-dch-infra'')'
                     type: object
                   databaseservice:
                     description: DatabaseService module configuration.
@@ -2008,12 +2008,11 @@ spec:
                             pattern: ^(Managed|Unmanaged|Force|Removed)$
                             type: string
                           namespace:
-                            default: redhat-dch-infra
                             description: |-
-                              Namespace contains the DCH services, not the module/controller.
-                              Defaults to "redhat-dch-infra" when omitted, or when empty and Managed.
-                              A non-empty namespace cannot change while DCH remains Managed;
-                              set Removed before changing it.
+                              Namespace optionally overrides where DCH services run, not the module/controller.
+                              When omitted or empty, the runtime uses "redhat-dch-infra" without
+                              writing the default into the DSC. The effective namespace cannot change
+                              while DCH remains Managed; set Removed before changing it.
                             maxLength: 63
                             pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
                             type: string
@@ -2037,9 +2036,10 @@ spec:
                             before changing it
                           rule: '!has(self.managementState) || self.managementState
                             != ''Managed'' || !has(oldSelf.managementState) || oldSelf.managementState
-                            != ''Managed'' || !has(oldSelf.__namespace__) || oldSelf.__namespace__
-                            == '''' || (has(self.__namespace__) && self.__namespace__
-                            == oldSelf.__namespace__)'
+                            != ''Managed'' || (has(self.__namespace__) && size(self.__namespace__)
+                            > 0 ? self.__namespace__ : ''redhat-dch-infra'') == (has(oldSelf.__namespace__)
+                            && size(oldSelf.__namespace__) > 0 ? oldSelf.__namespace__
+                            : ''redhat-dch-infra'')'
                       dataRegistry:
                         description: DSCDataRegistry defines the Data Registry configuration
                           exposed in a DSC.
