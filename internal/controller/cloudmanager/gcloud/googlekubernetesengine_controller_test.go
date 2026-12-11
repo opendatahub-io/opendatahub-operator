@@ -459,6 +459,11 @@ func TestGoogleKubernetesEngineCleanupAction(t *testing.T) {
 
 			wt.Get(d.gvk, objNN).Eventually().Should(jq.Match(`.metadata.deletionTimestamp != null`))
 
+			// The parent must stay terminating until every owned dependency CR is gone.
+			wt.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
+				jq.Match(`.metadata.deletionTimestamp != null and (.metadata.finalizers | index("platform.opendatahub.io/finalizer") != null)`),
+			)
+
 			got := &unstructured.Unstructured{}
 			got.SetGroupVersionKind(d.gvk)
 			wt.Expect(wt.Client().Get(wt.Context(), objNN, got)).To(Succeed())
