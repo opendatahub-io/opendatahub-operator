@@ -456,15 +456,22 @@ func TestExportToJUnitAtomicWrite(t *testing.T) {
 }
 
 func TestExportToJUnitCleanupOnWriteFailure(t *testing.T) {
+	// Use a regular file as the parent "directory" of the output path: the
+	// write fails with ENOTDIR regardless of process permissions (root or
+	// any process with CAP_DAC_OVERRIDE bypasses directory mode bits).
 	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0555))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
-	out := filepath.Join(dir, "junit.xml")
+	blocker := filepath.Join(dir, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0644))
+	out := filepath.Join(blocker, "junit.xml")
+
 	err := ExportToJUnit(&types.TestResult{}, JUnitExportOptions{OutputPath: out, SuiteName: "s"})
 	require.Error(t, err)
-	// no *.tmp leftovers in dir
-	entries, _ := os.ReadDir(dir)
-	require.Empty(t, entries)
+	// report never created, blocker untouched, no leftovers anywhere
+	require.NoFileExists(t, out)
+	require.FileExists(t, blocker)
+	entries, readErr := os.ReadDir(dir)
+	require.NoError(t, readErr)
+	require.Len(t, entries, 1) // only the blocker file
 }
 
 func readJUnitFile(t *testing.T, path string) TestSuite {
