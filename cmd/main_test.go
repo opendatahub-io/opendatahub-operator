@@ -9,16 +9,28 @@ import (
 	"strings"
 	"testing"
 
+	configv1 "github.com/openshift/api/config/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opendatahub-io/opendatahub-operator/pkg/scoperules"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 )
 
 // repoRoot resolves the repository root regardless of the test binary's
@@ -321,4 +333,105 @@ func patternCaptures(patterns []*regexp.Regexp, path, wantCapture string) bool {
 		}
 	}
 	return false
+}
+
+// TestCreateSecretCacheConfigIncludesCertManagerNamespace pins the Secret
+// cache contract for the platform issuer CA: a ClusterIssuer's CA Secret lives
+// in the cert-manager namespace, so that namespace must be cached or the
+// cached client cannot read it.
+func TestCreateSecretCacheConfigIncludesCertManagerNamespace(t *testing.T) {
+	// Pin the env override end to end: both the cache setup and the CA read
+	// resolve the namespace through DefaultBootstrapConfig, and drift between
+	// them would break the cached read again.
+	t.Setenv("RHAI_CA_SECRET_NAMESPACE", "custom-cert-manager-ns")
+	t.Setenv("CI", "true")
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
+		ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+		Status: configv1.ClusterVersionStatus{
+			History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+		},
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, cluster.Init(t.Context(), cli, operatorconfig.OperatorSettings{
+		OperatorNamespace: "test-operator-ns",
+		PlatformType:      "OpenDataHub",
+	}))
+
+	cfg, err := createSecretCacheConfig()
+	require.NoError(t, err)
+
+	cmNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
+	require.NotEmpty(t, cmNamespace)
+	_, cached := cfg[cmNamespace]
+	assert.True(t, cached,
+		"secret cache must include the cert-manager namespace %q so ClusterIssuer CA Secrets are readable through the cached client",
+		cmNamespace)
+}
+
+// TestCreateCacheOptionsLeavesHTTPRouteToGuardedRegistration pins the
+// HTTPRoute cache wiring: the entry is not registered unconditionally (an
+// eager informer for an unserved kind fails manager startup on vanilla
+// Kubernetes without the Gateway API CRDs); addCacheIfAvailable registers
+// it only when the API is served, scoped to the gateway and application
+// namespaces where the operator-managed routes live (the listener's
+// allowedRoutes).
+func TestCreateCacheOptionsLeavesHTTPRouteToGuardedRegistration(t *testing.T) {
+	t.Setenv("CI", "true")
+
+	servingCli, err := fakeclient.New(fakeclient.WithObjects(&configv1.ClusterVersion{
+		ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+		Status: configv1.ClusterVersionStatus{
+			History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+		},
+	}))
+	require.NoError(t, err)
+
+	require.NoError(t, cluster.Init(t.Context(), servingCli, operatorconfig.OperatorSettings{
+		OperatorNamespace: "test-operator-ns",
+		PlatformType:      "OpenDataHub",
+	}))
+
+	byObject := createCacheOptions(k8sruntime.NewScheme(), nil, nil).ByObject
+	for obj := range byObject {
+		_, isHTTPRoute := obj.(*gwapiv1.HTTPRoute)
+		require.False(t, isHTTPRoute,
+			"HTTPRoute must not be registered unconditionally; an eager informer without the Gateway API CRDs fails manager startup")
+	}
+
+	httpRouteEntry := func(byObject map[client.Object]cache.ByObject) (cache.ByObject, bool) {
+		for obj, cfg := range byObject {
+			if _, ok := obj.(*gwapiv1.HTTPRoute); ok {
+				return cfg, true
+			}
+		}
+		return cache.ByObject{}, false
+	}
+
+	addCacheIfAvailable(servingCli, byObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
+	entry, found := httpRouteEntry(byObject)
+	require.True(t, found, "HTTPRoute must be cache-registered when the Gateway API CRDs are served")
+	require.Len(t, entry.Namespaces, 2)
+	require.Contains(t, entry.Namespaces, gateway.GetGatewayNamespace())
+	require.Contains(t, entry.Namespaces, cluster.GetApplicationNamespace())
+
+	// A cluster that does not serve Gateway API v1 must not get the entry:
+	// the fake REST mapper resolves exactly the scheme's kinds.
+	unservedScheme := k8sruntime.NewScheme()
+	require.NoError(t, configv1.Install(unservedScheme))
+	unservedCli, err := fakeclient.New(
+		fakeclient.WithScheme(unservedScheme),
+		fakeclient.WithObjects(&configv1.ClusterVersion{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster.OpenShiftVersionObj},
+			Status: configv1.ClusterVersionStatus{
+				History: []configv1.UpdateHistory{{Version: "4.20.0", State: configv1.CompletedUpdate}},
+			},
+		}))
+	require.NoError(t, err)
+
+	byObject = createCacheOptions(k8sruntime.NewScheme(), nil, nil).ByObject
+	addCacheIfAvailable(unservedCli, byObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
+	_, found = httpRouteEntry(byObject)
+	require.False(t, found, "HTTPRoute must not be cache-registered when the Gateway API CRDs are absent")
 }

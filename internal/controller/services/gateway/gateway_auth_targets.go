@@ -54,9 +54,14 @@ func gatewayAuthState(rr *odhtypes.ReconciliationRequest) map[string]authProxyRe
 	return state
 }
 
-// Preserve the existing ingress stack when authentication preparation failed this pass.
-// Match kind and name so unrelated resources and removed targets still use normal GC.
-func gatewayAuthResourceCollectable(rr *odhtypes.ReconciliationRequest, resource unstructured.Unstructured) (bool, error) {
+// gatewayResourceCollectable decides whether the gateway garbage collector
+// may delete one of the operator's resources: backend TLS artifacts follow
+// the desired set recorded this reconcile; failed-auth targets keep their stack.
+func gatewayResourceCollectable(rr *odhtypes.ReconciliationRequest, resource unstructured.Unstructured) (bool, error) {
+	if collectable, decided := backendTLSArtifactCollectable(rr, resource); decided {
+		return collectable, nil
+	}
+
 	// Keep the Gateway-owned redirect resources alive during the ownership handoff.
 	// The dashboard-operator adopts the Deployment, Service, ConfigMap and Routes
 	// with these names in the applications namespace. The old NetworkPolicy is
