@@ -22,6 +22,7 @@ import (
 	ccmAwsV1alpha1 "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/aws/v1alpha1"
 	ccmAzureV1alpha1 "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/azure/v1alpha1"
 	ccmCoreweaveV1alpha1 "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/coreweave/v1alpha1"
+	ccmGcloudV1alpha1 "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/gcloud/v1alpha1"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configv1alpha1 "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
@@ -62,6 +63,7 @@ var (
 		ccmAzureV1alpha1.AddToScheme,
 		ccmCoreweaveV1alpha1.AddToScheme,
 		ccmAwsV1alpha1.AddToScheme,
+		ccmGcloudV1alpha1.AddToScheme,
 		imagev1.Install,
 		addTestTypesToScheme,
 	}
