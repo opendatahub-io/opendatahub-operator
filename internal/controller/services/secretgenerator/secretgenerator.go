@@ -6,6 +6,8 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	dsciv1 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v1"
@@ -37,6 +39,21 @@ func (h *serviceHandler) GetManagementState(_ common.Platform, _ *dsciv1.DSCInit
 }
 
 func (h *serviceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) error {
+	// The manager cache is not started yet at this point, use an uncached
+	// client for the one-shot startup migration.
+	uncachedClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		return fmt.Errorf("could not create the %s setup client: %w", ServiceName, err)
+	}
+
+	// OAuthClients created before ownership tracking shipped carry no label.
+	// Stamp them at startup so the delete path can clean them up again. Best
+	// effort: on failure the operator still starts and the next restart retries.
+	err = RelabelLegacyOAuthClients(ctx, uncachedClient)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "failed to relabel legacy OAuthClients")
+	}
+
 	rec := &SecretGeneratorReconciler{
 		Client: mgr.GetClient(),
 	}
