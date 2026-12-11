@@ -162,7 +162,7 @@ componentCharts:
   dashboard-operator:
     odh:
       repo: opendatahub-io/odh-dashboard
-      ref: main@437b4e1aff2d6547c1e2645b51da04d5102cc54f
+      ref: main@85d3e3b0796292d3c18430b16a9d12b99368bde3
       sourcePath: dashboard-operator/charts/dashboard
     rhoai:
       repo: red-hat-data-services/odh-dashboard
@@ -360,7 +360,7 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/odh-dashboard-operator"
-      digest: "sha256:36943f5d8d87856280628e98ad007a62a35f585ebc83557fcd8cc6c919750e8c"
+      digest: "sha256:616cdf55f15a7910170f9f2fb629e79821fc42bef8b5b070bd6e254ae68326dd"
     rhoai:
       base: "quay.io/rhoai/odh-dashboard-operator-rhel9"
       digest: "sha256:f82916014c6bd1035b21b5099e8adf35d671abcfb8ef49f244c1d25369787348"
@@ -369,7 +369,7 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/odh-dashboard"
-      digest: "sha256:1afc6941b0b9c02b653bc5694d02b4385879c2b71499bc808c91d44364924b72"
+      digest: "sha256:9180d417e4babddd6859e988f021d1aa8e3ff8c55da684235d0f5e5f30504aac"
     rhoai:
       base: "quay.io/rhoai/odh-dashboard-rhel9"
       digest: "sha256:c2b0719eba08eedd9a5dd5d1fffcb3502573fa5f3e34c4868c0e6e1d3353cb09"
