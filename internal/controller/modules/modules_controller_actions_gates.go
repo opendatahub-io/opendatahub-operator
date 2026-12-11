@@ -89,7 +89,12 @@ func DiscoverModuleUpgradeGates(
 		}
 		// ponytail: render siblings at deployment time; cache by render inputs if this becomes expensive.
 		gateRR := newGateRenderRequest(&gateContext)
-		manifests := handler.GetOperatorManifests(platformCtx)
+		moduleCtx := *platformCtx
+		if err := moduleCtx.ResolveModuleOperatorValues(ctx, rr.Client, handler); err != nil {
+			failures[handler.GetName()] = err.Error()
+			return nil //nolint:nilerr // A configuration read failure must not stop sibling gate checks.
+		}
+		manifests := handler.GetOperatorManifests(&moduleCtx)
 		gateRR.HelmCharts = manifests.HelmCharts
 		gateRR.Manifests = manifests.Manifests
 		if len(gateRR.HelmCharts) > 0 {

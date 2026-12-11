@@ -138,13 +138,9 @@ func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) module
 			}
 			xks["enabled"] = true
 			vals["xks"] = xks
-		} else if platform.Reader != nil {
-			targets, err := readDashboardSecretTargets(ctx, platform.Reader, platform.Release)
-			if err != nil {
-				return nil, err
-			}
-			vals["notebooksNamespace"] = targets.notebooks
-			vals["modelRegistryNamespace"] = targets.modelRegistry
+		} else {
+			vals[notebooksNamespaceValue] = platform.OperatorValues[notebooksNamespaceValue]
+			vals[modelRegistryValue] = platform.OperatorValues[modelRegistryValue]
 		}
 		return vals, nil
 	}
@@ -174,10 +170,10 @@ func (h *handler) BuildModuleCR(
 	spec["components"] = buildComponentsMap(dscCtx)
 	targets := dashboardSecretTargetsFromDSC(dscCtx, cfg)
 	if targets.notebooks != "" {
-		spec["notebooksNamespace"] = targets.notebooks
+		spec[notebooksNamespaceValue] = targets.notebooks
 	}
 	if targets.modelRegistry != "" {
-		spec["modelRegistryNamespace"] = targets.modelRegistry
+		spec[modelRegistryValue] = targets.modelRegistry
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil {

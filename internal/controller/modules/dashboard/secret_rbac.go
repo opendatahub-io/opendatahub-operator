@@ -14,14 +14,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 )
@@ -29,6 +27,8 @@ import (
 const (
 	operatorSecretScopeLabel = "dashboard.opendatahub.io/secret-rbac-scope"
 	secretGrantDriftInterval = 15 * time.Minute
+	notebooksNamespaceValue  = "notebooksNamespace"
+	modelRegistryValue       = "modelRegistryNamespace"
 )
 
 type dashboardSecretTargets struct {
@@ -53,24 +53,18 @@ func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.Modu
 	}
 }
 
-func readDashboardSecretTargets(ctx context.Context, reader client.Reader, release common.Release) (dashboardSecretTargets, error) {
-	if release.Name != cluster.OpenDataHub && release.Name != cluster.SelfManagedRhoai {
-		return dashboardSecretTargets{}, nil
+func (h *handler) OperatorValuesFromDSC(dsc *modules.DSCContext, release common.Release) map[string]string {
+	targets := dashboardSecretTargetsFromDSC(dsc, &modules.ModuleCRConfig{Release: release})
+	return map[string]string{
+		notebooksNamespaceValue: targets.notebooks,
+		modelRegistryValue:      targets.modelRegistry,
 	}
-	dsc, err := cluster.GetDSC(ctx, reader)
-	if k8serr.IsNotFound(err) {
-		return dashboardSecretTargets{}, nil
-	}
-	if err != nil {
-		return dashboardSecretTargets{}, fmt.Errorf("resolving DSC targets for Dashboard operator Secret RBAC: %w", err)
-	}
-	return dashboardSecretTargetsFromDSC(&modules.DSCContext{DSC: dsc}, &modules.ModuleCRConfig{Release: release}), nil
 }
 
 func (h *handler) StageOperatorResources(
 	ctx context.Context,
 	cli client.Client,
-	release common.Release,
+	operatorValues map[string]string,
 	rendered []unstructured.Unstructured,
 	apply func([]unstructured.Unstructured) error,
 ) error {
@@ -116,24 +110,20 @@ func (h *handler) StageOperatorResources(
 	if operator.Namespace == "" || operator.Spec.Template.Spec.ServiceAccountName == "" {
 		return errors.New("rendered Dashboard operator Deployment has no service account identity")
 	}
-	targets, err := readDashboardSecretTargets(ctx, cli, release)
-	if err != nil {
-		return err
-	}
 	subject := rbacv1.Subject{
 		Kind: rbacv1.ServiceAccountKind, Name: operator.Spec.Template.Spec.ServiceAccountName, Namespace: operator.Namespace,
 	}
 	desiredGrants := make([]unstructured.Unstructured, 0, len(grants))
 	for _, target := range []struct{ scope, namespace string }{
 		{"applications", dashboardApplicationsNamespace(operator)},
-		{"notebooks", targets.notebooks},
-		{"model-registry", targets.modelRegistry},
+		{"notebooks", operatorValues[notebooksNamespaceValue]},
+		{"model-registry", operatorValues[modelRegistryValue]},
 	} {
 		role := grants["Role/"+target.scope]
 		binding := grants["RoleBinding/"+target.scope]
 		if target.namespace == "" {
 			if role != nil || binding != nil {
-				return fmt.Errorf("rendered Dashboard operator Secret grant for %s no longer matches the DSC", target.scope)
+				return fmt.Errorf("rendered Dashboard operator Secret grant for %s no longer matches the operator values", target.scope)
 			}
 			continue
 		}
