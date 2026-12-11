@@ -10,6 +10,9 @@ metadata:
     {{- if .RouteServerTimeout }}
     haproxy.router.openshift.io/timeout: {{ printf "%q" .RouteServerTimeout }}
     {{- end }}
+    {{- if .RouteHSTSHeader }}
+    haproxy.router.openshift.io/hsts_header: {{ printf "%q" .RouteHSTSHeader }}
+    {{- end }}
 spec:
   host: {{.GatewayHostname}}
   to:
