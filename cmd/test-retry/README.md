@@ -57,7 +57,7 @@ go build -o test-retry .
 - `--working-dir`: Working directory for running go test (default: current directory)
 - `--never-skip`: Test prefixes that should never be skipped (default: ["TestOdhOperator/DSCInitialization_and_DataScienceCluster_management_E2E_Tests/"])
 - `--skip-at-prefix`: Test prefixes where tests should be extracted at prefix + 1 level (default: ["TestOdhOperator/services/", "TestOdhOperator/components/", "TestOdhOperator/"])
-- `--junit-output`: Path to JUnit XML output file (optional)
+- `--junit-output`: Path to JUnit XML output file (optional). The report is persisted incrementally (after the initial run and after every retry attempt, replacing the previous report atomically), so the latest state is always available in the artifacts directory even if the job is killed mid-run (e.g. prow job timeout)
 - `--github-token`: GitHub token for authentication (can also use GITHUB_TOKEN env var)
 - `--github-owner`: GitHub repository owner
 - `--github-repo`: GitHub repository name

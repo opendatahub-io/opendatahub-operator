@@ -96,8 +96,15 @@ func ExportToJUnit(result *types.TestResult, opts JUnitExportOptions) error {
 	// Add XML header
 	xmlContent := []byte(xml.Header + string(output))
 
-	// Write to file
-	if err := os.WriteFile(opts.OutputPath, xmlContent, 0644); err != nil {
+	// Write to a temp file first, then rename into place: a rename within the
+	// same directory is atomic, so an abrupt kill (e.g. prow job timeout) can
+	// never leave a truncated or half-written report behind.
+	tmpPath := opts.OutputPath + ".tmp"
+	if err := os.WriteFile(tmpPath, xmlContent, 0644); err != nil {
+		return fmt.Errorf("failed to write JUnit XML file: %w", err)
+	}
+	if err := os.Rename(tmpPath, opts.OutputPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to write JUnit XML file: %w", err)
 	}
 

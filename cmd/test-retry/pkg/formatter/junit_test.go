@@ -440,6 +440,33 @@ func TestExportToJUnit(t *testing.T) {
 	}
 }
 
+func TestExportToJUnitAtomicWrite(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "junit.xml")
+	result := &types.TestResult{PassedTest: []types.TestCase{{Name: "TestA"}}}
+	require.NoError(t, ExportToJUnit(result, JUnitExportOptions{OutputPath: out, SuiteName: "s1"}))
+	require.FileExists(t, out)
+	require.NoFileExists(t, out+".tmp")
+
+	// re-export replaces cleanly
+	result2 := &types.TestResult{PassedTest: []types.TestCase{{Name: "TestB"}}}
+	require.NoError(t, ExportToJUnit(result2, JUnitExportOptions{OutputPath: out, SuiteName: "s2"}))
+	suite := readJUnitFile(t, out)
+	require.Equal(t, "TestB", suite.TestCases[0].Name)
+	require.NoFileExists(t, out+".tmp")
+}
+
+func TestExportToJUnitCleanupOnWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0555))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+	out := filepath.Join(dir, "junit.xml")
+	err := ExportToJUnit(&types.TestResult{}, JUnitExportOptions{OutputPath: out, SuiteName: "s"})
+	require.Error(t, err)
+	// no *.tmp leftovers in dir
+	entries, _ := os.ReadDir(dir)
+	require.Empty(t, entries)
+}
+
 func readJUnitFile(t *testing.T, path string) TestSuite {
 	t.Helper()
 
