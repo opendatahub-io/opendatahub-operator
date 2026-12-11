@@ -36,6 +36,9 @@ const (
 	adminGroupClusterRoleBindingName   = "data-science-admingroupcluster-rolebinding"
 	allowedGroupClusterRoleName        = "data-science-allowedgroupcluster-role"
 	allowedGroupClusterRoleBindingName = "data-science-allowedgroupcluster-rolebinding"
+
+	// ConfigMap holding dashboard branding that admins may patch or update.
+	dashboardBrandConfigMapName = "dashboard-brand-default"
 )
 
 type AuthControllerTestCtx struct {
@@ -102,6 +105,24 @@ func (tc *AuthControllerTestCtx) ValidateAuthSystemInitialization(t *testing.T) 
 	for _, roleName := range roles {
 		tc.validateRBACResource(gvk.Role, roleName)
 	}
+
+	// 2a. Validate RBAC infrastructure - the admin group Role grants only patch and update on the
+	// dashboard brand ConfigMap, in exactly one rule
+	tc.validateRBACResource(gvk.Role, adminGroupRoleName,
+		WithCondition(jq.Match(
+			`[.rules[] | select((.resourceNames // []) | index("%s") != null)]
+			| length == 1
+			and .[0].apiGroups == [""]
+			and .[0].resources == ["configmaps"]
+			and .[0].resourceNames == ["%s"]
+			and (.[0].verbs | sort) == ["patch", "update"]`,
+			dashboardBrandConfigMapName, dashboardBrandConfigMapName,
+		)),
+		WithCustomErrorMsg(
+			"Expected Role %s to grant only patch and update on ConfigMap %s",
+			adminGroupRoleName, dashboardBrandConfigMapName,
+		),
+	)
 
 	// 3. Validate RBAC infrastructure - RoleBindings are created
 	roleBindings := []string{adminGroupRoleBindingName}
