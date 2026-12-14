@@ -4,11 +4,13 @@ package datasciencecluster
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/go-logr/logr/funcr"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +33,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/workbenches"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	conditionstest "github.com/opendatahub-io/opendatahub-operator/v2/internal/testutil/conditions"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
@@ -182,13 +185,15 @@ func (h *recordingModuleHandler) BuildModuleCR(ctx context.Context, cli client.C
 func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 	readErr := errors.New("gateway read failed")
 	for _, tc := range []struct {
-		name    string
-		present bool
-		readErr error
+		name             string
+		present          bool
+		readErr          error
+		missingNotebooks bool
 	}{
 		{name: "present", present: true},
 		{name: "missing"},
 		{name: "read failure", present: true, readErr: readErr},
+		{name: "notebooks namespace not created yet", present: true, missingNotebooks: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)
@@ -215,6 +220,9 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 			}
 			if tc.present {
 				objects = append(objects, gatewayConfig)
+			}
+			if !tc.missingNotebooks {
+				objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: cluster.DefaultNotebooksNamespaceODH}})
 			}
 			gatewayReads := 0
 			var gatewaySnapshot *serviceApi.GatewayConfig
@@ -248,8 +256,23 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 				}
 				return
 			}
-			g.Expect(err).NotTo(HaveOccurred())
+			if tc.missingNotebooks {
+				// The Dashboard CR is still applied, without the namespace, and the DSC retries.
+				var requeue odherrors.RequeueAfterError
+				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "%v", err)
+				g.Expect(requeue.After).To(Equal(time.Minute))
+			} else {
+				g.Expect(err).NotTo(HaveOccurred())
+			}
 			g.Expect(rr.Resources).To(HaveLen(2))
+			dashboardIdx := slices.IndexFunc(rr.Resources, func(obj unstructured.Unstructured) bool {
+				return obj.GroupVersionKind() == dashboard.NewHandler().GetGVK()
+			})
+			g.Expect(dashboardIdx).NotTo(Equal(-1))
+			dashboardCR := rr.Resources[dashboardIdx]
+			notebooks, found, err := unstructured.NestedString(dashboardCR.Object, "spec", "notebooksNamespace")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found).To(Equal(!tc.missingNotebooks), "notebooksNamespace %q", notebooks)
 			g.Expect(handlers[0].config).NotTo(BeNil())
 			g.Expect(handlers[0].config.GatewayConfig).To(BeIdenticalTo(gatewaySnapshot))
 			g.Expect(handlers[1].config).To(BeIdenticalTo(handlers[0].config))

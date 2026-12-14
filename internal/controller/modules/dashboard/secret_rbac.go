@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -27,22 +28,35 @@ import (
 const (
 	operatorSecretScopeLabel = "dashboard.opendatahub.io/secret-rbac-scope"
 	secretGrantDriftInterval = 15 * time.Minute
-	notebooksNamespaceValue  = "notebooksNamespace"
-	modelRegistryValue       = "modelRegistryNamespace"
+	// pendingSecretTargetRequeue retries while a target namespace is missing or terminating.
+	pendingSecretTargetRequeue = time.Minute
+	notebooksNamespaceValue    = "notebooksNamespace"
+	modelRegistryValue         = "modelRegistryNamespace"
 )
 
 type dashboardSecretTargets struct {
 	notebooks, modelRegistry string
 }
 
-func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.ModuleCRConfig) dashboardSecretTargets {
+// dashboardSecretTargetsFromDSC returns the namespaces that receive scoped
+// Secret grants and the configured namespaces it left out as ineligible.
+//
+// Platform decided on #4329 to rely on Kubernetes authorization for DSC
+// writes: every principal that can write the DSC is trusted to choose these
+// targets, because the operator then grants the Dashboard operator Secret
+// access there. The protected-namespace checks below are eligibility rules,
+// not an authorization boundary. If DSC write access is delegated more
+// broadly, this model must be revisited with Platform.
+func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.ModuleCRConfig) (dashboardSecretTargets, []string) {
 	if dscCtx == nil || dscCtx.DSC == nil || dscCtx.DSC.Spec.Components.Dashboard.Standard.ManagementState != operatorv1.Managed {
-		return dashboardSecretTargets{}
+		return dashboardSecretTargets{}, nil
 	}
 	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
+	var ineligible []string
 	eligible := func(namespace string) string {
 		if namespace == operatorNamespace || namespace == "default" || namespace == "openshift" ||
 			strings.HasPrefix(namespace, "kube-") || strings.HasPrefix(namespace, "openshift-") {
+			ineligible = append(ineligible, namespace)
 			return ""
 		}
 		return namespace
@@ -50,15 +64,60 @@ func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.Modu
 	return dashboardSecretTargets{
 		notebooks:     eligible(resolveNotebooksNamespace(dscCtx, cfg)),
 		modelRegistry: eligible(resolveAIHubNamespace(dscCtx)),
-	}
+	}, ineligible
 }
 
-func (h *handler) OperatorValuesFromDSC(dsc *modules.DSCContext, release common.Release) map[string]string {
-	targets := dashboardSecretTargetsFromDSC(dsc, &modules.ModuleCRConfig{Release: release})
+// availableSecretTargets leaves out targets whose namespace does not exist or
+// is terminating, and describes each one it left out. The chart then renders
+// without that grant and the Dashboard CR omits the namespace, so the narrowed
+// ClusterRole never ships ahead of a grant it depends on. Read errors other
+// than NotFound are returned so callers fail closed.
+func availableSecretTargets(
+	ctx context.Context, reader client.Reader, targets dashboardSecretTargets,
+) (dashboardSecretTargets, []string, error) {
+	var pending []string
+	check := func(value, namespace string) (string, error) {
+		if namespace == "" {
+			return "", nil
+		}
+		if reader == nil {
+			return "", fmt.Errorf("checking target namespace %q: no client", namespace)
+		}
+		ns := &corev1.Namespace{}
+		switch err := reader.Get(ctx, client.ObjectKey{Name: namespace}, ns); {
+		case k8serr.IsNotFound(err):
+			pending = append(pending, fmt.Sprintf("%s: namespace %q does not exist", value, namespace))
+			return "", nil
+		case err != nil:
+			return "", fmt.Errorf("reading target namespace %q: %w", namespace, err)
+		case !ns.DeletionTimestamp.IsZero():
+			pending = append(pending, fmt.Sprintf("%s: namespace %q is terminating", value, namespace))
+			return "", nil
+		}
+		return namespace, nil
+	}
+	var err error
+	if targets.notebooks, err = check(notebooksNamespaceValue, targets.notebooks); err != nil {
+		return dashboardSecretTargets{}, nil, err
+	}
+	if targets.modelRegistry, err = check(modelRegistryValue, targets.modelRegistry); err != nil {
+		return dashboardSecretTargets{}, nil, err
+	}
+	return targets, pending, nil
+}
+
+func (h *handler) OperatorValuesFromDSC(
+	ctx context.Context, reader client.Reader, dsc *modules.DSCContext, release common.Release,
+) (map[string]string, []string, error) {
+	targets, _ := dashboardSecretTargetsFromDSC(dsc, &modules.ModuleCRConfig{Release: release})
+	targets, pending, err := availableSecretTargets(ctx, reader, targets)
+	if err != nil {
+		return nil, nil, err
+	}
 	return map[string]string{
 		notebooksNamespaceValue: targets.notebooks,
 		modelRegistryValue:      targets.modelRegistry,
-	}
+	}, pending, nil
 }
 
 func (h *handler) StageOperatorResources(
@@ -113,9 +172,11 @@ func (h *handler) StageOperatorResources(
 	subject := rbacv1.Subject{
 		Kind: rbacv1.ServiceAccountKind, Name: operator.Spec.Template.Spec.ServiceAccountName, Namespace: operator.Namespace,
 	}
+	applicationsNamespace := dashboardApplicationsNamespace(operator)
 	desiredGrants := make([]unstructured.Unstructured, 0, len(grants))
+	uncached := false
 	for _, target := range []struct{ scope, namespace string }{
-		{"applications", dashboardApplicationsNamespace(operator)},
+		{"applications", applicationsNamespace},
 		{"notebooks", operatorValues[notebooksNamespaceValue]},
 		{"model-registry", operatorValues[modelRegistryValue]},
 	} {
@@ -131,6 +192,7 @@ func (h *handler) StageOperatorResources(
 			return fmt.Errorf("staging Dashboard operator Secret grant for %s: %w", target.scope, err)
 		}
 		desiredGrants = append(desiredGrants, *role.DeepCopy(), *binding.DeepCopy())
+		uncached = uncached || target.namespace != applicationsNamespace
 	}
 	if len(grants) != len(desiredGrants) {
 		return errors.New("unexpected rendered Dashboard operator Secret grants")
@@ -141,8 +203,13 @@ func (h *handler) StageOperatorResources(
 	if err := verifyStagedSecretGrants(ctx, cli, desiredGrants); err != nil {
 		return err
 	}
-	// Target namespaces can be outside the manager cache. Periodically check
-	// for drift and retry immediately on errors before deploying the chart.
+	if !uncached {
+		// The manager caches Roles and RoleBindings in the applications
+		// namespace, so the PlatformModule watch already sees drift there.
+		return nil
+	}
+	// Other target namespaces are outside the manager cache. Check them for
+	// drift periodically; errors above retry with backoff before deploying.
 	return odherrors.NewRequeueAfterError(secretGrantDriftInterval)
 }
 

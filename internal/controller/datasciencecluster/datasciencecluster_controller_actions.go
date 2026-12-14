@@ -387,13 +387,22 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		Release:               rr.Release,
 	}
 
-	return moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
+	var requeue *odherrors.RequeueAfterError
+	err = moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
 		name := handler.GetName()
 		if !enabledModules[name] {
 			return nil
 		}
 
 		moduleCR, err := handler.BuildModuleCR(ctx, rr.Client, dscCtx, crCfg)
+		// A handler can return its CR with a retry request when it left a field
+		// out until the cluster catches up. Apply the CR and retry later.
+		if retry, ok := errors.AsType[odherrors.RequeueAfterError](err); ok && moduleCR != nil {
+			if requeue == nil || retry.After < requeue.After {
+				requeue = &retry
+			}
+			err = nil
+		}
 		if err != nil {
 			return fmt.Errorf("BuildModuleCR failed for module %s: %w", name, err)
 		}
@@ -402,6 +411,13 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if requeue != nil {
+		return *requeue
+	}
+	return nil
 }
 
 func updateStatus(ctx context.Context, rr *odhtype.ReconciliationRequest) error {

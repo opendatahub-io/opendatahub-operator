@@ -1,8 +1,10 @@
 package dashboard_test
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -13,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
@@ -21,6 +24,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
 )
@@ -30,11 +34,21 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 		name                          string
 		release                       common.Platform
 		workbenches, registry         string
+		missing, terminating          string
 		wantWorkbenches, wantRegistry string
+		wantPending                   []string
 	}{
-		{"configured", cluster.SelfManagedRhoai, "teams-workbenches", "teams-models", "teams-workbenches", "teams-models"},
-		{"default RHOAI workbenches", cluster.SelfManagedRhoai, "", "teams-models", cluster.DefaultNotebooksNamespaceRHOAI, "teams-models"},
-		{"protected targets", cluster.OpenDataHub, "kube-system", "platform-system", "", ""},
+		{name: "configured", release: cluster.SelfManagedRhoai, workbenches: "teams-workbenches", registry: "teams-models",
+			wantWorkbenches: "teams-workbenches", wantRegistry: "teams-models"},
+		{name: "default RHOAI workbenches", release: cluster.SelfManagedRhoai, registry: "teams-models",
+			wantWorkbenches: cluster.DefaultNotebooksNamespaceRHOAI, wantRegistry: "teams-models"},
+		{name: "protected targets", release: cluster.OpenDataHub, workbenches: "kube-system", registry: "platform-system"},
+		{name: "workbenches namespace not created yet", release: cluster.SelfManagedRhoai, registry: "teams-models",
+			missing: cluster.DefaultNotebooksNamespaceRHOAI, wantRegistry: "teams-models",
+			wantPending: []string{`notebooksNamespace: namespace "rhods-notebooks" does not exist`}},
+		{name: "model registry namespace terminating", release: cluster.SelfManagedRhoai, workbenches: "teams-workbenches",
+			registry: "teams-models", terminating: "teams-models", wantWorkbenches: "teams-workbenches",
+			wantPending: []string{`modelRegistryNamespace: namespace "teams-models" is terminating`}},
 	}
 	t.Setenv("OPERATOR_NAMESPACE", "platform-system")
 	for _, tt := range tests {
@@ -42,18 +56,40 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 			g := NewWithT(t)
 			dsc := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, tt.workbenches, operatorv1.Managed, tt.registry)
 			dsc.DSC.Name = "default-dsc"
-			cli := secretGrantClient(t, dsc.DSC)
+			objects := make([]client.Object, 0, 4)
+			objects = append(objects, dsc.DSC)
+			for _, name := range []string{cluster.DefaultNotebooksNamespaceRHOAI, "teams-workbenches", "teams-models"} {
+				ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}
+				switch name {
+				case tt.missing:
+					continue
+				case tt.terminating:
+					ns.Finalizers = []string{"test.opendatahub.io/hold"}
+					ns.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+				}
+				objects = append(objects, ns)
+			}
+			cli := secretGrantClient(t, objects...)
 			release := common.Release{Name: tt.release}
 			h := dashboard.NewHandler()
 			platform := &modules.PlatformContext{Release: release}
 			g.Expect(platform.ResolveModuleOperatorValues(t.Context(), cli, h)).To(Succeed())
+			g.Expect(platform.PendingOperatorValues).To(Equal(tt.wantPending))
 			manifests := h.GetOperatorManifests(platform)
 			vals, err := manifests.HelmCharts[0].Values(t.Context())
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(vals).To(HaveKeyWithValue("notebooksNamespace", tt.wantWorkbenches))
 			g.Expect(vals).To(HaveKeyWithValue("modelRegistryNamespace", tt.wantRegistry))
 			cr, err := h.BuildModuleCR(t.Context(), cli, dsc, &modules.ModuleCRConfig{Release: release})
-			g.Expect(err).NotTo(HaveOccurred())
+			if tt.wantPending != nil {
+				// The CR omits the pending namespace and the DSC controller retries.
+				var requeue odherrors.RequeueAfterError
+				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "%v", err)
+				g.Expect(requeue.After).To(Equal(time.Minute))
+			} else {
+				g.Expect(err).NotTo(HaveOccurred())
+			}
+			g.Expect(cr).NotTo(BeNil())
 			for field, want := range map[string]string{"notebooksNamespace": tt.wantWorkbenches, "modelRegistryNamespace": tt.wantRegistry} {
 				actual, _, err := unstructured.NestedString(cr.Object, "spec", field)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -61,6 +97,30 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDashboardSecretTargetReadErrorFailsClosed(t *testing.T) {
+	g := NewWithT(t)
+	dsc := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "teams-workbenches", operatorv1.Removed, "")
+	dsc.DSC.Name = "default-dsc"
+	readErr := errors.New("namespaces are forbidden")
+	cli, err := fakeclient.New(fakeclient.WithObjects(dsc.DSC), fakeclient.WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, cli client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok {
+				return readErr
+			}
+			return cli.Get(ctx, key, obj, opts...)
+		},
+	}))
+	g.Expect(err).NotTo(HaveOccurred())
+	h := dashboard.NewHandler()
+	release := common.Release{Name: cluster.OpenDataHub}
+	platform := &modules.PlatformContext{Release: release}
+	g.Expect(platform.ResolveModuleOperatorValues(t.Context(), cli, h)).To(MatchError(readErr))
+	_, err = h.BuildModuleCR(t.Context(), cli, dsc, &modules.ModuleCRConfig{Release: release})
+	g.Expect(err).To(MatchError(readErr))
+	var requeue odherrors.RequeueAfterError
+	g.Expect(errors.As(err, &requeue)).To(BeFalse())
 }
 
 func TestDashboardXKSChartWithoutDSC(t *testing.T) {
@@ -83,16 +143,17 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 	tests := []struct {
 		name, behavior, wantError string
 		calls                     int
+		wantDriftRequeue          bool
 	}{
-		{"verified grants", "success", "", 1},
-		{"XKS stages only its applications grant", "xks", "", 1},
-		{"changed targets stop rollout", "changed target", "missing the Role and RoleBinding", 0},
-		{"apply failure stops rollout", "fail apply", "binding apply forbidden", 1},
-		{"missing live binding stops rollout", "omit binding", "verifying Dashboard operator Secret grant RoleBinding", 1},
-		{"wrong live binding stops rollout", "wrong binding", "does not match the chart", 1},
-		{"target namespace missing", "missing namespace", "reading target namespace", 0},
-		{"expected chart binding missing", "missing manifest", "missing the Role and RoleBinding", 0},
-		{"legacy chart retains broad permission", "legacy", "", 0},
+		{"verified grants", "success", "", 1, true},
+		{"XKS stages only its cached applications grant", "xks", "", 1, false},
+		{"changed targets stop rollout", "changed target", "missing the Role and RoleBinding", 0, false},
+		{"apply failure stops rollout", "fail apply", "binding apply forbidden", 1, false},
+		{"missing live binding stops rollout", "omit binding", "verifying Dashboard operator Secret grant RoleBinding", 1, false},
+		{"wrong live binding stops rollout", "wrong binding", "does not match the chart", 1, false},
+		{"target namespace removed after rendering", "missing namespace", "reading target namespace", 0, false},
+		{"expected chart binding missing", "missing manifest", "missing the Role and RoleBinding", 0, false},
+		{"legacy chart retains broad permission", "legacy", "", 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -142,9 +203,10 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 			switch {
 			case tt.wantError != "":
 				g.Expect(err).To(MatchError(ContainSubstring(tt.wantError)))
-			case tt.calls != 0:
+			case tt.wantDriftRequeue:
 				var requeue odherrors.RequeueAfterError
-				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "successful verification schedules a drift check: %v", err)
+				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "grants outside the cache schedule a drift check: %v", err)
+				g.Expect(requeue.After).To(Equal(15 * time.Minute))
 			default:
 				g.Expect(err).NotTo(HaveOccurred())
 			}

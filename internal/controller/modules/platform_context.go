@@ -54,6 +54,7 @@ func ResolvePlatformInputs(ctx context.Context, cli client.Client) (PlatformInpu
 // DSC-backed chart inputs and on platforms that support a DSC.
 func (platform *PlatformContext) ResolveModuleOperatorValues(ctx context.Context, reader client.Reader, handler ModuleHandler) error {
 	platform.OperatorValues = nil
+	platform.PendingOperatorValues = nil
 	provider, ok := handler.(DSCOperatorValuesProvider)
 	if !ok || (platform.Release.Name != cluster.OpenDataHub && platform.Release.Name != cluster.SelfManagedRhoai) {
 		return nil
@@ -63,7 +64,12 @@ func (platform *PlatformContext) ResolveModuleOperatorValues(ctx context.Context
 	if err != nil && !k8serr.IsNotFound(err) {
 		return fmt.Errorf("resolving DSC operator values for module %s: %w", handler.GetName(), err)
 	}
-	platform.OperatorValues = provider.OperatorValuesFromDSC(&DSCContext{DSC: dsc}, platform.Release)
+	values, pending, err := provider.OperatorValuesFromDSC(ctx, reader, &DSCContext{DSC: dsc}, platform.Release)
+	if err != nil {
+		return fmt.Errorf("resolving DSC operator values for module %s: %w", handler.GetName(), err)
+	}
+	platform.OperatorValues = values
+	platform.PendingOperatorValues = pending
 	return nil
 }
 

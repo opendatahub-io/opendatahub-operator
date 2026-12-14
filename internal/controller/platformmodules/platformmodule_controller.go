@@ -71,9 +71,9 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 				resourcepredicates.CreatedOrUpdatedOrDeletedLabeled(gates.UpgradeGateLabel, "true"),
 			)),
 		).
-		WithFinalizer(withModuleDeploymentClient(liveClient, modules.DefaultRegistry(), handlePlatformModuleDeletion)).
+		WithFinalizer(withModuleResourceClient(liveClient, modules.DefaultRegistry(), handlePlatformModuleDeletion)).
 		WithAction(checkPlatformModuleRunlevelGate).
-		WithAction(withModuleDeploymentClient(liveClient, modules.DefaultRegistry(), provisionModuleOperator)).
+		WithAction(provisionModuleOperator).
 		WithAction(helmrender.NewAction()).
 		WithAction(kustomizerender.NewAction()).
 		WithAction(provision.ExtractUpgradeGates).
@@ -81,8 +81,8 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
 		WithAction(recordIntendedInventory).
-		WithAction(stageModuleOperatorResources(modules.DefaultRegistry())).
-		WithAction(deploy.NewAction(
+		WithAction(withModuleResourceClient(liveClient, modules.DefaultRegistry(), stageModuleOperatorResources(modules.DefaultRegistry()))).
+		WithAction(withoutStagedResources(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
 			// and from platform on upgrades from 3.6.
 			// TODO: remove the legacy once upgrade from 3.5 is no longer supported
@@ -91,8 +91,8 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 			deploy.WithApplyOrder(),
 			deploy.WithContinueOnError(),
 			deploy.WithApplyCustomizer(gvk.Deployment, newModuleDeploymentCustomizer(modules.DefaultRegistry())),
-		)).
-		WithAction(updatePlatformModuleStatus)
+		))).
+		WithAction(withModuleResourceClient(liveClient, modules.DefaultRegistry(), updatePlatformModuleStatus))
 
 	// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
 	b = b.

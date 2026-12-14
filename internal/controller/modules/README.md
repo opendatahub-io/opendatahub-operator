@@ -323,6 +323,7 @@ Current `ModuleHandler` contract:
 | `MonitoringNamespace` | `DSCI.Spec.Monitoring.Namespace` | Namespace for the monitoring stack (empty when monitoring is unset or in xKS mode with no DSCI) |
 | `Release` | `rr.Release` | Platform identity and version |
 | `OperatorValues` | DSC via `DSCOperatorValuesProvider` | Module-specific inputs for ODH and RHOAI Helm charts. The platform resolves the DSC for opting-in modules before rendering and rechecks the values before staging. |
+| `PendingOperatorValues` | `DSCOperatorValuesProvider` | Inputs left out of `OperatorValues` until the cluster catches up, such as a target namespace that does not exist yet or is terminating. The chart renders without them and the PlatformModule retries every minute until they resolve. |
 
 XKS has no DSC. The Dashboard chart enables its XKS configuration and stages
 only the operator's applications-namespace Secret grant, without consulting the

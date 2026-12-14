@@ -24,6 +24,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
 
@@ -168,7 +169,16 @@ func (h *handler) BuildModuleCR(
 
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
-	targets := dashboardSecretTargetsFromDSC(dscCtx, cfg)
+	log := logf.FromContext(ctx)
+	targets, ineligible := dashboardSecretTargetsFromDSC(dscCtx, cfg)
+	if len(ineligible) > 0 {
+		log.Info("Dashboard Secret access is not granted in protected namespaces; omitting them from the Dashboard CR",
+			"namespaces", ineligible)
+	}
+	targets, pending, err := availableSecretTargets(ctx, cli, targets)
+	if err != nil {
+		return nil, fmt.Errorf("resolving Dashboard Secret targets: %w", err)
+	}
 	if targets.notebooks != "" {
 		spec[notebooksNamespaceValue] = targets.notebooks
 	}
@@ -195,6 +205,10 @@ func (h *handler) BuildModuleCR(
 	u.SetGroupVersionKind(h.Config.GVK)
 	u.SetName(h.Config.CRName)
 
+	if len(pending) > 0 {
+		log.Info("omitting Dashboard Secret targets from the Dashboard CR until their namespaces are ready", "pending", pending)
+		return u, odherrors.NewRequeueAfterError(pendingSecretTargetRequeue)
+	}
 	return u, nil
 }
 
