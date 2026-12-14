@@ -25,7 +25,7 @@ import yaml
 # Constants
 # ---------------------------------------------------------------------------
 
-GCSWEB_BASE = "https://gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com/gcs"
+GCSWEB_BASE = "https://gcs.ci.openshift.org/gcs"
 
 JIRA_BASE_URL = "https://redhat.atlassian.net"
 TEMPLATE_ISSUE_KEY = "RHOAIENG-79740"
