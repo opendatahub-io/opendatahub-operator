@@ -80,6 +80,7 @@ const (
 	kueueOcpOperatorDefaultChannel = "stable-v1.5"                              // Channel for the OCP Kueue Operator
 	kuadrantOpName                 = "rhcl-operator"                            // Name of the Red Hat Connectivity Link Operator subscription.
 	kuadrantNamespace              = "kuadrant-system"                          // Namespace for the Red Hat Connectivity Link Operator.
+	marketplaceNamespace           = "openshift-marketplace"                    // Namespace for the OLM marketplace CatalogSources and PackageManifests
 
 )
 

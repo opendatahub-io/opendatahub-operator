@@ -882,7 +882,10 @@ func (tc *TestContext) resolveOperatorChannel(packageName, channelName string) s
 	}
 
 	u, err := fetchResourceSync(tc.NewResourceOptions(
-		WithMinimalObject(gvk.PackageManifest, types.NamespacedName{Name: packageName}),
+		WithMinimalObject(gvk.PackageManifest, types.NamespacedName{
+			Name:      packageName,
+			Namespace: marketplaceNamespace,
+		}),
 		WithCustomErrorMsg("Failed to fetch PackageManifest %s", packageName),
 	))
 	if err != nil || u == nil {
@@ -2408,7 +2411,7 @@ func (tc *TestContext) createSubscription(nn types.NamespacedName, channelName s
 		},
 		Spec: &ofapi.SubscriptionSpec{
 			CatalogSource:          "redhat-operators",
-			CatalogSourceNamespace: "openshift-marketplace",
+			CatalogSourceNamespace: marketplaceNamespace,
 			Channel:                channelName,
 			Package:                nn.Name,
 			InstallPlanApproval:    ofapi.ApprovalAutomatic,
