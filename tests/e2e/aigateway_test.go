@@ -171,6 +171,49 @@ func aiGatewayTestSuite(t *testing.T) {
 				WithCustomErrorMsg("DSC should mirror AIGridReady=True and aiGrid managementState Managed"),
 			)
 		}},
+		{"Validate metering sub-component enabled", func(t *testing.T) {
+			t.Helper()
+			skipUnless(t, Tier1)
+
+			// shortcut: until the deployed ai-gateway-operator operand includes
+			// the metering sub-component (opendatahub-io/ai-gateway-operator#306),
+			// the AIGateway CRD in the cluster has no metering field and the API
+			// server prunes it from the module CR. This case asserts only what
+			// the DSC change owns: the field is accepted and retained, and
+			// enabling it must not degrade the parent AIGateway. Extend with
+			// .spec.metering propagation and MeteringReady=True assertions
+			// together with the AiGO image pin bump — note MeteringReady=True
+			// also requires Postgres and Redis reachable in the e2e cluster
+			// (the service exits at startup if either ping fails), neither of
+			// which the metering bundle deploys.
+			tc.EventuallyResourcePatched(
+				WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
+				WithMutateFunc(testf.TransformPipeline(
+					testf.Transform(`.spec.components.aigateway.managementState = "Managed"`),
+					testf.Transform(`.spec.components.aigateway.metering.managementState = "Managed"`),
+				)),
+				WithCondition(And(
+					jq.Match(`.spec.components.aigateway.managementState == "Managed"`),
+					jq.Match(`.spec.components.aigateway.metering.managementState == "Managed"`),
+				)),
+			)
+
+			// An unknown-to-the-operand sub-module is pruned by the AIGateway
+			// CRD, not a failure: the parent must stay Ready.
+			tc.EnsureResourceExists(
+				WithMinimalObject(moduleGVK, moduleCRNN),
+				WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
+				WithCondition(jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, status.ConditionTypeReady, metav1.ConditionTrue)),
+				WithCustomErrorMsg("AIGateway must stay Ready when metering is enabled at the DSC level"),
+			)
+
+			tc.EnsureResourceExists(
+				WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
+				WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
+				WithCondition(jq.Match(`.status.conditions[] | select(.type == "%sReady") | .status == "%s"`, componentApi.AIGatewayKind, metav1.ConditionTrue)),
+				WithCustomErrorMsg("DataScienceCluster should keep %sReady=True with metering enabled", componentApi.AIGatewayKind),
+			)
+		}},
 		{"Validate submodule conditions with mixed enablement", func(t *testing.T) {
 			t.Helper()
 			skipUnless(t, Tier1)
