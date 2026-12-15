@@ -122,13 +122,36 @@ func perIngressEnvoyFilterName(ingressName string) string {
 	return ingressName + "-authn"
 }
 
-// cookieSecretDigest returns the SHA-256 fingerprint of a cookie secret
-// value. The raw OAUTH2_PROXY_COOKIE_SECRET is a live session-encryption key;
-// callers assert on fingerprints so a failing equality, emptiness or
-// distinctness check cannot leak the key into test logs (CWE-532).
-func cookieSecretDigest(value []byte) string {
+// authSecretDigest returns the SHA-256 fingerprint of an authentication
+// secret value (cookie or client secret). The raw values are live
+// credentials; callers assert on fingerprints so a failing equality,
+// emptiness or distinctness check cannot leak them into test logs (CWE-532).
+func authSecretDigest(value []byte) string {
 	digest := sha256.Sum256(value)
 	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+// credsKeyFingerprint returns the SHA-256 fingerprint of the given key of a
+// credentials secret object. Missing or empty values are errors so callers
+// cannot fingerprint an absent credential.
+func credsKeyFingerprint(secret *corev1.Secret, key string) (string, error) {
+	value, ok := secret.Data[key]
+	if !ok || len(value) == 0 {
+		return "", fmt.Errorf("credentials secret %s has no %s", secret.Name, key)
+	}
+	return authSecretDigest(value), nil
+}
+
+// fetchClientSecretValue returns a SHA-256 fingerprint of the
+// OAUTH2_PROXY_CLIENT_SECRET of the named credentials Secret in the gateway
+// namespace. Fingerprints preserve equality semantics (distinct secrets yield
+// distinct fingerprints) without ever exposing the raw credential.
+func (tc *GatewayTestCtx) fetchClientSecretValue(ctx context.Context, credsName string) (string, error) {
+	secret := &corev1.Secret{}
+	if err := tc.Client().Get(ctx, types.NamespacedName{Name: credsName, Namespace: tc.gatewayNamespace()}, secret); err != nil {
+		return "", err
+	}
+	return credsKeyFingerprint(secret, gateway.EnvClientSecret)
 }
 
 // fetchCookieSecretValue returns a SHA-256 fingerprint of the
@@ -144,15 +167,26 @@ func (tc *GatewayTestCtx) fetchCookieSecretValue(ctx context.Context, credsName 
 	if !ok || len(value) == 0 {
 		return "", fmt.Errorf("credentials secret %s has no OAUTH2_PROXY_COOKIE_SECRET", credsName)
 	}
-	return cookieSecretDigest(value), nil
+	return authSecretDigest(value), nil
 }
 
-// cookieFingerprintEquals compares two cookie-secret fingerprints in constant
+// authFingerprintEquals compares two secret-value fingerprints in constant
 // time (CWE-208). The inputs are already SHA-256 fingerprints, not secrets,
 // but routing every comparison of this class through one constant-time
 // helper keeps the guarantee uniform and verifiable across all call sites.
-func cookieFingerprintEquals(a, b string) bool {
+func authFingerprintEquals(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// deploymentSecretHash returns the pod-template rollout hash of the given
+// Deployment object. A missing or empty annotation is an error so a cleared
+// hash cannot satisfy a change check.
+func deploymentSecretHash(deployment *appsv1.Deployment) (string, error) {
+	hash, ok := deployment.Spec.Template.Annotations[SecretHashAnnotation]
+	if !ok || hash == "" {
+		return "", fmt.Errorf("deployment %s/%s has no %s annotation", deployment.Namespace, deployment.Name, SecretHashAnnotation)
+	}
+	return hash, nil
 }
 
 // authProxyDeploymentAvailable reports whether the named kube-auth-proxy
@@ -192,7 +226,7 @@ func (tc *GatewayTestCtx) authStackServingError(ctx context.Context, ingresses [
 		if err != nil {
 			return fmt.Errorf("credentials secret %s: %w", credsName, err)
 		}
-		if !cookieFingerprintEquals(current, expected) {
+		if !authFingerprintEquals(current, expected) {
 			return fmt.Errorf("cookie secret of %s must be preserved (sessions survive), got a different value", credsName)
 		}
 	}
@@ -391,7 +425,7 @@ func (tc *GatewayTestCtx) ValidateAdditionalIngressAuthStack(t *testing.T) {
 		clientID := string(secret.Data["OAUTH2_PROXY_CLIENT_ID"])
 		require.NotEmpty(t, clientID, "client ID of %s should be non-empty", credsName)
 		for otherName, otherValue := range cookieValues {
-			require.False(t, cookieFingerprintEquals(otherValue, cookie),
+			require.False(t, authFingerprintEquals(otherValue, cookie),
 				"cookie secrets of %s and %s must be distinct", otherName, credsName)
 		}
 		cookieValues[credsName] = cookie
@@ -587,14 +621,14 @@ func (tc *GatewayTestCtx) validateAdditionalIngressCookieRotation(t *testing.T, 
 		if err != nil {
 			return false, err
 		}
-		return cookieFingerprintEquals(current, expectedCookies[alphaCreds]), nil
+		return authFingerprintEquals(current, expectedCookies[alphaCreds]), nil
 	}, tc.TestTimeouts.authGatewayTimeout, 2*time.Second).Should(BeFalse(),
 		"alpha's cookie secret must rotate after its credentials Secret is deleted")
 	for credsName := range expectedCookies {
 		value, err := tc.fetchCookieSecretValue(ctx, credsName)
 		require.NoError(t, err, "credentials secret %s should exist", credsName)
 		if credsName != alphaCreds {
-			require.True(t, cookieFingerprintEquals(expectedCookies[credsName], value),
+			require.True(t, authFingerprintEquals(expectedCookies[credsName], value),
 				"cookie secret of %s must be preserved while alpha rotates", credsName)
 		} else {
 			expectedCookies[credsName] = value
@@ -689,10 +723,10 @@ func (tc *GatewayTestCtx) validateAdditionalIngressOwnershipReclaim(t *testing.T
 			"sibling auth proxy must keep serving while alpha's credentials Secret is foreign-owned")
 		value, err := tc.fetchCookieSecretValue(ctx, kubeAuthProxyCredsName)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(cookieFingerprintEquals(value, expectedCookies[kubeAuthProxyCredsName])).To(BeTrue())
+		g.Expect(authFingerprintEquals(value, expectedCookies[kubeAuthProxyCredsName])).To(BeTrue())
 		value, err = tc.fetchCookieSecretValue(ctx, betaCreds)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(cookieFingerprintEquals(value, expectedCookies[betaCreds])).To(BeTrue())
+		g.Expect(authFingerprintEquals(value, expectedCookies[betaCreds])).To(BeTrue())
 	}, 30*time.Second, 5*time.Second).Should(Succeed(),
 		"the foreign-owned credentials Secret must not affect the default or sibling auth stacks")
 
@@ -722,7 +756,7 @@ func (tc *GatewayTestCtx) validateAdditionalIngressOwnershipReclaim(t *testing.T
 	}
 	reclaimed, err := tc.fetchCookieSecretValue(ctx, alphaCreds)
 	require.NoError(t, err)
-	require.False(t, cookieFingerprintEquals(expectedCookies[alphaCreds], reclaimed),
+	require.False(t, authFingerprintEquals(expectedCookies[alphaCreds], reclaimed),
 		"alpha's cookie secret should rotate when the operator reclaims the foreign-owned credentials Secret")
 	expectedCookies[alphaCreds] = reclaimed
 }
@@ -778,7 +812,7 @@ func (tc *GatewayTestCtx) validateAdditionalIngressCapacityIsolation(
 	for credsName, expected := range expectedCookies {
 		value, err := tc.fetchCookieSecretValue(ctx, credsName)
 		require.NoError(t, err, "credentials secret %s should exist", credsName)
-		require.True(t, cookieFingerprintEquals(expected, value),
+		require.True(t, authFingerprintEquals(expected, value),
 			"cookie secret of %s must be preserved while alpha's auth proxy is scaled to zero", credsName)
 	}
 
@@ -1334,7 +1368,7 @@ func (tc *OperatorResilienceTestCtx) ValidateAdditionalIngressAuthPersistenceAcr
 		for _, credsName := range credsNames {
 			value, err := gtc.fetchCookieSecretValue(ctx, credsName)
 			g.Expect(err).NotTo(HaveOccurred(), "credentials secret %s should exist after the restart", credsName)
-			g.Expect(cookieFingerprintEquals(value, cookiesBefore[credsName])).To(BeTrue(),
+			g.Expect(authFingerprintEquals(value, cookiesBefore[credsName])).To(BeTrue(),
 				"cookie secret of %s must survive the operator restart (sessions must not be invalidated)", credsName)
 		}
 		for _, proxyName := range proxyNames {

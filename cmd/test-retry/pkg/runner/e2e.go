@@ -61,6 +61,11 @@ func (r *E2ETestRunner) Run() error {
 	aggregateResult.FailedTest = append(aggregateResult.FailedTest, testResult.FailedTest...)
 	aggregateResult.PassedTest = append(aggregateResult.PassedTest, testResult.PassedTest...)
 
+	// Persist the report before any retry starts: if the job is killed
+	// mid-retry (e.g. prow timeout), the initial run's state already exists
+	// in the artifacts directory for the triage workflow.
+	r.persistJUnit(aggregateResult, "after initial run")
+
 	if r.opts.Config.Verbose {
 		fmt.Printf("Initial run: %d passed, %d failed, %d skipped\n",
 			len(testResult.PassedTest), len(testResult.FailedTest), 0)
@@ -94,6 +99,11 @@ func (r *E2ETestRunner) Run() error {
 		// Add retry results to aggregate
 		aggregateResult.FailedTest = append(aggregateResult.FailedTest, retrySummary.FailedTest...)
 		aggregateResult.PassedTest = append(aggregateResult.PassedTest, retrySummary.PassedTest...)
+
+		// Update the persisted report after each retry attempt, so the
+		// latest state is available even if the job is killed before the
+		// next attempt completes.
+		r.persistJUnit(aggregateResult, fmt.Sprintf("after retry %d", attempt))
 
 		lastTestResult = retrySummary
 
@@ -469,6 +479,21 @@ func (r *E2ETestRunner) exportJUnit(result *types.TestResult) error {
 		OutputPath: r.opts.JUnitOutputPath,
 		SuiteName:  "e2e-test",
 	})
+}
+
+// persistJUnit writes the aggregated results so the latest state survives an
+// abrupt job termination (e.g. prow timeout). Best effort: warns, never fails.
+func (r *E2ETestRunner) persistJUnit(result *types.TestResult, phase string) {
+	if r.opts.JUnitOutputPath == "" || result == nil {
+		return
+	}
+	if err := r.exportJUnit(result); err != nil {
+		fmt.Printf("Warning: failed to persist JUnit XML (%s): %v\n", phase, err)
+		return
+	}
+	if r.opts.Config != nil && r.opts.Config.Verbose {
+		fmt.Printf("JUnit XML persisted (%s) to %s\n", phase, r.opts.JUnitOutputPath)
+	}
 }
 
 // exportJUnitBestEffort writes a JUnit file with whatever results were

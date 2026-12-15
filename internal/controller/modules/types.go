@@ -99,11 +99,6 @@ type ModuleHandler interface {
 	// the CR (or its CRD) does not exist, making the call idempotent.
 	DeleteModuleCR(ctx context.Context, cli client.Client) error
 
-	// DeleteOperatorResources renders the module's operator manifests and
-	// deletes each resource from the cluster. Used by the two-phase cleanup
-	// action after the module CR has been confirmed deleted.
-	DeleteOperatorResources(ctx context.Context, cli client.Client, platform *PlatformContext) error
-
 	// WriteDSCComponentStatus sets the module's managementState and
 	// releases on the typed DSC status field
 	// (e.g. dsc.Status.Components.AIGateway). Called during status
@@ -249,6 +244,9 @@ type ModuleStatus struct {
 	// .status.releases on the module CR. Mirrored into the DSC
 	// status so consumers can inspect per-module release metadata.
 	Releases []common.ComponentRelease
+	// Deleting comes from the same read as Conditions, so readiness cannot
+	// mirror Ready from a CR that is already terminating.
+	Deleting bool
 }
 
 // OperatorManifests holds the manifest descriptors returned by a module handler.
@@ -341,8 +339,7 @@ const (
 	ConfigFromDSCI
 )
 
-// RegistrationOption configures optional orchestration metadata when adding
-// a module to the registry.
+// RegistrationOption configures metadata when adding a module to the registry.
 type RegistrationOption func(*registryEntry)
 
 // WithRunlevel sets the runlevel for DAG-based ordering. Lower runlevels

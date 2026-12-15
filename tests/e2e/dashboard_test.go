@@ -11,11 +11,13 @@ import (
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
+	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	dashboardModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
@@ -45,6 +47,7 @@ const (
 	// produced by the v2<->v3 conversion webhook.
 	maasConsumerPortalConditionType = "MaaSConsumerPortalAvailable"
 	dashboardReadyConditionType     = "DashboardReady"
+	unsupportedPlatformReason       = "UnsupportedPlatform"
 	monitoringViewClusterRole       = "cluster-monitoring-view"
 
 	// reconcileNudgeAnnotation is a test-owned annotation written to the Dashboard CR
@@ -250,15 +253,24 @@ func (tc *DashboardTestCtx) createMissingRoles(t *testing.T) {
 	})
 }
 
-// ValidateOperandsOwnerReferences overrides the ComponentTestCtx method to
-// accept both Dashboard and DataScienceCluster as valid owners. With the
-// module architecture the controller deployment is owned by DSC (deployed
-// by the ODH Operator via Helm), while operand deployments are owned by
-// the Dashboard CR (deployed by the dashboard-operator).
+// ValidateOperandsOwnerReferences checks the tracker's operator ownership on
+// every platform and Dashboard's operand ownership on OpenShift.
 func (tc *DashboardTestCtx) ValidateOperandsOwnerReferences(t *testing.T) {
 	t.Helper()
 
 	skipUnless(t, Smoke)
+
+	tracker := &configApi.PlatformModule{}
+	tc.FetchTypedResource(tracker, WithMinimalObject(gvk.PlatformModule, types.NamespacedName{Name: tc.ModuleHandler.GetName()}))
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace, Name: dashboardControllerDeployment}),
+		WithCondition(jq.Match(
+			`any(.metadata.ownerReferences[]?; .controller == true and .apiVersion == "%s"`+
+				` and .kind == "%s" and .name == "%s" and .uid == "%s")`,
+			gvk.PlatformModule.GroupVersion().String(), gvk.PlatformModule.Kind, tracker.Name, tracker.UID,
+		)),
+		WithCustomErrorMsg("Dashboard module operator Deployment should be controlled by its PlatformModule tracker"),
+	)
 
 	if tc.IsXKS() {
 		t.Skip("Skipping test because operands ownership by component CR is not enforced/guaranteed on XKS platform")
@@ -268,7 +280,8 @@ func (tc *DashboardTestCtx) ValidateOperandsOwnerReferences(t *testing.T) {
 		WithMinimalObject(gvk.Deployment, types.NamespacedName{Namespace: tc.AppsNamespace}),
 		WithListOptions(
 			&client.ListOptions{
-				Namespace: tc.AppsNamespace,
+				Namespace:     tc.AppsNamespace,
+				FieldSelector: fields.OneTermNotEqualSelector("metadata.name", dashboardControllerDeployment),
 				LabelSelector: k8slabels.Set{
 					labels.PlatformPartOf: strings.ToLower(tc.GVK.Kind),
 				}.AsSelector(),
@@ -276,10 +289,7 @@ func (tc *DashboardTestCtx) ValidateOperandsOwnerReferences(t *testing.T) {
 		),
 		WithCondition(
 			HaveEach(
-				SatisfyAny(
-					jq.Match(`.metadata.ownerReferences[0].kind == "%s"`, tc.GVK.Kind),
-					jq.Match(`.metadata.ownerReferences[0].kind == "Platform"`),
-				),
+				jq.Match(`any(.metadata.ownerReferences[]?; .controller == true and .kind == "%s" and .name == "%s")`, tc.GVK.Kind, tc.NamespacedName.Name),
 			),
 		),
 		WithCustomErrorMsg("Deployment resources with correct owner references should exist"),
@@ -287,7 +297,7 @@ func (tc *DashboardTestCtx) ValidateOperandsOwnerReferences(t *testing.T) {
 }
 
 // ValidateUpdateDeploymentsResources overrides the ComponentTestCtx method to
-// only test the controller deployment (owned by DSC). Operand deployments
+// only test the controller deployment (owned by PlatformModule). Operand deployments
 // (e.g. rhods-dashboard) are owned and reconciled by the dashboard-operator,
 // so external replica changes are expected to be reverted — that is correct
 // module behavior, not a test failure.
@@ -738,34 +748,70 @@ func (tc *DashboardTestCtx) ValidateV2DSCDashboardSelection(t *testing.T) {
 			jq.Match(`.spec.maasPortal.managementState == "Managed"`),
 		)),
 	)
+
+	// Portal-only is ready only on self-managed RHOAI. ODH keeps the Dashboard
+	// module and portal submodule Managed, but reports the removed core dashboard
+	// and unsupported portal through each API version's condition names.
+	v3StatusCondition := And(
+		jq.Match(`.status.components.dashboard.managementState == "Managed"`),
+		jq.Match(`.status.components.maasPortal.managementState == "Managed"`),
+	)
+	v2StatusCondition := And(
+		jq.Match(`.status.components.dashboard.managementState == "Managed"`),
+		jq.Match(`.status.components.maasConsumerPortal.managementState == "Managed"`),
+	)
+	if cluster.GetRelease().Name == cluster.SelfManagedRhoai {
+		v3StatusCondition = And(
+			v3StatusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasPortalConditionType, metav1.ConditionTrue),
+		)
+		v2StatusCondition = And(
+			v2StatusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasConsumerPortalConditionType, metav1.ConditionTrue),
+		)
+	} else {
+		v3StatusCondition = And(
+			v3StatusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, dashboardReadyConditionType, status.RemovedReason),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasPortalConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, maasPortalConditionType, unsupportedPlatformReason),
+		)
+		v2StatusCondition = And(
+			v2StatusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, dashboardReadyConditionType, status.RemovedReason),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasConsumerPortalConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, maasConsumerPortalConditionType, unsupportedPlatformReason),
+		)
+	}
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
-		WithCondition(And(
-			jq.Match(`.status.components.dashboard.managementState == "Managed"`),
-			jq.Match(`.status.components.maasPortal.managementState == "Managed"`),
-			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
-			jq.Match(`any(.status.conditions[]; .type == "%s")`, maasPortalConditionType),
-		)),
+		WithCondition(v3StatusCondition),
+		WithCustomErrorMsg("v3 DSC should report the platform-specific portal-only lifecycle result"),
 	)
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceClusterV2, tc.DataScienceClusterNamespacedName),
+		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
 		WithCondition(And(
 			jq.Match(`.spec.components.dashboard.managementState == "Removed"`),
 			jq.Match(`.spec.components.dashboard.maasConsumerPortal.managementState == "Managed"`),
 			jq.Match(`.status.components.dashboard.managementState == "Managed"`),
 			jq.Match(`.status.components.maasConsumerPortal.managementState == "Managed"`),
-			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
-			// The v3 MaaSPortalAvailable condition must surface under its v2
-			// spelling through the conversion webhook.
-			jq.Match(`any(.status.conditions[]; .type == "%s")`, maasConsumerPortalConditionType),
+			v2StatusCondition,
 		)),
+		WithCustomErrorMsg("v2 DSC should report the platform-specific portal-only lifecycle result"),
 	)
 }
 
 // ValidatePortalOnlyKeepsOperatorUp verifies the compound-OR contract: with the
 // core Dashboard Removed but the MaaS Consumer Portal Managed, the shared
 // dashboard-operator Deployment (and the Dashboard module CR) must stay up.
+// MaaS Portal is supported only on self-managed RHOAI, so ODH must instead
+// report the dashboard as Removed and the portal as UnsupportedPlatform.
 func (tc *DashboardTestCtx) ValidatePortalOnlyKeepsOperatorUp(t *testing.T) {
 	t.Helper()
 
@@ -810,21 +856,33 @@ func (tc *DashboardTestCtx) ValidatePortalOnlyKeepsOperatorUp(t *testing.T) {
 		WithCustomErrorMsg("Dashboard module CR should project standard Removed and maasPortal Managed"),
 	)
 
-	// DSC status must reflect the active Dashboard module and its Managed portal submodule.
+	// DSC status must reflect the active Dashboard module and its Managed portal
+	// submodule. Portal-only is an available workload only on self-managed RHOAI.
+	statusCondition := And(
+		jq.Match(`.status.components.dashboard.managementState == "Managed"`),
+		jq.Match(`.status.components.maasPortal.managementState == "Managed"`),
+	)
+	if cluster.GetRelease().Name == cluster.SelfManagedRhoai {
+		statusCondition = And(
+			statusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasPortalConditionType, metav1.ConditionTrue),
+		)
+	} else {
+		statusCondition = And(
+			statusCondition,
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, dashboardReadyConditionType, status.RemovedReason),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, maasPortalConditionType, metav1.ConditionFalse),
+			jq.Match(`.status.conditions[] | select(.type == "%s") | .reason == "%s"`, maasPortalConditionType, unsupportedPlatformReason),
+		)
+	}
+
 	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.DataScienceCluster, tc.DataScienceClusterNamespacedName),
 		WithEventuallyTimeout(tc.TestTimeouts.longEventuallyTimeout),
-		WithCondition(And(
-			jq.Match(`.status.components.dashboard.managementState == "Managed"`),
-			jq.Match(`.status.components.maasPortal.managementState == "Managed"`),
-			jq.Match(`.status.conditions[] | select(.type == "%s") | .status == "%s"`, dashboardReadyConditionType, metav1.ConditionTrue),
-			jq.Match(`any(.status.conditions[]; .type == "%s")`, maasPortalConditionType),
-		)),
-		WithCustomErrorMsg(
-			"DSC Dashboard and MaaS Consumer Portal statuses should be Managed with %s=True and the %s condition present",
-			dashboardReadyConditionType,
-			maasPortalConditionType,
-		),
+		WithCondition(statusCondition),
+		WithCustomErrorMsg("DSC should report the platform-specific portal-only lifecycle result"),
 	)
 }
 

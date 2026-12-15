@@ -31,7 +31,6 @@ import (
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
-	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
@@ -57,6 +56,7 @@ const (
 
 	// Operators constants.
 	defaultOperatorChannel         = "stable"                                   // The default channel to install/check operators
+	autoDetectOperatorChannel      = ""                                         // Empty channel: use the package default channel from its PackageManifest
 	kueueOpName                    = "kueue-operator"                           // Name of the Kueue Operator
 	certManagerOpName              = "openshift-cert-manager-operator"          // Name of the cert-manager Operator
 	certManagerOpNamespace         = "cert-manager-operator"                    // Name of the cert-manager Namespace
@@ -80,6 +80,7 @@ const (
 	kueueOcpOperatorDefaultChannel = "stable-v1.5"                              // Channel for the OCP Kueue Operator
 	kuadrantOpName                 = "rhcl-operator"                            // Name of the Red Hat Connectivity Link Operator subscription.
 	kuadrantNamespace              = "kuadrant-system"                          // Namespace for the Red Hat Connectivity Link Operator.
+	marketplaceNamespace           = "openshift-marketplace"                    // Namespace for the OLM marketplace CatalogSources and PackageManifests
 
 )
 
@@ -570,11 +571,11 @@ func getControllerDeploymentNameByPlatform(platform common.Platform) string {
 func getDashboardRouteNameByPlatform(platform common.Platform) string {
 	switch platform {
 	case cluster.SelfManagedRhoai:
-		return gateway.DashboardRouteNameRHOAI
+		return dashboardRouteNameRHOAI
 	case cluster.OpenDataHub:
-		return gateway.DashboardRouteNameODH
+		return dashboardRouteNameODH
 	default:
-		return gateway.DashboardRouteNameODH
+		return dashboardRouteNameODH
 	}
 }
 

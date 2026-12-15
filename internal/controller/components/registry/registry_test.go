@@ -22,8 +22,7 @@ import (
 )
 
 type fakeComponentHandler struct {
-	name    string
-	enabled bool
+	name string
 }
 
 func (f *fakeComponentHandler) Init(_ common.Platform, _ operatorconfig.OperatorSettings) error {
@@ -43,16 +42,16 @@ func (f *fakeComponentHandler) GroupVersionKind() schema.GroupVersionKind {
 	return schema.GroupVersionKind{}
 }
 func (f *fakeComponentHandler) IsEnabled(_ *dscApi.DataScienceCluster) bool {
-	return f.enabled
+	return true
 }
 
 func TestForEachSkipsSuppressedComponents(t *testing.T) {
 	g := NewWithT(t)
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "comp-a", enabled: true})
-	reg.Add(&fakeComponentHandler{name: "comp-b", enabled: true})
-	reg.Add(&fakeComponentHandler{name: "comp-c", enabled: true})
+	reg.Add(&fakeComponentHandler{name: "comp-a"})
+	reg.Add(&fakeComponentHandler{name: "comp-b"})
+	reg.Add(&fakeComponentHandler{name: "comp-c"})
 
 	reg.Disable("comp-b")
 
@@ -73,8 +72,8 @@ func TestForEachVisitsAllWhenNoneSuppressed(t *testing.T) {
 	g := NewWithT(t)
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "comp-x", enabled: true})
-	reg.Add(&fakeComponentHandler{name: "comp-y", enabled: true})
+	reg.Add(&fakeComponentHandler{name: "comp-x"})
+	reg.Add(&fakeComponentHandler{name: "comp-y"})
 
 	var visited []string
 	err := reg.ForEach(func(ch registry.ComponentHandler) error {
@@ -90,13 +89,20 @@ func TestForEachCollectsErrors(t *testing.T) {
 	g := NewWithT(t)
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "comp-err", enabled: true})
+	reg.Add(&fakeComponentHandler{name: "alpha"})
+	reg.Add(&fakeComponentHandler{name: "middle"})
+	reg.Add(&fakeComponentHandler{name: "zebra"})
+	failures := map[string]error{"alpha": errors.New("first failure"), "zebra": errors.New("last failure")}
+	var visited []string
 
 	err := reg.ForEach(func(ch registry.ComponentHandler) error {
-		return errors.New("test error")
+		visited = append(visited, ch.GetName())
+		return failures[ch.GetName()]
 	})
 
-	g.Expect(err).Should(HaveOccurred())
+	g.Expect(visited).To(Equal([]string{"alpha", "middle", "zebra"}))
+	g.Expect(errors.Is(err, failures["alpha"])).To(BeTrue())
+	g.Expect(errors.Is(err, failures["zebra"])).To(BeTrue())
 }
 
 func TestAddSyncsProvisionRegistry(t *testing.T) {
@@ -107,7 +113,7 @@ func TestAddSyncsProvisionRegistry(t *testing.T) {
 	t.Cleanup(func() { prov.Reset() })
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "sync-comp", enabled: true},
+	reg.Add(&fakeComponentHandler{name: "sync-comp"},
 		registry.WithRunlevel(dag.RL(31)))
 
 	order, found := prov.LookupOrder("sync-comp")
@@ -132,14 +138,14 @@ func TestReAddAfterDisableReenables(t *testing.T) {
 	t.Cleanup(func() { prov.Reset() })
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "readd-comp", enabled: true},
+	reg.Add(&fakeComponentHandler{name: "readd-comp"},
 		registry.WithRunlevel(dag.RL(31)))
 
 	reg.Disable("readd-comp")
 
 	// Re-Add must re-enable the provision node (matches the previous
 	// double-registration behavior in cmd/main.go) and keep the runlevel.
-	reg.Add(&fakeComponentHandler{name: "readd-comp", enabled: true},
+	reg.Add(&fakeComponentHandler{name: "readd-comp"},
 		registry.WithRunlevel(dag.RL(31)))
 
 	order, found := prov.LookupOrder("readd-comp")
@@ -163,9 +169,9 @@ func TestForEachIsDeterministic(t *testing.T) {
 	g := NewWithT(t)
 
 	reg := &registry.Registry{}
-	reg.Add(&fakeComponentHandler{name: "zebra", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-	reg.Add(&fakeComponentHandler{name: "alpha", enabled: true}, registry.WithRunlevel(dag.RL(20)))
-	reg.Add(&fakeComponentHandler{name: "middle", enabled: true}, registry.WithRunlevel(dag.RL(20)))
+	reg.Add(&fakeComponentHandler{name: "zebra"})
+	reg.Add(&fakeComponentHandler{name: "alpha"})
+	reg.Add(&fakeComponentHandler{name: "middle"})
 
 	var visited []string
 	err := reg.ForEach(func(ch registry.ComponentHandler) error {
@@ -181,7 +187,7 @@ func TestLookup(t *testing.T) {
 	g := NewWithT(t)
 
 	reg := &registry.Registry{}
-	h := &fakeComponentHandler{name: "findme", enabled: true}
+	h := &fakeComponentHandler{name: "findme"}
 	reg.Add(h)
 
 	g.Expect(reg.Lookup("findme")).Should(Equal(h))

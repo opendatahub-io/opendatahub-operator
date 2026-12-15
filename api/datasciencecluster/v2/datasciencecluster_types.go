@@ -69,6 +69,10 @@ type Components struct {
 	// Feast Operator component configuration.
 	FeastOperator componentApi.DSCFeastOperator `json:"feastoperator,omitempty"`
 
+	// Data exposes DCH at its canonical v3 path. Feature Store and Data Registry
+	// remain configured through feastoperator for v2 compatibility.
+	Data componentApi.DSCDataV2 `json:"data,omitempty"`
+
 	// LlamaStack Operator component configuration.
 	// Deprecated: Use OGX instead. This field is kept for backward compatibility only.
 	LlamaStackOperator componentApi.DSCLlamaStackOperator `json:"llamastackoperator,omitempty"`

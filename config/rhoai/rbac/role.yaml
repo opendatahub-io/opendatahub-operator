@@ -357,6 +357,7 @@ rules:
 - apiGroups:
   - config.opendatahub.io
   resources:
+  - platformmodules
   - platforms
   verbs:
   - create
@@ -369,12 +370,14 @@ rules:
 - apiGroups:
   - config.opendatahub.io
   resources:
+  - platformmodules/finalizers
   - platforms/finalizers
   verbs:
   - update
 - apiGroups:
   - config.opendatahub.io
   resources:
+  - platformmodules/status
   - platforms/status
   verbs:
   - get

@@ -188,6 +188,88 @@ spec:
                         pattern: ^(Managed|Unmanaged|Force|Removed)$
                         type: string
                     type: object
+                  data:
+                    description: |-
+                      Data exposes DCH at its canonical v3 path. Feature Store and Data Registry
+                      remain configured through feastoperator for v2 compatibility.
+                    properties:
+                      dataConnectHub:
+                        description: |-
+                          DataConnectHub configures DCH within the shared Data module. An omitted
+                          managementState is treated as Removed.
+                        properties:
+                          gateway:
+                            description: Gateway overrides the platform-discovered
+                              Gateway.
+                            properties:
+                              name:
+                                description: Name is the Gateway resource name.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: Gateway name must not be blank
+                                  rule: self.trim() != ''
+                              namespace:
+                                description: Namespace contains the Gateway resource.
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: Gateway namespace must not be blank
+                                  rule: self.trim() != ''
+                            required:
+                            - name
+                            - namespace
+                            type: object
+                          managementState:
+                            description: |-
+                              Set to one of the following values:
+
+                              - "Managed" : the operator is actively managing the component and trying to keep it active.
+                                            It will only upgrade the component if it is safe to do so
+
+                              - "Removed" : the operator is actively managing the component and will not install it,
+                                            or if it is installed, the operator will try to remove it
+                            enum:
+                            - Managed
+                            - Removed
+                            pattern: ^(Managed|Unmanaged|Force|Removed)$
+                            type: string
+                          namespace:
+                            default: odh-dch-infra
+                            description: |-
+                              Namespace contains the DCH services, not the module/controller.
+                              Defaults to "odh-dch-infra" when omitted, or when empty and Managed.
+                              A non-empty namespace cannot change while DCH remains Managed;
+                              set Removed before changing it.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                          tokenReviewAudiences:
+                            description: |-
+                              TokenReviewAudiences overrides platform-discovered service-account audiences.
+                              Omitted or empty means use platform discovery.
+                            items:
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            maxItems: 32
+                            type: array
+                            x-kubernetes-list-type: set
+                            x-kubernetes-validations:
+                            - message: TokenReview audiences must not be blank
+                              rule: self.all(audience, audience.trim() != '')
+                        type: object
+                        x-kubernetes-validations:
+                        - message: DCH namespace is immutable while Managed; set Removed
+                            before changing it
+                          rule: '!has(self.managementState) || self.managementState
+                            != ''Managed'' || !has(oldSelf.managementState) || oldSelf.managementState
+                            != ''Managed'' || !has(oldSelf.__namespace__) || oldSelf.__namespace__
+                            == '''' || (has(self.__namespace__) && self.__namespace__
+                            == oldSelf.__namespace__)'
+                    type: object
                   databaseservice:
                     description: DatabaseService module configuration.
                     properties:
@@ -1882,6 +1964,82 @@ spec:
                   data:
                     description: Data component configuration.
                     properties:
+                      dataConnectHub:
+                        description: |-
+                          DataConnectHub is installed by the existing Data module operator. An
+                          omitted managementState is treated as Removed.
+                        properties:
+                          gateway:
+                            description: Gateway overrides the platform-discovered
+                              Gateway.
+                            properties:
+                              name:
+                                description: Name is the Gateway resource name.
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: Gateway name must not be blank
+                                  rule: self.trim() != ''
+                              namespace:
+                                description: Namespace contains the Gateway resource.
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: Gateway namespace must not be blank
+                                  rule: self.trim() != ''
+                            required:
+                            - name
+                            - namespace
+                            type: object
+                          managementState:
+                            description: |-
+                              Set to one of the following values:
+
+                              - "Managed" : the operator is actively managing the component and trying to keep it active.
+                                            It will only upgrade the component if it is safe to do so
+
+                              - "Removed" : the operator is actively managing the component and will not install it,
+                                            or if it is installed, the operator will try to remove it
+                            enum:
+                            - Managed
+                            - Removed
+                            pattern: ^(Managed|Unmanaged|Force|Removed)$
+                            type: string
+                          namespace:
+                            default: odh-dch-infra
+                            description: |-
+                              Namespace contains the DCH services, not the module/controller.
+                              Defaults to "odh-dch-infra" when omitted, or when empty and Managed.
+                              A non-empty namespace cannot change while DCH remains Managed;
+                              set Removed before changing it.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                          tokenReviewAudiences:
+                            description: |-
+                              TokenReviewAudiences overrides platform-discovered service-account audiences.
+                              Omitted or empty means use platform discovery.
+                            items:
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            maxItems: 32
+                            type: array
+                            x-kubernetes-list-type: set
+                            x-kubernetes-validations:
+                            - message: TokenReview audiences must not be blank
+                              rule: self.all(audience, audience.trim() != '')
+                        type: object
+                        x-kubernetes-validations:
+                        - message: DCH namespace is immutable while Managed; set Removed
+                            before changing it
+                          rule: '!has(self.managementState) || self.managementState
+                            != ''Managed'' || !has(oldSelf.managementState) || oldSelf.managementState
+                            != ''Managed'' || !has(oldSelf.__namespace__) || oldSelf.__namespace__
+                            == '''' || (has(self.__namespace__) && self.__namespace__
+                            == oldSelf.__namespace__)'
                       dataRegistry:
                         description: DSCDataRegistry defines the Data Registry configuration
                           exposed in a DSC.
