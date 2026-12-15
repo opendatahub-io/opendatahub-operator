@@ -871,6 +871,41 @@ func (tc *TestContext) FetchActualSubscription(nn types.NamespacedName) (*ofapi.
 	return sub, nil
 }
 
+// resolveOperatorChannel returns a non-empty channelName unchanged and resolves an
+// empty one from the package's PackageManifest defaultChannel (empty again when
+// unresolvable, letting OLM pick the default). This keeps tests working across
+// catalog channel restructuring, e.g. redhat-operator-index:v5.0 defaulting
+// rhcl-operator to "stable-1.5" instead of "stable".
+func (tc *TestContext) resolveOperatorChannel(packageName, channelName string) string {
+	if channelName != "" {
+		return channelName
+	}
+
+	u, err := fetchResourceSync(tc.NewResourceOptions(
+		WithMinimalObject(gvk.PackageManifest, types.NamespacedName{
+			Name:      packageName,
+			Namespace: marketplaceNamespace,
+		}),
+		WithCustomErrorMsg("Failed to fetch PackageManifest %s", packageName),
+	))
+	if err != nil || u == nil {
+		tc.Logf("could not resolve default channel for package %s, letting OLM pick it: %v", packageName, err)
+
+		return ""
+	}
+
+	defaultChannel, found, _ := unstructured.NestedString(u.Object, "status", "defaultChannel")
+	if !found {
+		tc.Logf("PackageManifest %s has no defaultChannel, letting OLM pick the channel", packageName)
+
+		return ""
+	}
+
+	tc.Logf("resolved default channel %q for package %s", defaultChannel, packageName)
+
+	return defaultChannel
+}
+
 // EnsureSubscriptionExistsOrCreate ensures that the specified Subscription exists.
 // If the Subscription is missing, it will be created; if it already exists, no action is taken.
 // This function reuses the `EventuallyResourceCreatedOrUpdated` logic to guarantee that the Subscription
@@ -884,6 +919,9 @@ func (tc *TestContext) FetchActualSubscription(nn types.NamespacedName) (*ofapi.
 func (tc *TestContext) EnsureSubscriptionExistsOrCreate(nn types.NamespacedName, channelName string) *unstructured.Unstructured {
 	// Construct a resource identifier.
 	resourceID := resources.FormatNamespacedName(nn)
+
+	// An empty channel selects the package's default channel.
+	channelName = tc.resolveOperatorChannel(nn.Name, channelName)
 
 	// Create the subscription object using the necessary values (adapt as needed)
 	sub := tc.createSubscription(nn, channelName)
@@ -2373,7 +2411,7 @@ func (tc *TestContext) createSubscription(nn types.NamespacedName, channelName s
 		},
 		Spec: &ofapi.SubscriptionSpec{
 			CatalogSource:          "redhat-operators",
-			CatalogSourceNamespace: "openshift-marketplace",
+			CatalogSourceNamespace: marketplaceNamespace,
 			Channel:                channelName,
 			Package:                nn.Name,
 			InstallPlanApproval:    ofapi.ApprovalAutomatic,
