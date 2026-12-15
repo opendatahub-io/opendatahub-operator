@@ -120,7 +120,8 @@ func (tc *DSCTestCtx) ValidateOperatorsInstallation(t *testing.T) {
 			useOLMv1:            true,
 			useOLMv1ByDefault:   false,
 		},
-		{nn: types.NamespacedName{Name: kuadrantOpName, Namespace: kuadrantNamespace}, skipOperatorGroup: false, globalOperatorGroup: true, channel: defaultOperatorChannel},
+		// rhcl-operator: channel autodetected; index v5.0 defaults to "stable-1.5" instead of "stable".
+		{nn: types.NamespacedName{Name: kuadrantOpName, Namespace: kuadrantNamespace}, skipOperatorGroup: false, globalOperatorGroup: true, channel: autoDetectOperatorChannel},
 		{
 			nn:                  types.NamespacedName{Name: kueueOpName, Namespace: kueueOcpOperatorNamespace},
 			skipOperatorGroup:   false,

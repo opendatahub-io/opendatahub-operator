@@ -56,6 +56,7 @@ const (
 
 	// Operators constants.
 	defaultOperatorChannel         = "stable"                                   // The default channel to install/check operators
+	autoDetectOperatorChannel      = ""                                         // Empty channel: use the package default channel from its PackageManifest
 	kueueOpName                    = "kueue-operator"                           // Name of the Kueue Operator
 	certManagerOpName              = "openshift-cert-manager-operator"          // Name of the cert-manager Operator
 	certManagerOpNamespace         = "cert-manager-operator"                    // Name of the cert-manager Namespace
@@ -79,6 +80,7 @@ const (
 	kueueOcpOperatorDefaultChannel = "stable-v1.5"                              // Channel for the OCP Kueue Operator
 	kuadrantOpName                 = "rhcl-operator"                            // Name of the Red Hat Connectivity Link Operator subscription.
 	kuadrantNamespace              = "kuadrant-system"                          // Namespace for the Red Hat Connectivity Link Operator.
+	marketplaceNamespace           = "openshift-marketplace"                    // Namespace for the OLM marketplace CatalogSources and PackageManifests
 
 )
 
