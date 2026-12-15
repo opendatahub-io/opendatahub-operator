@@ -1,13 +1,12 @@
 module github.com/opendatahub-io/opendatahub-operator/v2/cmd/test-retry
 
-go 1.26.5
+go 1.27.0
 
-toolchain go1.26.11
-
-require github.com/opendatahub-io/opendatahub-operator/v2 v2.0.0
+toolchain go1.27.4
 
 require (
 	github.com/google/go-github/v67 v67.0.0
+	github.com/opendatahub-io/opendatahub-operator/v2 v2.0.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1

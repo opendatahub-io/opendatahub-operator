@@ -568,7 +568,7 @@ $(OPERATOR_SDK): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(LOCALBIN) ## Download golangci-lint locally if necessary.
-	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
+	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION),-go$(GO_VERSION))
 
 OS=$(shell uname -s)
 ARCH=$(shell uname -m)
@@ -1077,14 +1077,16 @@ clean: clean-manifests $(GOLANGCI_LINT)
 # $1 - target path with name of binary (ideally with version)
 # $2 - package url which can be installed
 # $3 - specific version of package
+# $4 - optional suffix for the cached binary
 define go-install-tool
-@[ -f "$(1)-$(3)" ] || { \
+@[ -f "$(1)-$(3)$(4)" ] || { \
 set -e; \
 package=$(2)@$(3) ;\
 echo "Downloading $${package}" ;\
-rm -f "$(1)" || true ;\
-GOTOOLCHAIN="go$(GO_VERSION)" GOBIN="$(LOCALBIN)" go install "$${package}" ;\
-mv "$(1)" "$(1)-$(3)" ;\
+install_dir=$$(mktemp -d "$(LOCALBIN)/.go-install.XXXXXX") ;\
+trap 'rm -rf -- "$$install_dir"' EXIT ;\
+GOTOOLCHAIN="go$(GO_VERSION)" GOBIN="$$install_dir" go install "$${package}" ;\
+mv "$$install_dir/$(notdir $(1))" "$(1)-$(3)$(4)" ;\
 } ;\
-[ "$$(readlink "$(1)")" = "$(1)-$(3)" ] || ln -sf "$(1)-$(3)" "$(1)"
+[ "$$(readlink "$(1)")" = "$(1)-$(3)$(4)" ] || ln -sf "$(1)-$(3)$(4)" "$(1)"
 endef

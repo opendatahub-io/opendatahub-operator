@@ -45,6 +45,9 @@ const PSAElevatedBy = "opendatahub.io/psa-elevated-by"
 // Gateway-to-Authorino TLS when Authorino uses a TLS listener.
 const AuthorinoTLSBootstrap = "security.opendatahub.io/authorino-tls-bootstrap"
 
+// DashboardRedirects is the GatewayConfig annotation for opting out of legacy Dashboard redirects.
+const DashboardRedirects = "platform.opendatahub.io/dashboard-redirects"
+
 // Connection annotation for referencing secrets containing connection information.
 const Connection = "opendatahub.io/connections"
 

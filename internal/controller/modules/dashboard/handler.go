@@ -4,22 +4,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	fwtypes "github.com/k8s-manifest-kit/engine/pkg/types"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	routev1 "github.com/openshift/api/route/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/components"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
 
 const (
-	moduleName = componentApi.DashboardComponentName
+	moduleName                 = componentApi.DashboardComponentName
+	dashboardRedirectsDisabled = "disabled"
 	// crName must match dashboard-operator CRD CEL (default-dashboard); see odh-dashboard#8093.
 	crName = componentApi.DashboardInstanceName
 
@@ -145,8 +155,8 @@ func (h *handler) IsEnabled(modules *configApi.PlatformModules) bool {
 // fields from DSCContext and ModuleCRConfig onto the module CR.
 // When dscCtx or dscCtx.DSC is nil, returns an error.
 func (h *handler) BuildModuleCR(
-	_ context.Context,
-	_ client.Client,
+	ctx context.Context,
+	cli client.Client,
 	dscCtx *modules.DSCContext,
 	cfg *modules.ModuleCRConfig,
 ) (*unstructured.Unstructured, error) {
@@ -163,9 +173,14 @@ func (h *handler) BuildModuleCR(
 		spec["modelRegistryNamespace"] = ns
 	}
 
-	if cfg != nil && cfg.GatewayConfig != nil && cfg.GatewayConfig.Status.Domain != "" {
-		spec["gateway"] = map[string]any{
-			"domain": cfg.GatewayConfig.Status.Domain,
+	if cfg != nil && cfg.GatewayConfig != nil {
+		if cfg.GatewayConfig.Status.Domain != "" {
+			spec["gateway"] = map[string]any{
+				"domain": cfg.GatewayConfig.Status.Domain,
+			}
+		}
+		if redirects := h.legacyRedirectSpec(ctx, cli, cfg); redirects != nil {
+			spec["legacyRedirects"] = redirects
 		}
 	}
 
@@ -178,6 +193,89 @@ func (h *handler) BuildModuleCR(
 	u.SetName(h.Config.CRName)
 
 	return u, nil
+}
+
+func (h *handler) legacyRedirectSpec(ctx context.Context, cli client.Client, cfg *modules.ModuleCRConfig) map[string]any {
+	if cfg.Release.Name == cluster.XKS || cluster.GetClusterInfo().Type == cluster.ClusterTypeKubernetes {
+		return nil
+	}
+
+	gc := cfg.GatewayConfig
+	state := operatorv1.Managed
+	domain := strings.TrimSpace(gc.Status.Domain)
+	if domain == "" || gc.Spec.IngressMode == serviceApi.IngressModeLoadBalancer ||
+		gc.GetAnnotations()[annotations.DashboardRedirects] == dashboardRedirectsDisabled ||
+		os.Getenv("DISABLE_DASHBOARD_REDIRECTS") == "true" {
+		state = operatorv1.Removed
+	}
+
+	redirects := map[string]any{"managementState": string(state)}
+	subdomain := strings.TrimSpace(gc.Spec.Subdomain)
+	if subdomain == "" {
+		subdomain = gateway.DefaultGatewaySubdomain
+	}
+	if subdomain == gateway.LegacyGatewaySubdomain {
+		return redirects
+	}
+
+	hostname := h.resolveLegacyRedirectHostname(ctx, cli, cfg, domain)
+	if hostname != "" {
+		redirects["legacyHostname"] = hostname
+	} else if state == operatorv1.Managed {
+		logf.FromContext(ctx).V(1).Info("skipping legacy Dashboard redirect projection without a usable hostname", "domain", domain)
+		return nil
+	}
+	return redirects
+}
+
+func (h *handler) resolveLegacyRedirectHostname(
+	ctx context.Context,
+	cli client.Client,
+	cfg *modules.ModuleCRConfig,
+	domain string,
+) string {
+	var derived string
+	if _, suffix, ok := strings.Cut(domain, "."); ok && suffix != "" {
+		derived = gateway.LegacyGatewaySubdomain + "." + suffix
+	}
+
+	if cli != nil {
+		log := logf.FromContext(ctx).V(1)
+		route := &routev1.Route{}
+		err := cli.Get(ctx, client.ObjectKey{Name: gateway.LegacyGatewaySubdomain, Namespace: cfg.ApplicationsNamespace}, route)
+		switch {
+		case err == nil && strings.TrimSpace(route.Spec.Host) != "":
+			// Preserve the deployed endpoint across Gateway domain changes. The
+			// dashboard-operator owns any later hostname migration and conflict checks.
+			return strings.TrimSpace(route.Spec.Host)
+		case err != nil && !k8serr.IsNotFound(err) && !meta.IsNoMatchError(err):
+			log.Info("could not read the optional legacy Gateway Route", "error", err.Error())
+		}
+
+		// Dashboard-owned cleanup removes the Route while redirects are disabled.
+		// Keep projecting the last hostname already recorded on the Dashboard CR so
+		// a later Removed-to-Managed transition recreates the same endpoint.
+		currentDashboard := &unstructured.Unstructured{}
+		currentDashboard.SetGroupVersionKind(h.Config.GVK)
+		err = cli.Get(ctx, client.ObjectKey{Name: h.Config.CRName}, currentDashboard)
+		if err == nil {
+			hostname, found, nestedErr := unstructured.NestedString(currentDashboard.Object, "spec", "legacyRedirects", "legacyHostname")
+			if nestedErr != nil {
+				log.Info("could not read the retained legacy hostname from the Dashboard CR", "error", nestedErr.Error())
+			}
+			if hostname = strings.TrimSpace(hostname); nestedErr == nil && found && hostname != "" {
+				if derived != "" && !strings.EqualFold(hostname, derived) {
+					log.Info("retaining the Dashboard legacy hostname despite a different Gateway domain",
+						"legacyHostname", hostname, "domain", domain)
+				}
+				return hostname
+			}
+		} else if !k8serr.IsNotFound(err) && !meta.IsNoMatchError(err) {
+			log.Info("could not read the Dashboard CR for the retained legacy hostname", "error", err.Error())
+		}
+	}
+
+	return derived
 }
 
 func dashboardModuleSpec(dashboard componentApi.DSCDashboard) map[string]any {

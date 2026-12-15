@@ -2,10 +2,18 @@ package dashboard_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
+	routev1 "github.com/openshift/api/route/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
@@ -15,6 +23,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 
 	. "github.com/onsi/gomega"
 )
@@ -76,10 +85,19 @@ func newDSCCtx(mgmtState operatorv1.ManagementState) *modules.DSCContext {
 
 func newModuleCRConfig(gatewayDomain string) *modules.ModuleCRConfig {
 	return &modules.ModuleCRConfig{
+		ApplicationsNamespace: "applications",
 		GatewayConfig: &serviceApi.GatewayConfig{
 			Status: serviceApi.GatewayConfigStatus{Domain: gatewayDomain},
 		},
 	}
+}
+
+func newRedirectClient(t *testing.T, objects ...client.Object) client.Client {
+	t.Helper()
+	g := NewWithT(t)
+	scheme := runtime.NewScheme()
+	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 }
 
 func TestGetName(t *testing.T) {
@@ -138,7 +156,7 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtx(operatorv1.Managed)
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfig("dashboard.example.com"))
+	u, err := h.BuildModuleCR(context.Background(), newRedirectClient(t), dscCtx, newModuleCRConfig("dashboard.example.com"))
 	g.Expect(err).ShouldNot(HaveOccurred())
 	g.Expect(u.GetName()).Should(Equal(componentApi.DashboardInstanceName))
 	g.Expect(u.GetKind()).Should(Equal(componentApi.DashboardKind))
@@ -157,6 +175,10 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	gateway, ok := spec["gateway"].(map[string]any)
 	g.Expect(ok).Should(BeTrue(), "spec.gateway missing")
 	g.Expect(gateway["domain"]).Should(Equal("dashboard.example.com"))
+	redirects, ok := spec["legacyRedirects"].(map[string]any)
+	g.Expect(ok).Should(BeTrue(), "spec.legacyRedirects missing")
+	g.Expect(redirects["managementState"]).Should(Equal("Managed"))
+	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.example.com"))
 
 	components, ok := spec["components"].(map[string]any)
 	g.Expect(ok).Should(BeTrue(), "spec.components missing")
@@ -181,6 +203,208 @@ func TestBuildModuleCR_BasicProjection(t *testing.T) {
 	dataRegistryComp, ok := components[componentApi.DataRegistryComponentName].(map[string]any)
 	g.Expect(ok).Should(BeTrue())
 	g.Expect(dataRegistryComp["managementState"]).Should(Equal("Managed"))
+}
+
+func TestBuildModuleCR_ProjectsActualLegacyRouteHostname(t *testing.T) {
+	g := NewWithT(t)
+	legacyRoute := &routev1.Route{
+		ObjectMeta: metav1.ObjectMeta{Name: "data-science-gateway", Namespace: "applications"},
+		Spec:       routev1.RouteSpec{Host: "data-science-gateway.apps.cluster.example"},
+	}
+	cli := newRedirectClient(t, legacyRoute)
+	cfg := newModuleCRConfig("ai.company.example")
+	cfg.GatewayConfig.Spec.Subdomain = "ai"
+
+	u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), cli, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, ok := u.Object["spec"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	redirects, ok := spec["legacyRedirects"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.apps.cluster.example"))
+}
+
+func TestBuildModuleCR_DotlessGatewayDomainDoesNotBlockProjection(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		disable bool
+	}{
+		{name: "managed"},
+		{name: "removed", disable: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			cfg := newModuleCRConfig("localhost")
+			if tt.disable {
+				cfg.GatewayConfig.Annotations = map[string]string{
+					annotations.DashboardRedirects: "disabled",
+				}
+			}
+
+			u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), newRedirectClient(t), newDSCCtx(operatorv1.Managed), cfg)
+			g.Expect(err).ShouldNot(HaveOccurred())
+			spec, ok := u.Object["spec"].(map[string]any)
+			g.Expect(ok).Should(BeTrue())
+			if !tt.disable {
+				g.Expect(spec).ShouldNot(HaveKey("legacyRedirects"))
+				return
+			}
+			redirects, ok := spec["legacyRedirects"].(map[string]any)
+			g.Expect(ok).Should(BeTrue())
+			g.Expect(redirects["managementState"]).Should(Equal("Removed"))
+			g.Expect(redirects).ShouldNot(HaveKey("legacyHostname"))
+		})
+	}
+}
+
+func TestBuildModuleCR_RetainsLegacyHostnameAfterRouteRemoval(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	currentDashboard := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{
+			"legacyRedirects": map[string]any{
+				"managementState": "Removed",
+				"legacyHostname":  "data-science-gateway.apps.cluster.example",
+			},
+		},
+	}}
+	currentDashboard.SetGroupVersionKind(h.GetGVK())
+	currentDashboard.SetName(componentApi.DashboardInstanceName)
+	cli := newRedirectClient(t, currentDashboard)
+	cfg := newModuleCRConfig("")
+	cfg.GatewayConfig.Spec.Subdomain = "ai"
+
+	u, err := h.BuildModuleCR(context.Background(), cli, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, ok := u.Object["spec"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	redirects, ok := spec["legacyRedirects"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	g.Expect(redirects["managementState"]).Should(Equal("Removed"))
+	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.apps.cluster.example"))
+}
+
+func TestBuildModuleCR_RetainsLegacyHostnameWhenRemovedRouteReadFails(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	scheme := runtime.NewScheme()
+	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
+	currentDashboard := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{
+			"legacyRedirects": map[string]any{
+				"managementState": "Removed",
+				"legacyHostname":  "data-science-gateway.apps.cluster.example",
+			},
+		},
+	}}
+	currentDashboard.SetGroupVersionKind(h.GetGVK())
+	currentDashboard.SetName(componentApi.DashboardInstanceName)
+	cli := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(currentDashboard).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, isRoute := obj.(*routev1.Route); isRoute {
+					return errors.New("route read denied")
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+	cfg := newModuleCRConfig("")
+	cfg.GatewayConfig.Spec.Subdomain = "ai"
+
+	u, err := h.BuildModuleCR(context.Background(), cli, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, ok := u.Object["spec"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	redirects, ok := spec["legacyRedirects"].(map[string]any)
+	g.Expect(ok).Should(BeTrue())
+	g.Expect(redirects["legacyHostname"]).Should(Equal("data-science-gateway.apps.cluster.example"))
+}
+
+func TestBuildModuleCR_FallsBackWhenLegacyHostnameReadsFail(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	scheme := runtime.NewScheme()
+	g.Expect(routev1.AddToScheme(scheme)).To(Succeed())
+	cli := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+				if _, isRoute := obj.(*routev1.Route); isRoute {
+					return errors.New("route read denied")
+				}
+				return errors.New("dashboard read denied")
+			},
+		}).
+		Build()
+	for _, tt := range []struct {
+		domain string
+		state  operatorv1.ManagementState
+		host   string
+	}{
+		{domain: "ai.apps.example.com", state: operatorv1.Managed, host: "data-science-gateway.apps.example.com"},
+		{state: operatorv1.Removed},
+	} {
+		t.Run(string(tt.state), func(t *testing.T) {
+			g := NewWithT(t)
+			cfg := newModuleCRConfig(tt.domain)
+			u, err := h.BuildModuleCR(t.Context(), cli, newDSCCtx(operatorv1.Managed), cfg)
+			g.Expect(err).ShouldNot(HaveOccurred())
+			state, _, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "managementState")
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(state).Should(Equal(string(tt.state)))
+			hostname, found, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "legacyHostname")
+			g.Expect(err).ShouldNot(HaveOccurred())
+			g.Expect(found).Should(Equal(tt.host != ""))
+			g.Expect(hostname).Should(Equal(tt.host))
+		})
+	}
+}
+
+func TestBuildModuleCR_SkipsRouteProjectionOnXKS(t *testing.T) {
+	g := NewWithT(t)
+	cfg := newModuleCRConfig("ai.apps.example.com")
+	cfg.Release.Name = cluster.XKS
+	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	spec, _, err := unstructured.NestedMap(u.Object, "spec")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(spec).ShouldNot(HaveKey("legacyRedirects"))
+	g.Expect(spec).Should(HaveKeyWithValue("gateway", map[string]any{"domain": "ai.apps.example.com"}))
+}
+
+func TestBuildModuleCR_ProjectsRemovedForLoadBalancer(t *testing.T) {
+	g := NewWithT(t)
+	cfg := newModuleCRConfig("ai.apps.example.com")
+	cfg.GatewayConfig.Spec.IngressMode = serviceApi.IngressModeLoadBalancer
+	u, err := dashboard.NewHandler().BuildModuleCR(t.Context(), nil, newDSCCtx(operatorv1.Managed), cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	state, _, err := unstructured.NestedString(u.Object, "spec", "legacyRedirects", "managementState")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(state).Should(Equal(string(operatorv1.Removed)))
+}
+
+func TestBuildModuleCR_ReenablesRetainedEndpointAfterGatewayDomainChange(t *testing.T) {
+	g := NewWithT(t)
+	h := dashboard.NewHandler()
+	dsc := newDSCCtx(operatorv1.Managed)
+	cfg := newModuleCRConfig("ai.old.example.com")
+	cfg.GatewayConfig.Annotations = map[string]string{annotations.DashboardRedirects: "disabled"}
+	disabled, err := h.BuildModuleCR(t.Context(), nil, dsc, cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	cfg.GatewayConfig.Status.Domain = "ai.new.example.com"
+	cfg.GatewayConfig.Annotations = nil
+	enabled, err := h.BuildModuleCR(t.Context(), newRedirectClient(t, disabled), dsc, cfg)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	state, _, err := unstructured.NestedString(enabled.Object, "spec", "legacyRedirects", "managementState")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(state).Should(Equal(string(operatorv1.Managed)))
+	hostname, _, err := unstructured.NestedString(enabled.Object, "spec", "legacyRedirects", "legacyHostname")
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(hostname).Should(Equal("data-science-gateway.old.example.com"))
 }
 
 func TestBuildModuleCR_ProjectsDataRegistryState(t *testing.T) {
@@ -218,12 +442,49 @@ func TestBuildModuleCR_OmitsGatewayWhenDomainEmpty(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtx(operatorv1.Managed)
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfig(""))
+	u, err := h.BuildModuleCR(context.Background(), newRedirectClient(t), dscCtx, newModuleCRConfig(""))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, ok := u.Object["spec"].(map[string]any)
 	g.Expect(ok).Should(BeTrue())
 	g.Expect(spec).ShouldNot(HaveKey("gateway"))
+	redirects, ok := spec["legacyRedirects"].(map[string]any)
+	g.Expect(ok).Should(BeTrue(), "spec.legacyRedirects missing")
+	g.Expect(redirects["managementState"]).Should(Equal("Removed"))
+}
+
+func TestBuildModuleCR_ProjectsLegacyRedirectOptOuts(t *testing.T) {
+	tests := []struct {
+		name       string
+		annotation string
+		env        string
+		want       string
+	}{
+		{name: "enabled by default", want: "Managed"},
+		{name: "disabled by annotation", annotation: "disabled", want: "Removed"},
+		{name: "unsupported annotation remains enabled", annotation: "unsupported", want: "Managed"},
+		{name: "disabled by environment", env: "true", want: "Removed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DISABLE_DASHBOARD_REDIRECTS", tt.env)
+			g := NewWithT(t)
+			cfg := newModuleCRConfig("dashboard.example.com")
+			if tt.annotation != "" {
+				cfg.GatewayConfig.Annotations = map[string]string{
+					annotations.DashboardRedirects: tt.annotation,
+				}
+			}
+
+			u, err := dashboard.NewHandler().BuildModuleCR(context.Background(), newRedirectClient(t), newDSCCtx(operatorv1.Managed), cfg)
+			g.Expect(err).ShouldNot(HaveOccurred())
+			spec, ok := u.Object["spec"].(map[string]any)
+			g.Expect(ok).Should(BeTrue())
+			redirects, ok := spec["legacyRedirects"].(map[string]any)
+			g.Expect(ok).Should(BeTrue())
+			g.Expect(redirects["managementState"]).Should(Equal(tt.want))
+		})
+	}
 }
 
 func TestBuildModuleCR_EmptyStatesProjectRemoved(t *testing.T) {
@@ -689,5 +950,6 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_ODH_RHAII_DASHBOARD_IMAGE",
 		"RELATED_IMAGE_POSTGRESQL_16_IMAGE",
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
+		"RELATED_IMAGE_NGINX_126_IMAGE",
 	))
 }
