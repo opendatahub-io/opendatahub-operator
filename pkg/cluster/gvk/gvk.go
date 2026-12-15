@@ -107,6 +107,12 @@ var (
 		Kind:    operatorsv1alpha1.SubscriptionKind,
 	}
 
+	PackageManifest = schema.GroupVersionKind{
+		Group:   "packages.operators.coreos.com",
+		Version: "v1",
+		Kind:    "PackageManifest",
+	}
+
 	InstallPlan = schema.GroupVersionKind{
 		Group:   operatorsv1alpha1.SchemeGroupVersion.Group,
 		Version: operatorsv1alpha1.SchemeGroupVersion.Version,

@@ -56,6 +56,7 @@ const (
 
 	// Operators constants.
 	defaultOperatorChannel         = "stable"                                   // The default channel to install/check operators
+	autoDetectOperatorChannel      = ""                                         // Empty channel: use the package default channel from its PackageManifest
 	kueueOpName                    = "kueue-operator"                           // Name of the Kueue Operator
 	certManagerOpName              = "openshift-cert-manager-operator"          // Name of the cert-manager Operator
 	certManagerOpNamespace         = "cert-manager-operator"                    // Name of the cert-manager Namespace
