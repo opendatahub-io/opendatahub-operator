@@ -105,6 +105,19 @@ func (tc *WorkbenchesTestCtx) ValidateRelatedImageInjection(t *testing.T) {
 
 	skipUnless(t, Tier1)
 
+	if cluster.GetRelease().Name == cluster.SelfManagedRhoai {
+		tc.EnsureResourceExists(
+			WithMinimalObject(gvk.Deployment, types.NamespacedName{
+				Namespace: tc.AppsNamespace,
+				Name:      workbenchesModule.ControllerDeploymentName,
+			}),
+			WithCondition(jq.Match(`.spec.template.spec.containers[] | select(.name == "manager") | .env[]? |
+				select(.name == "RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_UNIVERSAL_CUDA_PY312_IMAGE") |
+				.value | test("@sha256:[0-9a-f]{64}$")`)),
+			WithCustomErrorMsg("RHOAI must forward a digest-pinned Universal CUDA image to workbenches-operator"),
+		)
+	}
+
 	// Wave-1 retirement removed these pins from the platform injection list.
 	// The workbenches chart emits a RELATED_IMAGE_* env var only when the
 	// platform operator supplies a non-empty value, so these names must be absent.
