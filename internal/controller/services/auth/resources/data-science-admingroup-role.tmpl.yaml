@@ -15,12 +15,6 @@ rules:
   - patch
   - update
 - apiGroups:
-  - services.opendatahub.io
-  resources:
-  - auths/status
-  verbs:
-  - get
-- apiGroups:
   - infrastructure.opendatahub.io
   resources:
   - hardwareprofiles
