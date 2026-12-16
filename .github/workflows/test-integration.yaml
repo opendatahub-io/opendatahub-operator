@@ -1,8 +1,6 @@
 name: Build Catalog FBC and run Integration tests
 on:
   pull_request_target:
-    # action steps require 'run-integration-tests' label to be present, otherwise it's skipped
-    # 'labeled' is required so that adding the label can itself trigger a run
     types: [ synchronize, reopened, labeled ]
     branches:
       - main
@@ -17,9 +15,6 @@ on:
 
 permissions: { }
 
-env:
-  IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
-  PR_NUMBER: pr-${{ github.event.number }}
 jobs:
   get-merge-commit:
     name: Get merge commit
@@ -32,34 +27,18 @@ jobs:
       verifyHeadSha: true
       expectedHeadSha: ${{ github.event.pull_request.head.sha }}
 
-  create-catalog-image:
-    name: Build/push catalog image
-    runs-on: ubuntu-latest
+  authorize:
+    name: Check authorization
     needs: get-merge-commit
+    if: needs.get-merge-commit.outputs.mergedSha
+    runs-on: ubuntu-latest
     permissions:
-      # Read-only token used only by the authorization gate below; it is not
-      # passed to any later step (the job token remains runner-held while the
-      # job runs, so the read-only scope keeps that exposure negligible).
       contents: read
-    env:
-      IMAGE_BUILDER: podman
     steps:
       - name: Check authorization
-        # First step, before any checkout or secret use — same placement as
-        # the e2e workflows' gate. The 'run-integration-tests' label can be
-        # requested by anyone through Prow's '/label' command (the bot applies
-        # it regardless of who asks), so for fork PRs it only authorizes when
-        # the label event was sent by a user account with write access; the
-        # permission lookup fails closed. Unlike the optional image builds,
-        # this gate fails the run when unauthorized: the routing label means
-        # somebody asked for integration tests, and the downstream
-        # '/test-integration' comment is gated on this run's success — a
-        # silent skip would either hide that requested tests never ran or
-        # trigger Jenkins against images that were never published. The label
-        # authorizes exactly the head it was added on (verified by the
-        # resolver) and must be re-added after every push by an untrusted
-        # author.
-        if: needs.get-merge-commit.outputs.mergedSha
+        # Anyone can request 'run-integration-tests' via Prow /label, so fork PRs
+        # only authorize a human writer's 'labeled' event (fail-closed lookup).
+        # Fails red rather than skipping so requested tests don't silently drop.
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -72,15 +51,11 @@ jobs:
         run: |
           TRUSTED_BOTS=("odh-release-bot[bot]" "jira-autofix[bot]" "dependabot[bot]")
 
-          # 1) Same-repository head branch: pushing to it requires write access,
-          #    and the 'run-integration-tests' label is already known to be
-          #    present from the get-merge-commit routing conditions.
           if [[ "$HEAD_REPO" == "$REPOSITORY" ]]; then
             echo "Head branch lives in $REPOSITORY (write access required to push) — running on push"
             exit 0
           fi
 
-          # 2) Vetted automation accounts.
           for bot in "${TRUSTED_BOTS[@]}"; do
             if [[ "$AUTHOR_LOGIN" == "$bot" ]]; then
               echo "Trusted bot ($AUTHOR_LOGIN) — running on push"
@@ -88,12 +63,6 @@ jobs:
             fi
           done
 
-          # 3) Fork PRs: the label event authorizes only when sent by a user
-          #    account with write access. The permission lookup fails closed:
-          #    if it cannot be performed, the run is denied. If that blocks
-          #    legitimate approvals, grant this job a token that can query
-          #    repository collaborators (e.g. a read-only fine-grained PAT)
-          #    instead of weakening the check.
           if [[ "$EVENT_ACTION" == "labeled" && "$LABEL_NAME" == "run-integration-tests" ]]; then
             if [[ "$SENDER_TYPE" != "User" ]]; then
               echo "::error::The 'run-integration-tests' label was applied by a bot or an unexpected sender type ('$SENDER_TYPE'). Anyone can request it via Prow's /label command, so bot-applied labels never authorize; a repository writer must apply the label (e.g. from the GitHub UI)."
@@ -115,128 +84,37 @@ jobs:
           echo "::error::Integration tests skipped. The 'run-integration-tests' label can be requested by anyone via Prow's /label command, so it only authorizes the head it was added on by a repository writer using the GitHub UI. A maintainer must review the new head, remove the label, and re-add it from the GitHub UI (not via /label) to run the tests."
           exit 1
 
-      - name: Checkout PR head
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
-        if: needs.get-merge-commit.outputs.mergedSha
-        with:
-          ref: ${{ needs.get-merge-commit.outputs.mergedSha }}
-          persist-credentials: false
-
-      - name: Quay.io login
-        uses: redhat-actions/podman-login@4934294ad0449894bcd1e9f191899d7292469603 # v1.7
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          QUAY_ID: ${{ secrets.QUAY_ID }}
-          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-        with:
-          registry: quay.io
-          username: ${{ env.QUAY_ID }}
-          password: ${{ env.QUAY_TOKEN }}
-
-      - name: Setup Go
-        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
-        if: needs.get-merge-commit.outputs.mergedSha
-        with:
-          go-version-file: go.mod
-
-      - name: Get latest release version
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          OPERATOR_REPOSITORY_NAME: opendatahub-io/opendatahub-operator
-        run: |
-          raw_version_tag=$(curl -s https://api.github.com/repos/${OPERATOR_REPOSITORY_NAME}/releases/latest | jq -r .tag_name)
-
-          if [ -z "$raw_version_tag" ] || [ "$raw_version_tag" == "null" ]; then
-            echo "Failed to retrieve a valid release tag from ${{ env.OPERATOR_REPOSITORY_NAME }}, API call failed. Please re-run the action if possible."
-            exit 1
-          fi
-          echo "Latest ODH version '${raw_version_tag}' obtained successfully."
-
-          version_tag=$raw_version_tag-${{ env.PR_NUMBER }}
-          echo "Proceeding to use version tag '${version_tag}' in the operator and bundle image builds."
-          echo "VERSION_TAG=${version_tag:1}" >> $GITHUB_ENV
-
-      - name: Create operator image
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          IMG: ${{ env.IMAGE_TAG_BASE }}:v${{ env.VERSION_TAG }}
-        run: |
-          echo "version tag: ${{ env.VERSION_TAG }}"
-          make image
-
-      - name: Create bundle image
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          BUNDLE_IMG: ${{ env.IMAGE_TAG_BASE }}-bundle:v${{ env.VERSION_TAG }}
-          IMG_TAG: v${{ env.VERSION_TAG }}
-          VERSION: ${{ env.VERSION_TAG }}
-        run: |
-          echo "version tag: ${{ env.VERSION_TAG }}"
-          make bundle-build
-          make bundle-push
-
-      - name: Create catalog image
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          CATALOG_IMG: ${{ env.IMAGE_TAG_BASE }}-catalog:${{ env.PR_NUMBER }}
-          BUNDLE_IMG: ${{ env.IMAGE_TAG_BASE }}-bundle:v${{ env.VERSION_TAG }}
-        run: |
-          echo "version tag: ${{ env.VERSION_TAG }}"
-          make catalog-build
-          make catalog-push
+  build-and-push-images:
+    name: Build and push images
+    needs: [ get-merge-commit, authorize ]
+    if: needs.get-merge-commit.outputs.mergedSha
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/build-push-pr-images.yaml
+    with:
+      mergedSha: ${{ needs.get-merge-commit.outputs.mergedSha }}
+    secrets:
+      QUAY_ORG: ${{ secrets.QUAY_ORG }}
+      QUAY_ID: ${{ secrets.QUAY_ID }}
+      QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
 
   add-pr-comment-to-trigger-tests:
     name: Add PR comment to trigger integration tests
-    # Posts the privileged '/test-integration' comment from this trusted job
-    # (it never checks out or executes PR code), addressed directly to the PR
-    # this run belongs to, only after the build published its images. This
-    # replaces the former workflow_run listener and its pr_info artifact: the
-    # destination is the original event's PR number, not runner-produced data,
-    # so it cannot be redirected to a different PR; the PR's head is re-checked
-    # immediately before commenting (the pr-<N> tags themselves remain
-    # mutable — what Jenkins pulls is not pinned here).
-    needs: [ get-merge-commit, create-catalog-image ]
+    # Runs directly on the PR event (replaces the former workflow_run + pr_info
+    # artifact listener) so the comment target cannot be redirected; pr-<N> tags remain mutable.
+    needs: [ get-merge-commit, build-and-push-images ]
     if: needs.get-merge-commit.outputs.mergedSha
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
     steps:
       - name: Verify the PR is still eligible
-        # One trusted read immediately before posting, so an obviously stale
-        # request does not trigger Jenkins. The pr-<N> tags are mutable; what
-        # Jenkins ultimately pulls is not pinned here.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.number }}
-          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if ! pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}"); then
-            echo "::error::Unable to read the PR state (fail closed). Please re-run the workflow."
-            exit 1
-          fi
-          live_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-          live_base=$(jq -r '.base.ref // empty' <<< "$pr_json")
-          live_state=$(jq -r '.state // empty' <<< "$pr_json")
-          if [[ -z "$live_head" || -z "$live_base" || -z "$live_state" ]]; then
-            echo "::error::Unexpected PR API response (fail closed). Please re-run the workflow."
-            exit 1
-          fi
-          if [[ "$live_head" != "$EXPECTED_HEAD_SHA" ]]; then
-            echo "::error::PR head moved from $EXPECTED_HEAD_SHA to $live_head since the build; not commenting."
-            exit 1
-          fi
-          if [[ "$live_base" != "main" ]]; then
-            echo "::error::PR no longer targets main ($live_base); not commenting."
-            exit 1
-          fi
-          if [[ "$live_state" != "open" ]]; then
-            echo "::error::PR is no longer open; not commenting."
-            exit 1
-          fi
-          if ! jq -e '.labels[]? | select(.name == "run-integration-tests") | .name' <<< "$pr_json" >/dev/null; then
-            echo "::error::PR no longer carries the 'run-integration-tests' label; not commenting."
-            exit 1
-          fi
+        uses: $/.github/actions/pr-staleness-guard
+        with:
+          require-base: main
+          require-label: run-integration-tests
+          severity: error
+          on-stale: 'not commenting'
 
       - name: Add comment to trigger integration tests
         uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
