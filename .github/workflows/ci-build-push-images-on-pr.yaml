@@ -6,7 +6,6 @@ on:
       - main
       - rhoai-3.5
     paths:
-      - 'bundle/**'
       - 'config/**'
       - 'Dockerfiles/**'
       - 'internal/**'

@@ -40,6 +40,18 @@ on:
 
 permissions: { }
 
+# Serializes mutable pr-<N> tag writes across ALL callers (ci-build-push-images-on-pr
+# and test-integration), which share this group per PR number. Static prefix on
+# purpose: github.workflow resolves to the caller's name inside workflow_call, so
+# never use it here, and callers must not define a matching workflow-level group.
+# cancel-in-progress: false avoids mid-push partial state and keeps a late-arriving
+# convenience run from canceling an integration run before it defers; a stale run
+# that acquires the lock after a newer one aborts at its own staleness guard,
+# so an older run can never overwrite a newer run's published images.
+concurrency:
+  group: pr-images-pr-${{ github.event.number }}
+  cancel-in-progress: false
+
 cache-mode: none
 
 env:
