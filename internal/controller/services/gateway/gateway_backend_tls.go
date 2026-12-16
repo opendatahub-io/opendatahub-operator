@@ -305,13 +305,20 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 	return "", nil
 }
 
-// Gateway and application namespaces only, matching the listener's
-// allowedRoutes and the operator's cache.
+// BackendTLSNamespaces returns the namespaces backend TLS verification
+// reads HTTPRoutes from: the gateway and applications namespaces, matching
+// the listener's allowedRoutes. The HTTPRoute informer scope in cmd/main.go
+// derives from the same set.
+func BackendTLSNamespaces() []string {
+	return []string{GetGatewayNamespace(), cluster.GetApplicationNamespace()}
+}
+
 func backendTLSAllowedNamespaces() map[string]bool {
-	return map[string]bool{
-		GetGatewayNamespace():             true,
-		cluster.GetApplicationNamespace(): true,
+	allowed := make(map[string]bool, len(BackendTLSNamespaces()))
+	for _, namespace := range BackendTLSNamespaces() {
+		allowed[namespace] = true
 	}
+	return allowed
 }
 
 // Operator-owned means the part-of label plus allowed namespaces; foreign

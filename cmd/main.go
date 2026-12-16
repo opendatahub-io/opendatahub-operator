@@ -678,12 +678,12 @@ func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string
 // gateway service reads: only the gateway and application namespaces host
 // the operator-managed routes (the listener's allowedRoutes).
 func httpRouteCacheOptions() cache.ByObject {
-	return cache.ByObject{
-		Namespaces: map[string]cache.Config{
-			gateway.GetGatewayNamespace():     {},
-			cluster.GetApplicationNamespace(): {},
-		},
+	backendTLSNamespaces := gateway.BackendTLSNamespaces()
+	namespaces := make(map[string]cache.Config, len(backendTLSNamespaces))
+	for _, namespace := range backendTLSNamespaces {
+		namespaces[namespace] = cache.Config{}
 	}
+	return cache.ByObject{Namespaces: namespaces}
 }
 
 // addCacheIfAvailable adds obj to the ByObject cache map only when its API is
