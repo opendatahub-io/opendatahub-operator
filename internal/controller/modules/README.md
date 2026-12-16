@@ -60,6 +60,24 @@ detection (comparing `status.observedGeneration` against
 controller aggregates the Ready conditions reported by PlatformModule tracker
 CRs into `ModulesReady`.
 
+### Gateway routes and backend TLS verification
+
+The GatewayConfig controller renders a `BackendTLSPolicy` and a trust-bundle
+ConfigMap for every operator-owned Service backend reached through a managed
+gateway, so the gateway verifies upstream TLS certificates instead of skipping
+verification.
+
+An HTTPRoute is operator-owned for this purpose when it carries a
+`platform.opendatahub.io/part-of` label (any value), lives in the gateway or
+application namespace, and attaches to a managed gateway. Resources deployed
+through `deploy.NewAction` get the label automatically. Module operator code
+that creates HTTPRoutes at runtime, outside the deploy action, must set the
+label itself for a policy to be rendered for its backend.
+
+A route without the label still attaches and serves traffic; the gateway
+skips upstream TLS verification for its backend, which is the long-standing
+behavior. A missing label never breaks routing.
+
 ### Ownership and cleanup
 
 Ownership is split between two controllers:

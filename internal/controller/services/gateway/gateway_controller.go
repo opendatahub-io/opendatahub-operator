@@ -47,11 +47,17 @@ import (
 	odhtypes "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 )
 
-// gatewayCRDWatchPredicate matches the cert-manager Certificate CRD, which gates
-// certificate handling and retries a previously blocked XKS reconcile when
-// cert-manager is installed after the operator.
+// gatewayCRDWatchPredicate matches CRD events that must re-trigger a GatewayConfig reconcile:
+//
+//   - the cert-manager Certificate CRD, which gates certificate handling and retries a
+//     previously blocked XKS reconcile when cert-manager is installed after the operator;
+//   - the BackendTLSPolicy CRD, which gates backend TLS rendering — including a version
+//     upgrade that starts serving v1 (e.g. Gateway API v1alpha3-only to v1).
 func gatewayCRDWatchPredicate() predicate.Predicate {
-	return resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName)
+	return predicate.Or(
+		resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
+		resources.CreatedOrUpdatedOrDeletedNamed(gvk.BackendTLSPolicyCRDName),
+	)
 }
 
 // Only changes to the cluster authentication type alter whether the proxy is desired.
@@ -157,6 +163,9 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		OwnsGVK(gvk.HorizontalPodAutoscaler).
 		OwnsGVK(gvk.ServiceAccount).
 		OwnsGVK(gvk.HTTPRoute).
+		// BackendTLSPolicy requires Gateway API v1.4 CRDs; gate the watch so
+		// clusters serving older CRDs do not fail cache sync.
+		OwnsGVK(gvk.BackendTLSPolicy, reconciler.Dynamic(reconciler.CrdExists(gvk.BackendTLSPolicy))).
 		OwnsGVK(gvk.Route,
 			reconciler.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 			reconciler.Dynamic(reconciler.ClusterIsOpenShift())).
@@ -218,6 +227,14 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
 			reconciler.WithPredicates(resources.HTTPRouteReferencesGateway(GetDefaultGatewayName(), GetGatewayNamespace())),
 		).
+		// Reconcile when the gateway-namespace service CA bundle rotates, so
+		// the backend TLS trust bundle is refreshed.
+		Watches(
+			&corev1.ConfigMap{},
+			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
+			reconciler.WithPredicates(resources.CreatedOrUpdatedOrDeletedNamedInNamespace(ServiceCAConfigMapName, GetGatewayNamespace())),
+			reconciler.Dynamic(reconciler.ClusterIsOpenShift()),
+		).
 		// Reconcile when cluster APIServer TLS profile changes (kube-auth-proxy TLS args).
 		WatchesGVK(
 			gvk.OpenshiftAPIServer,
@@ -241,6 +258,7 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		WithAction(createKubeAuthProxyInfrastructure).
 		WithAction(cleanupKubeAuthProxyResources).
 		WithAction(createOCPRoutes).
+		WithAction(createBackendTLSPolicies).
 		WithAction(template.NewAction(
 			// Template data depends on watched resources such as the default
 			// IngressController, which can change without a new GatewayConfig generation.
@@ -253,7 +271,7 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		WithAction(syncAdditionalIngressReadiness).
 		WithAction(syncGatewayConfigStatus).
 		// Preserve failed auth targets while collecting resources for removed ingresses.
-		WithAction(gc.NewAction(gc.WithObjectPredicate(gatewayAuthResourceCollectable))).
+		WithAction(gc.NewAction(gc.WithObjectPredicate(gatewayResourceCollectable))).
 		WithPostStatusFn(syncAdditionalIngressReadyStatuses).
 		WithConditions(reconciler.DependentConditions(ReadyConditionType, serviceApi.AdditionalGatewaysReadyConditionType)...)
 
