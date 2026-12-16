@@ -15,6 +15,8 @@ on:
 
 permissions: { }
 
+cache-mode: none
+
 jobs:
   authorize:
     name: Check authorization
@@ -47,6 +49,9 @@ jobs:
       mergedSha: ${{ needs.get-merge-commit.outputs.mergedSha }}
       # The integration workflow owns publishing when it runs (main + label).
       deferToLabel: run-integration-tests
+      # Optional convenience build: a superseded or deferred run skips the
+      # pushes (and catalog jobs) neutrally instead of failing red.
+      failOnStale: false
     secrets:
       QUAY_ORG: ${{ secrets.QUAY_ORG }}
       QUAY_ID: ${{ secrets.QUAY_ID }}

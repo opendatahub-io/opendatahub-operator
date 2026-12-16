@@ -13,6 +13,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: none
+
 env:
   E2E_BASE_IMAGE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator-e2e
   E2E_PR_IMAGE_TAG: pr-${{ github.event.number }}
@@ -36,36 +38,24 @@ jobs:
       verifyHeadSha: true
       expectedHeadSha: ${{ github.event.pull_request.head.sha }}
 
-  build-push-e2e-image-on-pr:
-    name: Build and push E2E Test Image On PR
+  # No push creds: the PR-controlled Dockerfile builds on a VM that never sees
+  # QUAY_ID/QUAY_TOKEN; the base images it pulls are public.
+  build-e2e-image:
+    name: Build E2E test image
     runs-on: ubuntu-latest
     needs: [ authorize, get-merge-commit ]
     if: >-
       needs.authorize.outputs.authorized == 'true' &&
       needs.get-merge-commit.outputs.mergedSha
-    env:
-      IMAGE_BUILDER: podman
+    permissions: {}
     steps:
       - name: Checkout PR head
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
-        if: needs.get-merge-commit.outputs.mergedSha
         with:
           ref: ${{ needs.get-merge-commit.outputs.mergedSha }}
           persist-credentials: false
 
-      - name: Quay.io login
-        uses: redhat-actions/podman-login@4934294ad0449894bcd1e9f191899d7292469603 # v1.7
-        if: needs.get-merge-commit.outputs.mergedSha
-        env:
-          QUAY_ID: ${{ secrets.QUAY_ID }}
-          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-        with:
-          registry: quay.io
-          username: ${{ env.QUAY_ID }}
-          password: ${{ env.QUAY_TOKEN }}
-
-      - name: Build and push E2E test image
-        if: needs.get-merge-commit.outputs.mergedSha
+      - name: Build and save E2E test image
         env:
           E2E_IMAGE: ${{ env.E2E_BASE_IMAGE }}:${{ env.E2E_PR_IMAGE_TAG }}
         run: |
@@ -73,10 +63,76 @@ jobs:
           podman build \
             --platform linux/amd64 \
             -f Dockerfiles/e2e-tests/e2e-tests.Dockerfile \
-            -t "${E2E_IMAGE}" -t "${E2E_IMAGE}" \
+            -t "${E2E_IMAGE}" \
             .
+          mkdir -p "${RUNNER_TEMP}/images/e2e"
+          podman save --format oci-archive -o "${RUNNER_TEMP}/images/e2e/e2e-image.tar" "${E2E_IMAGE}"
 
-          echo "Pushing E2E test image: ${E2E_IMAGE}"
-          podman push "${E2E_IMAGE}"
+      - name: Upload E2E image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/images/e2e/e2e-image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  # Separate VM holding QUAY_ID/QUAY_TOKEN; never checks out PR code and takes
+  # the destination tag from the event payload, so PR code cannot influence it.
+  push-e2e-image:
+    name: Push E2E test image
+    runs-on: ubuntu-latest
+    needs: [ build-e2e-image ]
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Download E2E image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/images/e2e
+
+      - name: Validate downloaded image artifact
+        run: |
+          f="${RUNNER_TEMP}/images/e2e/e2e-image.tar"
+          if [[ ! -f "$f" || -L "$f" ]]; then
+            echo "::error::Expected a regular file at '$f'; the downloaded artifact is missing or malformed."
+            exit 1
+          fi
+
+      - name: Verify PR head is still current
+        id: staleness
+        uses: $/.github/actions/pr-staleness-guard
+
+      - name: Push E2E test image
+        if: steps.staleness.outputs.current == 'true'
+        env:
+          E2E_IMAGE: ${{ env.E2E_BASE_IMAGE }}:${{ env.E2E_PR_IMAGE_TAG }}
+          QUAY_ID: ${{ secrets.QUAY_ID }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+          # Runner skopeo/podman predate the CVE-2025-11395 oci-archive fix;
+          # digest-pinned container parses untrusted archives with read-only mounts.
+          SKOPEO_IMAGE: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
+        run: |
+          authdir=$(mktemp -d "${RUNNER_TEMP}/quay-auth.XXXXXX")
+          chmod 700 "${authdir}"
+          trap 'rm -rf "${authdir}"' EXIT
+
+          printf '%s' "${QUAY_TOKEN}" | podman run --rm -i --read-only \
+            --tmpfs /tmp:size=64m,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:rw" \
+            "${SKOPEO_IMAGE}" \
+            login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
+
+          # Pin skopeo's blob staging to the size-capped /tmp tmpfs: it defaults
+          # to /var/tmp, which --read-only would otherwise auto-mount uncapped.
+          podman run --rm --read-only --read-only-tmpfs=false \
+            --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
+            -e TMPDIR=/tmp \
+            -v "${authdir}:/auth:ro" \
+            -v "${RUNNER_TEMP}/images/e2e:/images:ro" \
+            "${SKOPEO_IMAGE}" \
+            copy --retry-times 3 --dest-authfile /auth/auth.json \
+            "oci-archive:/images/e2e-image.tar" "docker://${E2E_IMAGE}"
 
           echo "E2E test image built and pushed successfully!"

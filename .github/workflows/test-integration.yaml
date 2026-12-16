@@ -15,22 +15,18 @@ on:
 
 permissions: { }
 
+cache-mode: none
+
 jobs:
-  get-merge-commit:
-    name: Get merge commit
+  authorize:
+    name: Check authorization
+    # Runs before the merge-commit resolver so unauthorized events fail fast
+    # instead of spending minutes polling the GitHub API first (and failing
+    # with a confusing merge-commit error on conflicted PRs).
     if: |
       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'run-integration-tests')) ||
       (github.event.action == 'reopened' && contains(github.event.pull_request.labels.*.name, 'run-integration-tests')) ||
       (github.event.action == 'labeled' && github.event.label.name == 'run-integration-tests')
-    uses: ./.github/workflows/get-merge-commit.yaml
-    with:
-      verifyHeadSha: true
-      expectedHeadSha: ${{ github.event.pull_request.head.sha }}
-
-  authorize:
-    name: Check authorization
-    needs: get-merge-commit
-    if: needs.get-merge-commit.outputs.mergedSha
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -68,7 +64,10 @@ jobs:
               echo "::error::The 'run-integration-tests' label was applied by a bot or an unexpected sender type ('$SENDER_TYPE'). Anyone can request it via Prow's /label command, so bot-applied labels never authorize; a repository writer must apply the label (e.g. from the GitHub UI)."
               exit 1
             fi
-            perm=$(gh api "repos/$REPOSITORY/collaborators/$SENDER_LOGIN/permission" --jq .permission 2>/dev/null || echo none)
+            # Do not suppress gh api stderr: the log distinguishes a plain
+            # 'not a collaborator' denial from token-scope or rate-limit
+            # failures, while the fallback still fails closed.
+            perm=$(gh api "repos/$REPOSITORY/collaborators/$SENDER_LOGIN/permission" --jq .permission || echo none)
             case "$perm" in
               admin|maintain|write)
                 echo "Authorized by $SENDER_LOGIN ($perm) — building integration test images"
@@ -84,6 +83,17 @@ jobs:
           echo "::error::Integration tests skipped. The 'run-integration-tests' label can be requested by anyone via Prow's /label command, so it only authorizes the head it was added on by a repository writer using the GitHub UI. A maintainer must review the new head, remove the label, and re-add it from the GitHub UI (not via /label) to run the tests."
           exit 1
 
+  get-merge-commit:
+    name: Get merge commit
+    # Only resolves the merge commit for authorized runs, so unauthorized
+    # events never even reach the resolver (and cannot turn it red on merge
+    # conflicts or API errors).
+    needs: authorize
+    uses: ./.github/workflows/get-merge-commit.yaml
+    with:
+      verifyHeadSha: true
+      expectedHeadSha: ${{ github.event.pull_request.head.sha }}
+
   build-and-push-images:
     name: Build and push images
     needs: [ get-merge-commit, authorize ]
@@ -93,6 +103,12 @@ jobs:
     uses: ./.github/workflows/build-push-pr-images.yaml
     with:
       mergedSha: ${{ needs.get-merge-commit.outputs.mergedSha }}
+      # This workflow only owns publishing while the PR still carries the
+      # routing label and still targets main; push jobs re-verify both (and
+      # fail red) before pushing, so removing the label also stops in-flight
+      # image publishing.
+      requireBase: main
+      requireLabel: run-integration-tests
     secrets:
       QUAY_ORG: ${{ secrets.QUAY_ORG }}
       QUAY_ID: ${{ secrets.QUAY_ID }}

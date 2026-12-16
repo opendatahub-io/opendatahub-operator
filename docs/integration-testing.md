@@ -60,7 +60,7 @@ The general outline of the integration test process is:
 
 For precise step-by-step user guide, please refer to [the section below](#user-guide).
 
-The build runs with push access to the project's image repositories, so it is
+The pipeline publishes to the project's image repositories, so it is
 only authorized for code a repository writer has vouched for: either a PR from
 a branch of this repository (pushing to such branches requires write access),
 or a fork PR whose current head a repository writer has explicitly approved by
@@ -138,7 +138,7 @@ tests have started, and provide a link to the Jenkins pipeline run details page
 ### Jenkins pipeline not triggering
 - Verify the `/label run-integration-tests` command was successful (this applies to PRs from branches of this repository; fork PRs need a repository writer to add the label from the GitHub UI)
 - If the authorization check failed, the `Build Catalog FBC and run Integration tests` workflow fails and no `/test-integration` comment is posted — a requested-but-unauthorized integration run is a visible failure, not a silent skip
-- Check that your changes affect monitored paths (`odh-bundle/`, `rhoai-bundle/`, `cmd/`, `config/`, `internal/`, `pkg/`)
+- Check that your changes affect monitored paths (`odh-bundle/`, `rhoai-bundle/`, `Dockerfiles/`, `cmd/main.go`, `config/`, `internal/`, `pkg/`)
 - Ensure the GitHub Action `Build Catalog FBC and run Integration tests` completed successfully
 - Look for the automated `/test-integration` comment from the `github-actions bot`
 

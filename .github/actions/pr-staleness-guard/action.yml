@@ -1,7 +1,7 @@
 # Invoke via `$/` (never `./`) so it resolves from the trusted base commit
 # without checkout (and never a PR copy); callers need `pull-requests: read`.
 name: PR staleness guard
-description: Abort superseded PR runs when the PR is closed, its head moved since the triggering event, or required label/base conditions no longer hold (fail-closed on API errors).
+description: Abort superseded PR runs when the PR is closed, its head moved since the triggering event, or required label/base conditions no longer hold (fail-closed on API errors). Stale aborts exit non-zero unless fail-on-stale is 'false', in which case the run can continue neutrally by branching on the 'current' output.
 
 inputs:
   expected-head-sha:
@@ -20,6 +20,10 @@ inputs:
     description: "Abort when the PR base ref is not this value"
     required: false
     default: ''
+  fail-on-stale:
+    description: "Exit non-zero when the PR is stale ('true', default); 'false' exits 0 and reports 'current=false' so callers can skip steps neutrally"
+    required: false
+    default: 'true'
   severity:
     description: "Annotation level for stale aborts: 'notice' (default) or 'error'"
     required: false
@@ -29,10 +33,16 @@ inputs:
     required: false
     default: ''
 
+outputs:
+  current:
+    description: "'true' when the PR is still current; 'false' when the guard aborted as stale"
+    value: ${{ steps.guard.outputs.current }}
+
 runs:
   using: composite
   steps:
     - name: Verify PR head is still current
+      id: guard
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -41,6 +51,7 @@ runs:
         DEFER_TO_LABEL: ${{ inputs.defer-to-label }}
         REQUIRE_LABEL: ${{ inputs.require-label }}
         REQUIRE_BASE: ${{ inputs.require-base }}
+        FAIL_ON_STALE: ${{ inputs.fail-on-stale }}
         SEVERITY: ${{ inputs.severity }}
         ON_STALE: ${{ inputs.on-stale }}
       run: |
@@ -71,6 +82,10 @@ runs:
           else
             echo "::notice::${msg}"
           fi
+          echo "current=false" >> "$GITHUB_OUTPUT"
+          if [[ "$FAIL_ON_STALE" == "false" ]]; then
+            exit 0
+          fi
           exit 1
         }
 
@@ -90,4 +105,5 @@ runs:
           abort "PR no longer carries the '${REQUIRE_LABEL}' label"
         fi
 
+        echo "current=true" >> "$GITHUB_OUTPUT"
         echo "PR #${PR_NUMBER} is still current (head ${live_head}, state ${live_state}, base ${live_base})."
