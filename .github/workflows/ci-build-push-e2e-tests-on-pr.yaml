@@ -82,6 +82,9 @@ jobs:
   # Job-level concurrency serializes the guard + copy for the mutable
   # opendatahub-operator-e2e:pr-<N> tag: a superseded run that acquires the
   # lock after a newer push aborts at its staleness guard without writing.
+  # queue: max keeps builds' out-of-order push arrivals (they finish outside
+  # this lock) from evicting the current head's pending publication, which
+  # the default single pending slot would cancel.
   push-e2e-image:
     name: Push E2E test image
     runs-on: ubuntu-latest
@@ -91,6 +94,7 @@ jobs:
     concurrency:
       group: pr-e2e-image-push-pr-${{ github.event.number }}
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Download E2E image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

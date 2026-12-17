@@ -48,9 +48,17 @@ permissions: { }
 # convenience run from canceling an integration run before it defers; a stale run
 # that acquires the lock after a newer one aborts at its own staleness guard,
 # so an older run can never overwrite a newer run's published images.
+# queue: max keeps every pending run queued instead of letting a later arrival
+# cancel the previous pending one (the default single pending slot): out-of-order
+# arrivals (variable get-merge-commit polling, cross-caller handoffs) must never
+# evict the current head's pending publication — or a pending integration run —
+# because the staleness guard cannot restore a canceled run. Every queued run
+# re-verifies live PR state under the lock, so ordering does not affect which
+# images end up published.
 concurrency:
   group: pr-images-pr-${{ github.event.number }}
   cancel-in-progress: false
+  queue: max
 
 cache-mode: none
 
