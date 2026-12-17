@@ -195,8 +195,15 @@ func dashboardSecretGrantTestSuite(t *testing.T) {
 	bindingRef := WithMinimalObject(gvk.RoleBinding, types.NamespacedName{Namespace: target, Name: grant.Name + "binding"})
 	dashboardRef := WithMinimalObject(gvk.Dashboard, tc.NamespacedName)
 	tc.EnsureResourceExists(dashboardRef, WithCondition(jq.Match(`.spec.notebooksNamespace == %q`, target)))
+	// Every rule that reaches Secrets must be the single namespace-wide create/get/update rule,
+	// so a broader verb, a wildcard or a resourceNames restriction fails the check.
 	tc.EnsureResourceExists(roleRef, WithCondition(jq.Match(
-		`any(.rules[]; .apiGroups == [""] and .resources == ["secrets"] and (.verbs | sort) == ["create","get","update"])`,
+		`[.rules[] | select((.resources // []) | any(. == "secrets" or . == "*"))] as $s
+		| ($s | length) == 1
+		and $s[0].apiGroups == [""]
+		and $s[0].resources == ["secrets"]
+		and ($s[0].verbs | sort) == ["create","get","update"]
+		and ($s[0].resourceNames // []) == []`,
 	)))
 	tc.EnsureResourceExists(bindingRef, WithCondition(And(
 		jq.Match(`.roleRef.kind == "Role" and .roleRef.name == %q`, grant.Name),

@@ -960,11 +960,19 @@ func TestGetRelatedImages(t *testing.T) {
 // the projection tests exists.
 func targetNamespaceClient(t *testing.T) client.Client {
 	t.Helper()
-	objects := make([]client.Object, 0, 6)
-	for _, name := range []string{
+	// The RHOAI build's default model registries namespace is "rhoai-model-registries",
+	// so skip duplicates: the fake client rejects the same object twice.
+	names := []string{
 		cluster.DefaultNotebooksNamespaceRHOAI, cluster.DefaultNotebooksNamespaceODH, "custom-notebooks",
 		"rhoai-model-registries", componentApi.DefaultModelRegistriesNamespace,
-	} {
+	}
+	seen := make(map[string]bool, len(names))
+	objects := make([]client.Object, 0, len(names))
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
 		objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
 	cli, err := fakeclient.New(fakeclient.WithObjects(objects...))
