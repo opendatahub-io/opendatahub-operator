@@ -944,7 +944,7 @@ unit-test-cli:
 ##@ Cloud Controller Manager (ccm)
 
 # List of supported CCM providers
-CCM_PROVIDERS := azure coreweave aws
+CCM_PROVIDERS := azure coreweave aws gcloud
 
 # Helper functions
 ccm-config-dir = config/cloudmanager/$(1)
