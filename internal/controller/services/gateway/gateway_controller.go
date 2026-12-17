@@ -209,7 +209,9 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				handlers.ToNamed(serviceApi.GatewayConfigName)),
 			reconciler.WithPredicates(gatewayCRDWatchPredicate()),
 		).
-		// Watch Gateway certificates, referenced secrets, and XKS cert-manager TLS Secrets.
+		// Watch Gateway certificates, referenced secrets, XKS cert-manager TLS
+		// Secrets, and the platform issuer's CA Secret (so a rotated issuer CA
+		// refreshes the backend TLS trust bundle without an unrelated reconcile).
 		Watches(
 			&corev1.Secret{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
@@ -219,6 +221,9 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				}),
 				resources.GatewayCertificateSecret(func(obj client.Object) bool {
 					return IsXKSCertManagerSecret(ctx, mgr.GetClient(), obj, GetGatewayNamespace())
+				}),
+				resources.GatewayCertificateSecret(func(obj client.Object) bool {
+					return isPlatformIssuerCASecret(ctx, mgr.GetClient(), obj)
 				}),
 			)),
 		).

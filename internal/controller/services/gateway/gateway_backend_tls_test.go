@@ -362,6 +362,97 @@ func TestFetchPlatformIssuerCA(t *testing.T) {
 	})
 }
 
+func TestIsPlatformIssuerCASecret(t *testing.T) {
+	ctx := context.Background()
+
+	clusterIssuer := func(secretName string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
+		u.SetName("opendatahub-ca-issuer")
+		_ = unstructured.SetNestedField(u.Object, secretName, "spec", "ca", "secretName")
+		return u
+	}
+
+	namespacedIssuer := func(secretName string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk.CertManagerIssuer)
+		u.SetNamespace(GetGatewayNamespace())
+		u.SetName("gateway-issuer")
+		_ = unstructured.SetNestedField(u.Object, secretName, "spec", "ca", "secretName")
+		return u
+	}
+
+	gatewayConfigDefault := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+	}
+	gatewayConfigNamespacedIssuer := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+		Spec: serviceApi.GatewayConfigSpec{
+			Certificate: &infrav1.CertificateSpec{IssuerRef: &infrav1.IssuerRef{Name: "gateway-issuer", Kind: "Issuer"}},
+		},
+	}
+
+	t.Run("matches the resolved ClusterIssuer CA secret in the cert-manager namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeTrue())
+	})
+
+	t.Run("matches the resolved namespaced Issuer CA secret in the gateway namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeKubernetes)
+
+		cli := setupTestClient().WithObjects(gatewayConfigNamespacedIssuer, namespacedIssuer("gateway-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "gateway-ca", Namespace: GetGatewayNamespace()}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeTrue())
+	})
+
+	t.Run("does not match the resolved secret name in the wrong namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "wrong-ns"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("does not match an unrelated secret", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "unrelated-secret", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("returns false when the issuer does not exist", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("returns false when no GatewayConfig exists", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+}
+
 func TestEnumerateBackendTLSTargets(t *testing.T) {
 	ctx := context.Background()
 	defaultGateway := GetDefaultGatewayName()

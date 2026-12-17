@@ -35,6 +35,7 @@ import (
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
@@ -244,9 +245,12 @@ func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	return cm.Data[ServiceCAConfigMapKey], nil
 }
 
-// Absent PKI returns "" without error; an unreadable existing Secret errors
-// (no silent reduced bundle).
-func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
+// resolvePlatformIssuerCASecretRef resolves the name and namespace of the CA
+// Secret backing certSpec's platform issuer, without reading the Secret
+// itself. Shared by fetchPlatformIssuerCA (render path) and the Secret watch
+// predicate (isPlatformIssuerCASecret), so the two cannot resolve different
+// secrets.
+func resolvePlatformIssuerCASecretRef(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, string, error) {
 	issuerName, issuerKind := resolveIssuerRef(certSpec)
 
 	issuer := &unstructured.Unstructured{}
@@ -260,7 +264,7 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		secretNamespace = certmanager.DefaultBootstrapConfig().CertManagerNamespace
 	default:
 		// A typo must fail the reconcile, not silently resolve the wrong issuer.
-		return "", fmt.Errorf("unsupported platform issuer kind %q", issuerKind)
+		return "", "", fmt.Errorf("unsupported platform issuer kind %q", issuerKind)
 	}
 	issuer.SetName(issuerName)
 
@@ -269,16 +273,30 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		Namespace: issuer.GetNamespace(),
 	}, issuer); err != nil {
 		if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return "", nil
+			return "", "", nil
 		}
-		return "", fmt.Errorf("failed to read %s %s: %w", issuerKind, issuerName, err)
+		return "", "", fmt.Errorf("failed to read %s %s: %w", issuerKind, issuerName, err)
 	}
 
 	secretName, found, err := unstructured.NestedString(issuer.Object, "spec", "ca", "secretName")
 	if err != nil {
-		return "", fmt.Errorf("failed to read CA secret reference from %s %s: %w", issuerKind, issuerName, err)
+		return "", "", fmt.Errorf("failed to read CA secret reference from %s %s: %w", issuerKind, issuerName, err)
 	}
 	if !found || secretName == "" {
+		return "", "", nil
+	}
+
+	return secretName, secretNamespace, nil
+}
+
+// Absent PKI returns "" without error; an unreadable existing Secret errors
+// (no silent reduced bundle).
+func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
+	secretName, secretNamespace, err := resolvePlatformIssuerCASecretRef(ctx, cli, certSpec)
+	if err != nil {
+		return "", err
+	}
+	if secretName == "" {
 		return "", nil
 	}
 
@@ -303,6 +321,24 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 	}
 
 	return "", nil
+}
+
+// isPlatformIssuerCASecret reports whether obj is the CA Secret currently
+// resolved for the GatewayConfig singleton's configured platform issuer.
+// Used as a watch predicate so that creating, updating, or rotating that
+// Secret triggers a reconcile instead of waiting for an unrelated event.
+func isPlatformIssuerCASecret(ctx context.Context, cli client.Client, obj client.Object) bool {
+	gatewayConfig := &serviceApi.GatewayConfig{}
+	if err := cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, gatewayConfig); err != nil {
+		return false
+	}
+
+	secretName, secretNamespace, err := resolvePlatformIssuerCASecretRef(ctx, cli, gatewayConfig.Spec.Certificate)
+	if err != nil || secretName == "" {
+		return false
+	}
+
+	return obj.GetName() == secretName && obj.GetNamespace() == secretNamespace
 }
 
 // BackendTLSNamespaces returns the namespaces backend TLS verification
