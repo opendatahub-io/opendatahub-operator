@@ -451,6 +451,7 @@ For new xKS dependencies managed by CCM, use the [chart dependency onboarding ch
 | **AWS** | `AWSKubernetesEngine` | Reconciles dependencies for AWS clusters |
 | **Azure** | `AzureKubernetesEngine` | Reconciles dependencies for Azure AKS clusters |
 | **CoreWeave** | `CoreWeaveKubernetesEngine` | Reconciles dependencies for CoreWeave clusters |
+| **gcloud** | `GoogleKubernetesEngine` | Reconciles dependencies for Google Kubernetes Engine (GKE) clusters |
 
 CCM can manage chart dependencies such as Gateway API, LeaderWorkerSet (LWS), Sail Operator, and RHCL. For xKS Helm installations, cert-manager is a Helm subchart of `rhai-on-xks-chart` rather than a CCM dependency.
 
