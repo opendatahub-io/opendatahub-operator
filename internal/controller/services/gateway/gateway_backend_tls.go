@@ -29,9 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
@@ -355,6 +358,70 @@ func backendTLSAllowedNamespaces() map[string]bool {
 		allowed[namespace] = true
 	}
 	return allowed
+}
+
+// backendServicePortsChanged matches Service events in the namespaces backend
+// TLS verification reads, whenever the port set a rendered policy could pin
+// changes: creation and deletion of a Service in scope, and updates that add,
+// remove, or rename TCP ports. Other Service edits do not affect any rendered
+// BackendTLSPolicy and must not reconcile.
+func backendServicePortsChanged() predicate.Predicate {
+	inScope := func(obj client.Object) bool {
+		return obj != nil && backendTLSAllowedNamespaces()[obj.GetNamespace()]
+	}
+
+	// buildBackendTLSPolicies pins sectionName to the name of each TCP port,
+	// keyed by port number; that map is exactly what must be compared.
+	servicePorts := func(obj client.Object) ([]string, bool) {
+		svc, ok := obj.(*corev1.Service)
+		if !ok {
+			unstr, isUnstructured := obj.(*unstructured.Unstructured)
+			if !isUnstructured {
+				return nil, false
+			}
+			svc = &corev1.Service{}
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(unstr.Object, svc); err != nil {
+				return nil, false
+			}
+		}
+
+		ports := make([]string, 0, len(svc.Spec.Ports))
+		for _, port := range svc.Spec.Ports {
+			if port.Protocol == "" || port.Protocol == corev1.ProtocolTCP {
+				ports = append(ports, fmt.Sprintf("%d:%s", port.Port, port.Name))
+			}
+		}
+		return ports, true
+	}
+
+	portsEqual := func(oldObj, newObj client.Object) bool {
+		oldPorts, oldOK := servicePorts(oldObj)
+		newPorts, newOK := servicePorts(newObj)
+		if !oldOK || !newOK {
+			// Unreadable forms fail open: an extra reconcile is harmless, a
+			// missed port rename leaves a stale sectionName.
+			return false
+		}
+		slices.Sort(oldPorts)
+		slices.Sort(newPorts)
+
+		return slices.Equal(oldPorts, newPorts)
+	}
+
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return inScope(e.Object)
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return inScope(e.ObjectNew) && !portsEqual(e.ObjectOld, e.ObjectNew)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return inScope(e.Object)
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return inScope(e.Object)
+		},
+	}
 }
 
 // Operator-owned means the part-of label plus allowed namespaces; foreign

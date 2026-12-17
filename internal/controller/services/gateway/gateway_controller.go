@@ -175,10 +175,15 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		OwnsGVK(gvk.CertManagerCertificate, reconciler.Dynamic(reconciler.CrdExists(gvk.CertManagerCertificate))).
 		// Only the default provider Service is read to detect an unset ingress mode.
 		// Additional provider Services do not affect reconciliation or readiness.
+		// Backend Services in the allowed namespaces are watched for port-set
+		// changes, so a renamed port re-renders its section-pinned BackendTLSPolicy.
 		Watches(
 			&corev1.Service{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
-			reconciler.WithPredicates(resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace())),
+			reconciler.WithPredicates(predicate.Or(
+				resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace()),
+				backendServicePortsChanged(),
+			)),
 		).
 		Watches(
 			&operatorv1.IngressController{},
