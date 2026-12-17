@@ -130,15 +130,15 @@ jobs:
             "${SKOPEO_IMAGE}" \
             login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
 
-          # Pin skopeo's blob staging to the size-capped /tmp tmpfs: it defaults
-          # to /var/tmp, which --read-only would otherwise auto-mount uncapped.
+          # Pin skopeo's blob staging to the size-capped /tmp tmpfs via --tmpdir
+          # (skopeo ignores TMPDIR and defaults to /var/tmp, which --read-only
+          # would otherwise auto-mount uncapped).
           podman run --rm --read-only --read-only-tmpfs=false \
             --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
-            -e TMPDIR=/tmp \
             -v "${authdir}:/auth:ro" \
             -v "${RUNNER_TEMP}/images/e2e:/images:ro" \
             "${SKOPEO_IMAGE}" \
-            copy --retry-times 3 --dest-authfile /auth/auth.json \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
             "oci-archive:/images/e2e-image.tar" "docker://${E2E_IMAGE}"
 
           echo "E2E test image built and pushed successfully!"

@@ -243,26 +243,25 @@ jobs:
             "${SKOPEO_IMAGE}" \
             login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
 
-          # Skopeo stages oci-archive blobs in its big-files temp dir (TMPDIR,
-          # default /var/tmp), not /tmp. Pin TMPDIR to the size-capped /tmp
-          # tmpfs and disable the implicit uncapped read-only-tmpfs mounts so
-          # an archive can only consume the 2g budget below.
+          # Skopeo stages oci-archive blobs in its big-files temp dir, hardcoded
+          # to /var/tmp on Linux (containers/image deliberately ignores the
+          # TMPDIR env var); only the --tmpdir flag overrides it. Pin staging to
+          # the size-capped /tmp tmpfs and disable the implicit uncapped
+          # read-only-tmpfs mounts so an archive can only consume the 2g budget.
           podman run --rm --read-only --read-only-tmpfs=false \
             --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
-            -e TMPDIR=/tmp \
             -v "${authdir}:/auth:ro" \
             -v "${RUNNER_TEMP}/images:/images:ro" \
             "${SKOPEO_IMAGE}" \
-            copy --retry-times 3 --dest-authfile /auth/auth.json \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
             "oci-archive:/images/operator/operator-image.tar" "docker://${IMG}"
 
           podman run --rm --read-only --read-only-tmpfs=false \
             --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
-            -e TMPDIR=/tmp \
             -v "${authdir}:/auth:ro" \
             -v "${RUNNER_TEMP}/images:/images:ro" \
             "${SKOPEO_IMAGE}" \
-            copy --retry-times 3 --dest-authfile /auth/auth.json \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
             "oci-archive:/images/bundle/bundle-image.tar" "docker://${BUNDLE_IMG}"
 
   build-catalog:
@@ -361,13 +360,12 @@ jobs:
             "${SKOPEO_IMAGE}" \
             login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
 
-          # Pin skopeo's blob staging to the size-capped /tmp tmpfs: it defaults
-          # to /var/tmp, which --read-only would otherwise auto-mount uncapped.
+          # Pin skopeo's blob staging to the size-capped /tmp tmpfs via --tmpdir
+          # (see the operator/bundle push job for why TMPDIR is not enough).
           podman run --rm --read-only --read-only-tmpfs=false \
             --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
-            -e TMPDIR=/tmp \
             -v "${authdir}:/auth:ro" \
             -v "${RUNNER_TEMP}/images:/images:ro" \
             "${SKOPEO_IMAGE}" \
-            copy --retry-times 3 --dest-authfile /auth/auth.json \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
             "oci-archive:/images/catalog/catalog-image.tar" "docker://${CATALOG_IMG}"
