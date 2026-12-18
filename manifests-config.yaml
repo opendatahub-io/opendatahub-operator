@@ -106,7 +106,7 @@ components:
   aigateway:
     odh:
       repo: opendatahub-io/ai-gateway-operator
-      ref: main@7b211fcdf91ace9ddaebc8cd5eaaf9134eec6760
+      ref: main@2cb2d26bb5c5c50371d15501062241101f54dd58
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ai-gateway-operator
