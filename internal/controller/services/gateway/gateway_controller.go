@@ -26,6 +26,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -58,6 +60,87 @@ func gatewayCRDWatchPredicate() predicate.Predicate {
 		resources.CreatedOrUpdatedOrDeletedNamed(gvk.CertManagerCertificateCRDName),
 		resources.CreatedOrUpdatedOrDeletedNamed(gvk.BackendTLSPolicyCRDName),
 	)
+}
+
+// httpRouteReferencesConfiguredGateway matches HTTPRoutes whose parentRef
+// targets any Gateway the GatewayConfig singleton currently configures — the
+// default Gateway plus every additional ingress. The GatewayConfig is read
+// at event time so additional ingresses added or removed after operator
+// startup are covered without restart. Update events match the old object
+// too, so detaching a route from a configured gateway still triggers the
+// reconcile that garbage-collects its backend TLS policy.
+func httpRouteReferencesConfiguredGateway(ctx context.Context, cli client.Client) predicate.Predicate {
+	getHTTPRoute := func(obj client.Object) (*gwapiv1.HTTPRoute, bool) {
+		httpRoute, ok := obj.(*gwapiv1.HTTPRoute)
+		if ok {
+			return httpRoute, true
+		}
+		unstr, isUnstructured := obj.(*unstructured.Unstructured)
+		if !isUnstructured {
+			return nil, false
+		}
+		httpRoute = &gwapiv1.HTTPRoute{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(unstr.Object, httpRoute); err != nil {
+			return nil, false
+		}
+		return httpRoute, true
+	}
+
+	referencesConfiguredGateway := func(obj client.Object) bool {
+		// Update events during test or shimmed setups may carry a nil old
+		// object; a nil reference never matches.
+		if obj == nil {
+			return false
+		}
+
+		gatewayConfig := &serviceApi.GatewayConfig{}
+		if err := cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, gatewayConfig); err != nil {
+			return false
+		}
+
+		configuredGateways := map[string]bool{GetDefaultGatewayName(): true}
+		for _, ingress := range gatewayConfig.Spec.AdditionalIngresses {
+			configuredGateways[ingress.Name] = true
+		}
+
+		httpRoute, ok := getHTTPRoute(obj)
+		if !ok {
+			return false
+		}
+		for _, ref := range httpRoute.Spec.ParentRefs {
+			// Same kind/group filtering as the render path: a matching name on
+			// a non-Gateway ref never attaches and must not reconcile.
+			if ref.Kind != nil && string(*ref.Kind) != gvk.KubernetesGateway.Kind {
+				continue
+			}
+			if ref.Group != nil && string(*ref.Group) != gvk.KubernetesGateway.Group {
+				continue
+			}
+			refNamespace := GetGatewayNamespace()
+			if ref.Namespace != nil {
+				refNamespace = string(*ref.Namespace)
+			}
+			if configuredGateways[string(ref.Name)] && refNamespace == GetGatewayNamespace() {
+				return true
+			}
+		}
+		return false
+	}
+
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return referencesConfiguredGateway(e.ObjectOld) || referencesConfiguredGateway(e.ObjectNew)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+	}
 }
 
 // Only changes to the cluster authentication type alter whether the proxy is desired.
@@ -175,10 +258,15 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		OwnsGVK(gvk.CertManagerCertificate, reconciler.Dynamic(reconciler.CrdExists(gvk.CertManagerCertificate))).
 		// Only the default provider Service is read to detect an unset ingress mode.
 		// Additional provider Services do not affect reconciliation or readiness.
+		// Backend Services in the allowed namespaces are watched for port-set
+		// changes, so a renamed port re-renders its section-pinned BackendTLSPolicy.
 		Watches(
 			&corev1.Service{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
-			reconciler.WithPredicates(resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace())),
+			reconciler.WithPredicates(predicate.Or(
+				resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace()),
+				backendServicePortsChanged(),
+			)),
 		).
 		Watches(
 			&operatorv1.IngressController{},
@@ -209,7 +297,9 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				handlers.ToNamed(serviceApi.GatewayConfigName)),
 			reconciler.WithPredicates(gatewayCRDWatchPredicate()),
 		).
-		// Watch Gateway certificates, referenced secrets, and XKS cert-manager TLS Secrets.
+		// Watch Gateway certificates, referenced secrets, XKS cert-manager TLS
+		// Secrets, and the platform issuer's CA Secret (so a rotated issuer CA
+		// refreshes the backend TLS trust bundle without an unrelated reconcile).
 		Watches(
 			&corev1.Secret{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
@@ -220,12 +310,15 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				resources.GatewayCertificateSecret(func(obj client.Object) bool {
 					return IsXKSCertManagerSecret(ctx, mgr.GetClient(), obj, GetGatewayNamespace())
 				}),
+				resources.GatewayCertificateSecret(func(obj client.Object) bool {
+					return isPlatformIssuerCASecret(ctx, mgr.GetClient(), obj)
+				}),
 			)),
 		).
 		Watches(
 			&gwapiv1.HTTPRoute{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
-			reconciler.WithPredicates(resources.HTTPRouteReferencesGateway(GetDefaultGatewayName(), GetGatewayNamespace())),
+			reconciler.WithPredicates(httpRouteReferencesConfiguredGateway(ctx, mgr.GetClient())),
 		).
 		// Reconcile when the gateway-namespace service CA bundle rotates, so
 		// the backend TLS trust bundle is refreshed.

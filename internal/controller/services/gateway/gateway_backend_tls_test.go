@@ -17,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
@@ -360,6 +362,234 @@ func TestFetchPlatformIssuerCA(t *testing.T) {
 		g.Expect(err).To(gomega.HaveOccurred())
 		g.Expect(ca).To(gomega.Equal(""))
 	})
+}
+
+func TestIsPlatformIssuerCASecret(t *testing.T) {
+	ctx := context.Background()
+
+	clusterIssuer := func(secretName string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
+		u.SetName("opendatahub-ca-issuer")
+		_ = unstructured.SetNestedField(u.Object, secretName, "spec", "ca", "secretName")
+		return u
+	}
+
+	namespacedIssuer := func(secretName string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk.CertManagerIssuer)
+		u.SetNamespace(GetGatewayNamespace())
+		u.SetName("gateway-issuer")
+		_ = unstructured.SetNestedField(u.Object, secretName, "spec", "ca", "secretName")
+		return u
+	}
+
+	gatewayConfigDefault := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+	}
+	gatewayConfigNamespacedIssuer := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+		Spec: serviceApi.GatewayConfigSpec{
+			Certificate: &infrav1.CertificateSpec{IssuerRef: &infrav1.IssuerRef{Name: "gateway-issuer", Kind: "Issuer"}},
+		},
+	}
+
+	t.Run("matches the resolved ClusterIssuer CA secret in the cert-manager namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeTrue())
+	})
+
+	t.Run("matches the resolved namespaced Issuer CA secret in the gateway namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeKubernetes)
+
+		cli := setupTestClient().WithObjects(gatewayConfigNamespacedIssuer, namespacedIssuer("gateway-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "gateway-ca", Namespace: GetGatewayNamespace()}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeTrue())
+	})
+
+	t.Run("does not match the resolved secret name in the wrong namespace", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "wrong-ns"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("does not match an unrelated secret", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault, clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "unrelated-secret", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("returns false when the issuer does not exist", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(gatewayConfigDefault).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+
+	t.Run("returns false when no GatewayConfig exists", func(t *testing.T) {
+		g := gomega.NewWithT(t)
+		setClusterType(t, cluster.ClusterTypeOpenShift)
+
+		cli := setupTestClient().WithObjects(clusterIssuer("opendatahub-ca")).Build()
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: "cert-manager"}}
+
+		g.Expect(isPlatformIssuerCASecret(ctx, cli, secret)).To(gomega.BeFalse())
+	})
+}
+
+func TestBackendServicePortsChanged(t *testing.T) {
+	t.Parallel()
+	setClusterType(t, cluster.ClusterTypeOpenShift)
+
+	gatewayNS := GetGatewayNamespace()
+	appsNamespace := cluster.GetApplicationNamespace()
+
+	multiPortService := func(namespace string, portNames ...string) *corev1.Service {
+		ports := make([]corev1.ServicePort, 0, len(portNames))
+		for i, name := range portNames {
+			ports = append(ports, corev1.ServicePort{Name: name, Port: int32(8080 + i), Protocol: corev1.ProtocolTCP})
+		}
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "backend-svc", Namespace: namespace},
+			Spec:       corev1.ServiceSpec{Ports: ports},
+		}
+	}
+
+	tests := []struct {
+		name      string
+		eventFunc func(p predicate.Predicate) bool
+		expected  bool
+	}{
+		{
+			name: "update renaming a port fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{
+					ObjectOld: multiPortService(appsNamespace, "https", "web"),
+					ObjectNew: multiPortService(appsNamespace, "web-secure", "web"),
+				})
+			},
+			expected: true,
+		},
+		{
+			name: "update adding a port fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{
+					ObjectOld: multiPortService(appsNamespace, "https"),
+					ObjectNew: multiPortService(appsNamespace, "https", "metrics"),
+				})
+			},
+			expected: true,
+		},
+		{
+			name: "update removing a port fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{
+					ObjectOld: multiPortService(appsNamespace, "https", "metrics"),
+					ObjectNew: multiPortService(appsNamespace, "https"),
+				})
+			},
+			expected: true,
+		},
+		{
+			name: "update changing a port's protocol to non-TCP fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				oldSvc := multiPortService(gatewayNS, "https")
+				newSvc := multiPortService(gatewayNS, "https")
+				newSvc.Spec.Ports[0].Protocol = corev1.ProtocolUDP
+				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
+			},
+			expected: true,
+		},
+		{
+			name: "update changing only a non-port field does not fire",
+			eventFunc: func(p predicate.Predicate) bool {
+				oldSvc := multiPortService(appsNamespace, "https", "web")
+				newSvc := multiPortService(appsNamespace, "https", "web")
+				newSvc.Labels = map[string]string{"changed": "true"}
+				newSvc.Spec.ClusterIP = "10.10.10.10"
+				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
+			},
+			expected: false,
+		},
+		{
+			name: "update outside the allowed namespaces does not fire",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{
+					ObjectOld: multiPortService("user-namespace", "https"),
+					ObjectNew: multiPortService("user-namespace", "web-secure"),
+				})
+			},
+			expected: false,
+		},
+		{
+			name: "create in an allowed namespace fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: multiPortService(appsNamespace, "https")})
+			},
+			expected: true,
+		},
+		{
+			name: "delete in an allowed namespace fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Delete(event.DeleteEvent{Object: multiPortService(gatewayNS, "https")})
+			},
+			expected: true,
+		},
+		{
+			name: "create outside the allowed namespaces does not fire",
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: multiPortService("user-namespace", "https")})
+			},
+			expected: false,
+		},
+		{
+			name: "unstructured update with a port rename fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				toUnstructured := func(svc *corev1.Service) *unstructured.Unstructured {
+					u := &unstructured.Unstructured{}
+					converted, err := runtime.DefaultUnstructuredConverter.ToUnstructured(svc)
+					if err != nil {
+						panic(err)
+					}
+					u.Object = converted
+					u.SetGroupVersionKind(gvk.Service)
+					return u
+				}
+				return p.Update(event.UpdateEvent{
+					ObjectOld: toUnstructured(multiPortService(appsNamespace, "https")),
+					ObjectNew: toUnstructured(multiPortService(appsNamespace, "renamed")),
+				})
+			},
+			expected: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := gomega.NewWithT(t)
+
+			g.Expect(tc.eventFunc(backendServicePortsChanged())).To(gomega.Equal(tc.expected))
+		})
+	}
 }
 
 func TestEnumerateBackendTLSTargets(t *testing.T) {

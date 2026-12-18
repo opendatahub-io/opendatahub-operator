@@ -11,15 +11,18 @@ import (
 
 	configv1 "github.com/openshift/api/config/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	extv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
@@ -133,6 +136,183 @@ func TestGatewayCRDWatchPredicate(t *testing.T) {
 			g.Expect(pred.Create(event.CreateEvent{Object: crd})).To(Equal(tc.wantMatch))
 			g.Expect(pred.Update(event.UpdateEvent{ObjectOld: crd, ObjectNew: crd})).To(Equal(tc.wantMatch))
 			g.Expect(pred.Delete(event.DeleteEvent{Object: crd})).To(Equal(tc.wantMatch))
+		})
+	}
+}
+
+func TestHTTPRouteReferencesConfiguredGateway(t *testing.T) {
+	t.Parallel()
+	setClusterType(t, cluster.ClusterTypeOpenShift)
+
+	gatewayNS := GetGatewayNamespace()
+	gatewayNamespace := gwapiv1.Namespace(gatewayNS)
+	otherNamespace := gwapiv1.Namespace("other-namespace")
+
+	gatewayConfigWithAdditional := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+		Spec: serviceApi.GatewayConfigSpec{
+			AdditionalIngresses: []serviceApi.AdditionalIngress{{Name: "alpha-ingress"}},
+		},
+	}
+	gatewayConfigDefaultOnly := &serviceApi.GatewayConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: serviceApi.GatewayConfigName},
+	}
+
+	route := func(name, gatewayName string, refNamespace *gwapiv1.Namespace) *gwapiv1.HTTPRoute {
+		return &gwapiv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gatewayNS},
+			Spec: gwapiv1.HTTPRouteSpec{
+				CommonRouteSpec: gwapiv1.CommonRouteSpec{
+					ParentRefs: []gwapiv1.ParentReference{{Name: gwapiv1.ObjectName(gatewayName), Namespace: refNamespace}},
+				},
+			},
+		}
+	}
+
+	toUnstructured := func(rt *gwapiv1.HTTPRoute) client.Object {
+		u := &unstructured.Unstructured{}
+		converted, err := runtime.DefaultUnstructuredConverter.ToUnstructured(rt)
+		if err != nil {
+			panic(err)
+		}
+		u.Object = converted
+		u.SetGroupVersionKind(gvk.HTTPRoute)
+
+		return u
+	}
+
+	tests := []struct {
+		name          string
+		gatewayConfig *serviceApi.GatewayConfig
+		eventFunc     func(p predicate.Predicate) bool
+		expected      bool
+	}{
+		{
+			name:          "route on the default gateway matches",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("default-route", GetDefaultGatewayName(), &gatewayNamespace)})
+			},
+			expected: true,
+		},
+		{
+			name:          "route on an additional ingress gateway matches",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("alpha-route", "alpha-ingress", &gatewayNamespace)})
+			},
+			expected: true,
+		},
+		{
+			name:          "unstructured route on an additional ingress gateway matches",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: toUnstructured(route("alpha-route", "alpha-ingress", &gatewayNamespace))})
+			},
+			expected: true,
+		},
+		{
+			name:          "route on an unknown gateway does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("other-route", "some-other-gateway", &gatewayNamespace)})
+			},
+			expected: false,
+		},
+		{
+			name:          "non-Gateway parentRef kind does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				rt := route("wrong-kind-route", "alpha-ingress", &gatewayNamespace)
+				notGateway := "NotGateway"
+				rt.Spec.ParentRefs[0].Kind = (*gwapiv1.Kind)(&notGateway)
+				return p.Create(event.CreateEvent{Object: rt})
+			},
+			expected: false,
+		},
+		{
+			name:          "route on the default gateway in the wrong namespace does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("wrong-ns-route", GetDefaultGatewayName(), &otherNamespace)})
+			},
+			expected: false,
+		},
+		{
+			name:          "unset parentRef namespace is treated as the gateway namespace",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("implicit-ns-route", "alpha-ingress", nil)})
+			},
+			expected: true,
+		},
+		{
+			name:          "detaching a route from an additional ingress still matches on update",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				old := route("alpha-route", "alpha-ingress", &gatewayNamespace)
+				newDetached := route("alpha-route", "some-other-gateway", &gatewayNamespace)
+				return p.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: newDetached})
+			},
+			expected: true,
+		},
+		{
+			name:          "update between unrelated routes does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{
+					ObjectOld: route("other-route", "some-other-gateway", &gatewayNamespace),
+					ObjectNew: route("other-route", "another-gateway", &gatewayNamespace),
+				})
+			},
+			expected: false,
+		},
+		{
+			name:          "nil old object with a matching new object matches",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Update(event.UpdateEvent{ObjectNew: route("alpha-route", "alpha-ingress", &gatewayNamespace)})
+			},
+			expected: true,
+		},
+		{
+			name:          "route on an additional ingress removed from the config does not match",
+			gatewayConfig: gatewayConfigDefaultOnly,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("alpha-route", "alpha-ingress", &gatewayNamespace)})
+			},
+			expected: false,
+		},
+		{
+			name:          "no GatewayConfig does not match",
+			gatewayConfig: nil,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: route("default-route", GetDefaultGatewayName(), &gatewayNamespace)})
+			},
+			expected: false,
+		},
+		{
+			name:          "wrong object type does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				return p.Create(event.CreateEvent{Object: &corev1.Service{}})
+			},
+			expected: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			builder := setupTestClient()
+			if tc.gatewayConfig != nil {
+				builder = builder.WithObjects(tc.gatewayConfig)
+			}
+			p := httpRouteReferencesConfiguredGateway(context.Background(), builder.Build())
+
+			g.Expect(tc.eventFunc(p)).To(Equal(tc.expected))
 		})
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
@@ -106,66 +105,6 @@ var DSCComponentUpdatePredicate = predicate.Funcs{
 		}
 		return false
 	},
-}
-
-// HTTPRouteReferencesGateway returns a predicate that filters HTTPRoutes referencing the specified gateway.
-func HTTPRouteReferencesGateway(gatewayName, gatewayNamespace string) predicate.Predicate {
-	getHTTPRoute := func(obj client.Object) (*gwapiv1.HTTPRoute, bool) {
-		httpRoute, ok := obj.(*gwapiv1.HTTPRoute)
-		if ok {
-			return httpRoute, true
-		}
-		u, err := resources.ToUnstructured(obj)
-		if err != nil {
-			return nil, false
-		}
-		httpRoute = &gwapiv1.HTTPRoute{}
-		err = runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, httpRoute)
-		if err != nil {
-			return nil, false
-		}
-		return httpRoute, true
-	}
-
-	referencesGateway := func(obj client.Object) bool {
-		// Update events during test or shimmed setups may carry a nil old
-		// object; a nil reference never matches.
-		if obj == nil {
-			return false
-		}
-		httpRoute, ok := getHTTPRoute(obj)
-		if !ok {
-			return false
-		}
-		for _, ref := range httpRoute.Spec.ParentRefs {
-			refNamespace := gatewayNamespace
-			if ref.Namespace != nil {
-				refNamespace = string(*ref.Namespace)
-			}
-			if string(ref.Name) == gatewayName && refNamespace == gatewayNamespace {
-				return true
-			}
-		}
-		return false
-	}
-
-	return predicate.Funcs{
-		CreateFunc: func(e event.CreateEvent) bool {
-			return referencesGateway(e.Object)
-		},
-		UpdateFunc: func(e event.UpdateEvent) bool {
-			// Match the old object too, so detaching a route from the
-			// gateway (or removing the ownership label) still triggers the
-			// reconcile that garbage-collects its backend TLS policy.
-			return referencesGateway(e.ObjectOld) || referencesGateway(e.ObjectNew)
-		},
-		DeleteFunc: func(e event.DeleteEvent) bool {
-			return referencesGateway(e.Object)
-		},
-		GenericFunc: func(e event.GenericEvent) bool {
-			return referencesGateway(e.Object)
-		},
-	}
 }
 
 // GatewayProviderService filters Services created for the specified Gateway.

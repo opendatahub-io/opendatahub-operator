@@ -605,7 +605,42 @@ func ensureLoadBalancerPrerequisites(ctx context.Context, cli client.Client) {
 }
 
 func getEnvtestCRDs() []*apiextensionsv1.CustomResourceDefinition {
-	return append(getIstioCRDs(), getClusterVersionCRD(), getCertManagerCertificateCRD())
+	return append(getIstioCRDs(), getClusterVersionCRD(), getCertManagerCertificateCRD(), getCertManagerClusterIssuerCRD())
+}
+
+// getCertManagerClusterIssuerCRD registers ClusterIssuer resources without
+// running cert-manager, so the backend TLS trust-bundle resolution and the
+// issuer CA Secret watch can be exercised in envtest.
+func getCertManagerClusterIssuerCRD() *apiextensionsv1.CustomResourceDefinition {
+	preserveUnknown := true
+
+	return &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: gvk.CertManagerClusterIssuerCRDName},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: gvk.CertManagerClusterIssuer.Group,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{
+				Kind:     gvk.CertManagerClusterIssuer.Kind,
+				ListKind: gvk.CertManagerClusterIssuer.Kind + "List",
+				Plural:   "clusterissuers",
+				Singular: "clusterissuer",
+			},
+			Scope: apiextensionsv1.ClusterScoped,
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{
+				Name:    gvk.CertManagerClusterIssuer.Version,
+				Served:  true,
+				Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{
+					OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+						Type:                   "object",
+						XPreserveUnknownFields: &preserveUnknown,
+					},
+				},
+				Subresources: &apiextensionsv1.CustomResourceSubresources{
+					Status: &apiextensionsv1.CustomResourceSubresourceStatus{},
+				},
+			}},
+		},
+	}
 }
 
 // getCertManagerCertificateCRD registers Certificate resources without running cert-manager.
