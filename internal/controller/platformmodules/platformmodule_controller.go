@@ -77,6 +77,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
 		WithAction(recordIntendedInventory).
+		WithAction(stageModuleOperatorResources(modules.DefaultRegistry(), mgr.GetAPIReader())).
 		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
 			// and from platform on upgrades from 3.6.

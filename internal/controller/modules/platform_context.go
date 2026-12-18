@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/retry"
@@ -47,6 +48,29 @@ func ResolvePlatformInputs(ctx context.Context, cli client.Client) (PlatformInpu
 	}
 
 	return inputs, nil
+}
+
+// ResolveModuleOperatorValues reads the DSC only for handlers that declare
+// DSC-backed chart inputs and on platforms that support a DSC.
+func (platform *PlatformContext) ResolveModuleOperatorValues(ctx context.Context, reader client.Reader, handler ModuleHandler) error {
+	platform.OperatorValues = nil
+	platform.PendingOperatorValues = nil
+	provider, ok := handler.(DSCOperatorValuesProvider)
+	if !ok || (platform.Release.Name != cluster.OpenDataHub && platform.Release.Name != cluster.SelfManagedRhoai) {
+		return nil
+	}
+
+	dsc, err := cluster.GetDSC(ctx, reader)
+	if err != nil && !k8serr.IsNotFound(err) {
+		return fmt.Errorf("resolving DSC operator values for module %s: %w", handler.GetName(), err)
+	}
+	values, pending, err := provider.OperatorValuesFromDSC(ctx, reader, &DSCContext{DSC: dsc}, platform.Release)
+	if err != nil {
+		return fmt.Errorf("resolving DSC operator values for module %s: %w", handler.GetName(), err)
+	}
+	platform.OperatorValues = values
+	platform.PendingOperatorValues = pending
+	return nil
 }
 
 // BuildPlatformModulesForSource projects only handlers owned by source into

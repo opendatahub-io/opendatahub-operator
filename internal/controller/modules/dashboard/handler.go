@@ -109,14 +109,10 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	}
 }
 
-// GetOperatorManifests sets Values.xks.enabled on xKS. The dashboard-operator
-// detects xKS at runtime and watches its rhaii-dashboard-tls Certificate, but
-// the chart only renders the Role that grants that access (and the other
-// xKS-only RBAC) when xks.enabled is true. Without it the controller cannot
-// sync its Certificate cache and exits.
+// GetOperatorManifests supplies installer RBAC inputs to the Dashboard chart.
 func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) modules.OperatorManifests {
 	result := h.BaseHandler.GetOperatorManifests(platform)
-	if platform == nil || platform.Release.Name != cluster.XKS || len(result.HelmCharts) == 0 {
+	if platform == nil || len(result.HelmCharts) == 0 {
 		return result
 	}
 
@@ -134,12 +130,19 @@ func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) module
 				vals = v
 			}
 		}
-		xks, _ := vals["xks"].(map[string]any)
-		if xks == nil {
-			xks = map[string]any{}
+		if platform.Release.Name == cluster.XKS {
+			// The controller needs the xKS chart Role to watch its serving Certificate.
+			xks, _ := vals["xks"].(map[string]any)
+			if xks == nil {
+				xks = map[string]any{}
+			}
+			xks["enabled"] = true
+			vals["xks"] = xks
 		}
-		xks["enabled"] = true
-		vals["xks"] = xks
+		// Every platform gets the same Secret grant targets. Without a DSC, as on
+		// xKS today, both are empty and only the applications grant renders.
+		vals[notebooksNamespaceValue] = platform.OperatorValues[notebooksNamespaceValue]
+		vals[modelRegistryValue] = platform.OperatorValues[modelRegistryValue]
 		return vals, nil
 	}
 	return result
@@ -166,11 +169,21 @@ func (h *handler) BuildModuleCR(
 
 	spec := dashboardModuleSpec(dscCtx.DSC.Spec.Components.Dashboard)
 	spec["components"] = buildComponentsMap(dscCtx)
-	if ns := resolveNotebooksNamespace(dscCtx, cfg); ns != "" {
-		spec["notebooksNamespace"] = ns
+	log := logf.FromContext(ctx)
+	targets, ineligible := dashboardSecretTargetsFromDSC(dscCtx, cfg)
+	if len(ineligible) > 0 {
+		log.Info("Dashboard Secret access is not granted in protected namespaces; omitting them from the Dashboard CR",
+			"namespaces", ineligible)
 	}
-	if ns := resolveAIHubNamespace(dscCtx); ns != "" {
-		spec["modelRegistryNamespace"] = ns
+	targets, pending, err := availableSecretTargets(ctx, cli, targets)
+	if err != nil {
+		return nil, fmt.Errorf("resolving Dashboard Secret targets: %w", err)
+	}
+	if targets.notebooks != "" {
+		spec[notebooksNamespaceValue] = targets.notebooks
+	}
+	if targets.modelRegistry != "" {
+		spec[modelRegistryValue] = targets.modelRegistry
 	}
 
 	if cfg != nil && cfg.GatewayConfig != nil {
@@ -192,6 +205,9 @@ func (h *handler) BuildModuleCR(
 	u.SetGroupVersionKind(h.Config.GVK)
 	u.SetName(h.Config.CRName)
 
+	if len(pending) > 0 {
+		log.Info("omitting Dashboard Secret targets from the Dashboard CR until their namespaces are ready", "pending", pending)
+	}
 	return u, nil
 }
 
