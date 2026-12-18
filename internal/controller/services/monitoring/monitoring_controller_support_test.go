@@ -1799,28 +1799,184 @@ func TestDCGMRenameRulesInMetricRelabelConfigs(t *testing.T) {
 	metricRelabelSection := extractSection(dcgmJob, "metric_relabel_configs:", "scrape_interval:")
 	require.NotEmpty(t, metricRelabelSection, "metric_relabel_configs section must be extractable from dcgm job")
 
-	dcgmRenameMetrics := []string{
-		"DCGM_FI_DEV_GPU_TEMP",
-		"DCGM_FI_DEV_GPU_UTIL",
-		"DCGM_FI_DEV_MEM_COPY_UTIL",
-		"DCGM_FI_DEV_FB_USED",
-		"DCGM_FI_DEV_FB_FREE",
-		"DCGM_FI_DEV_POWER_USAGE",
-		"DCGM_FI_DEV_SM_CLOCK",
-		"DCGM_FI_DEV_MEM_CLOCK",
-	}
+	metricRelabelRegexes := relabelRegexes(metricRelabelSection)
 
-	for _, metric := range dcgmRenameMetrics {
+	for _, metric := range dcgmSourceMetrics() {
 		assert.NotContains(t, relabelSection, metric,
 			"rename rule for %s must not be in relabel_configs (__name__ unavailable at target-discovery stage)", metric)
-		assert.Contains(t, metricRelabelSection, metric,
-			"rename rule for %s must be in metric_relabel_configs (post-scrape stage)", metric)
+		assert.True(t, regexCovers(metricRelabelRegexes, metric),
+			"metric_relabel_configs must rename %s (post-scrape stage)", metric)
+	}
+
+	for _, metric := range append(dcgmNormalizedMetrics(), dcgmIntermediateMetrics()...) {
+		assert.True(t, regexCovers(metricRelabelRegexes, metric),
+			"metric_relabel_configs must keep %s", metric)
 	}
 
 	assert.NotContains(t, relabelSection, "__name__",
 		"relabel_configs must not reference __name__ (unavailable at target-discovery stage)")
 	assert.NotContains(t, metricRelabelSection, "__tmp_scale_needed",
 		"metric_relabel_configs must not add __tmp_scale_needed (rejected by OTel prometheus exporter)")
+}
+
+// dcgmSourceMetrics returns the DCGM Exporter series names the scrape job
+// must rename, covering both the legacy names and the names introduced by
+// dcgm-exporter 4.9.0.
+func dcgmSourceMetrics() []string {
+	return []string{
+		"DCGM_FI_DEV_GPU_TEMP",
+		"DCGM_FI_DEV_GPU_TEMP_CELSIUS",
+		"DCGM_FI_DEV_GPU_UTIL",
+		"DCGM_FI_DEV_GPU_UTIL_RATIO",
+		"DCGM_FI_DEV_MEM_COPY_UTIL",
+		"DCGM_FI_DEV_MEMORY_UTIL_RATIO",
+		"DCGM_FI_DEV_FB_USED",
+		"DCGM_FI_DEV_FB_USED_BYTES",
+		"DCGM_FI_DEV_FB_FREE",
+		"DCGM_FI_DEV_FB_FREE_BYTES",
+		"DCGM_FI_DEV_POWER_USAGE",
+		"DCGM_FI_DEV_BOARD_POWER_WATTS",
+		"DCGM_FI_DEV_SM_CLOCK",
+		"DCGM_FI_DEV_SM_CLOCK_HERTZ",
+		"DCGM_FI_DEV_MEM_CLOCK",
+		"DCGM_FI_DEV_MEMORY_CLOCK_HERTZ",
+	}
+}
+
+// dcgmNormalizedMetrics returns every series name the scrape job keeps.
+func dcgmNormalizedMetrics() []string {
+	return []string{
+		"nvidia_gpu_temperature_celsius",
+		"nvidia_gpu_utilization_ratio",
+		"nvidia_gpu_memory_utilization_ratio",
+		"nvidia_gpu_memory_used_bytes",
+		"nvidia_gpu_memory_free_bytes",
+		"nvidia_gpu_power_usage_watts",
+		"nvidia_gpu_sm_clock_mhz",
+		"nvidia_gpu_memory_clock_mhz",
+		"nvidia_gpu_sm_clock_hertz",
+		"nvidia_gpu_memory_clock_hertz",
+	}
+}
+
+// dcgmIntermediateMetrics returns the unit-suffixed names legacy exporters are
+// renamed to before transform/dcgm_units converts them to the normalized names.
+func dcgmIntermediateMetrics() []string {
+	return []string{
+		"nvidia_gpu_utilization_percent",
+		"nvidia_gpu_memory_utilization_percent",
+		"nvidia_gpu_memory_used_mib",
+		"nvidia_gpu_memory_free_mib",
+	}
+}
+
+func TestDCGMUnitNormalizationTransform(t *testing.T) {
+	g := NewWithT(t)
+
+	templateBytes, err := resourcesFS.ReadFile(OpenTelemetryCollectorTemplate)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	templateContent := string(templateBytes)
+
+	transform := extractSection(templateContent, "transform/dcgm_units:", "exporters:")
+	require.NotEmpty(t, transform, "transform/dcgm_units processor must exist in template")
+
+	// Legacy percent values are divided by 100 and legacy MiB values are
+	// multiplied by 1048576, so both exporter generations export ratios and
+	// bytes under the same names.
+	for _, statement := range []string{
+		`set(datapoint.value_double, datapoint.value_double / 100) where metric.name == "nvidia_gpu_utilization_percent"`,
+		`set(datapoint.value_double, datapoint.value_double / 100) where metric.name == "nvidia_gpu_memory_utilization_percent"`,
+		`set(datapoint.value_double, datapoint.value_double * 1048576) where metric.name == "nvidia_gpu_memory_used_mib"`,
+		`set(datapoint.value_double, datapoint.value_double * 1048576) where metric.name == "nvidia_gpu_memory_free_mib"`,
+	} {
+		assert.Contains(t, transform, statement,
+			"transform/dcgm_units must convert legacy units")
+	}
+
+	for _, statement := range []string{
+		`set(metric.name, "nvidia_gpu_utilization_ratio") where metric.name == "nvidia_gpu_utilization_percent"`,
+		`set(metric.name, "nvidia_gpu_memory_utilization_ratio") where metric.name == "nvidia_gpu_memory_utilization_percent"`,
+		`set(metric.name, "nvidia_gpu_memory_used_bytes") where metric.name == "nvidia_gpu_memory_used_mib"`,
+		`set(metric.name, "nvidia_gpu_memory_free_bytes") where metric.name == "nvidia_gpu_memory_free_mib"`,
+	} {
+		assert.Contains(t, transform, statement,
+			"transform/dcgm_units must rename legacy series to the normalized names")
+	}
+
+	assert.Contains(t, templateContent,
+		"processors: [memory_limiter, k8sattributes, resourcedetection, transform/dcgm_units, batch]",
+		"the metrics pipeline must run transform/dcgm_units before export")
+}
+
+func TestAcceleratorRecordingRulesConvertClockHertz(t *testing.T) {
+	g := NewWithT(t)
+
+	rulesBytes, err := resourcesFS.ReadFile(AcceleratorRecordingRulesTemplate)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	rules := string(rulesBytes)
+
+	for _, rule := range []struct {
+		source string
+		target string
+	}{
+		{source: "nvidia_gpu_sm_clock_hertz", target: "nvidia_gpu_sm_clock_mhz"},
+		{source: "nvidia_gpu_memory_clock_hertz", target: "nvidia_gpu_memory_clock_mhz"},
+	} {
+		assert.Contains(t, rules, "- record: "+rule.target,
+			"clock recording rule must emit the MHz name %s", rule.target)
+		assert.Contains(t, rules, "expr: "+rule.source+" / 1e6",
+			"clock recording rule must convert %s from hertz to MHz", rule.source)
+	}
+}
+
+func TestAcceleratorRecordingRulesNormalizeUnits(t *testing.T) {
+	g := NewWithT(t)
+
+	rulesBytes, err := resourcesFS.ReadFile(AcceleratorRecordingRulesTemplate)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	rules := string(rulesBytes)
+
+	// The dashboards render accelerator_gpu_utilization as percent while the
+	// collector exports a 0-1 ratio; memory is already normalized to bytes.
+	assert.Contains(t, rules, "expr: nvidia_gpu_utilization_ratio * 100",
+		"accelerator_gpu_utilization must convert the ratio to percent for dashboards")
+	assert.Contains(t, rules, "expr: nvidia_gpu_memory_used_bytes",
+		"accelerator_memory_used_bytes must consume the normalized byte series")
+}
+
+// relabelRegexes returns the regex values used by the relabel rules in a
+// scrape config section.
+func relabelRegexes(section string) []string {
+	regexes := make([]string, 0, strings.Count(section, "regex: "))
+
+	for _, line := range strings.Split(section, "\n") {
+		line = strings.TrimSpace(line)
+		value, ok := strings.CutPrefix(line, "regex: ")
+		if !ok {
+			continue
+		}
+		value = strings.Trim(strings.Trim(value, "'"), "()")
+		regexes = append(regexes, value)
+	}
+
+	return regexes
+}
+
+// regexCovers reports whether any of the alternations in regexes matches name
+// exactly, mirroring Prometheus fully anchored relabel regex matching.
+func regexCovers(regexes []string, name string) bool {
+	for _, regex := range regexes {
+		for _, alternative := range strings.Split(regex, "|") {
+			if alternative == name {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func extractSection(content, startMarker, endMarker string) string {

@@ -91,33 +91,59 @@ spec:
                   replacement: 'rhoai-accelerator-metrics'
                   target_label: job
               metric_relabel_configs:
+                # dcgm-exporter 4.9.0 renamed every default metric and changed
+                # several units (percent -> 0-1 ratio, MiB -> bytes,
+                # MHz -> hertz). Match both the legacy and the 4.9.0 names so
+                # either exporter version is ingested. Legacy values are routed
+                # to unit-suffixed names and converted by transform/dcgm_units,
+                # so one normalized name never carries two scales.
                 - action: replace
-                  regex: 'DCGM_FI_DEV_GPU_TEMP'
+                  regex: 'DCGM_FI_DEV_GPU_TEMP|DCGM_FI_DEV_GPU_TEMP_CELSIUS'
                   replacement: 'nvidia_gpu_temperature_celsius'
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
                   regex: 'DCGM_FI_DEV_GPU_UTIL'
+                  replacement: 'nvidia_gpu_utilization_percent'
+                  source_labels: [__name__]
+                  target_label: __name__
+                - action: replace
+                  regex: 'DCGM_FI_DEV_GPU_UTIL_RATIO'
                   replacement: 'nvidia_gpu_utilization_ratio'
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
                   regex: 'DCGM_FI_DEV_MEM_COPY_UTIL'
+                  replacement: 'nvidia_gpu_memory_utilization_percent'
+                  source_labels: [__name__]
+                  target_label: __name__
+                - action: replace
+                  regex: 'DCGM_FI_DEV_MEMORY_UTIL_RATIO'
                   replacement: 'nvidia_gpu_memory_utilization_ratio'
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
                   regex: 'DCGM_FI_DEV_FB_USED'
+                  replacement: 'nvidia_gpu_memory_used_mib'
+                  source_labels: [__name__]
+                  target_label: __name__
+                - action: replace
+                  regex: 'DCGM_FI_DEV_FB_USED_BYTES'
                   replacement: 'nvidia_gpu_memory_used_bytes'
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
                   regex: 'DCGM_FI_DEV_FB_FREE'
+                  replacement: 'nvidia_gpu_memory_free_mib'
+                  source_labels: [__name__]
+                  target_label: __name__
+                - action: replace
+                  regex: 'DCGM_FI_DEV_FB_FREE_BYTES'
                   replacement: 'nvidia_gpu_memory_free_bytes'
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
-                  regex: 'DCGM_FI_DEV_POWER_USAGE'
+                  regex: 'DCGM_FI_DEV_POWER_USAGE|DCGM_FI_DEV_BOARD_POWER_WATTS'
                   replacement: 'nvidia_gpu_power_usage_watts'
                   source_labels: [__name__]
                   target_label: __name__
@@ -127,12 +153,24 @@ spec:
                   source_labels: [__name__]
                   target_label: __name__
                 - action: replace
+                  regex: 'DCGM_FI_DEV_SM_CLOCK_HERTZ'
+                  replacement: 'nvidia_gpu_sm_clock_hertz'
+                  source_labels: [__name__]
+                  target_label: __name__
+                - action: replace
                   regex: 'DCGM_FI_DEV_MEM_CLOCK'
                   replacement: 'nvidia_gpu_memory_clock_mhz'
                   source_labels: [__name__]
                   target_label: __name__
+                # 4.9.0 reports clocks in hertz. The hertz series are kept and
+                # accelerator-recording-rules project the MHz names.
+                - action: replace
+                  regex: 'DCGM_FI_DEV_MEMORY_CLOCK_HERTZ'
+                  replacement: 'nvidia_gpu_memory_clock_hertz'
+                  source_labels: [__name__]
+                  target_label: __name__
                 - source_labels: [__name__]
-                  regex: '(nvidia_gpu_temperature_celsius|nvidia_gpu_utilization_ratio|nvidia_gpu_memory_utilization_ratio|nvidia_gpu_memory_used_bytes|nvidia_gpu_memory_free_bytes|nvidia_gpu_power_usage_watts|nvidia_gpu_sm_clock_mhz|nvidia_gpu_memory_clock_mhz)'
+                  regex: '(nvidia_gpu_utilization_percent|nvidia_gpu_memory_utilization_percent|nvidia_gpu_memory_used_mib|nvidia_gpu_memory_free_mib|nvidia_gpu_temperature_celsius|nvidia_gpu_utilization_ratio|nvidia_gpu_memory_utilization_ratio|nvidia_gpu_memory_used_bytes|nvidia_gpu_memory_free_bytes|nvidia_gpu_power_usage_watts|nvidia_gpu_sm_clock_mhz|nvidia_gpu_memory_clock_mhz|nvidia_gpu_sm_clock_hertz|nvidia_gpu_memory_clock_hertz)'
                   action: keep
               scrape_interval: 30s
               scrape_timeout: 10s
@@ -154,6 +192,26 @@ spec:
       k8sattributes: {}
       resourcedetection:
         detectors: [openshift]
+      # Normalize the two DCGM naming schemes to one unit contract. Legacy
+      # fields are percentages and MiB; 4.9.0 fields are ratios and bytes.
+      # Scraped values are renamed to unit-suffixed names in
+      # metric_relabel_configs and converted here, so the same normalized name
+      # never carries two scales and the conversion cannot apply twice.
+      transform/dcgm_units:
+        error_mode: propagate
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(datapoint.value_double, datapoint.value_double / 100) where metric.name == "nvidia_gpu_utilization_percent"
+              - set(datapoint.value_double, datapoint.value_double / 100) where metric.name == "nvidia_gpu_memory_utilization_percent"
+              - set(datapoint.value_double, datapoint.value_double * 1048576) where metric.name == "nvidia_gpu_memory_used_mib"
+              - set(datapoint.value_double, datapoint.value_double * 1048576) where metric.name == "nvidia_gpu_memory_free_mib"
+          - context: metric
+            statements:
+              - set(metric.name, "nvidia_gpu_utilization_ratio") where metric.name == "nvidia_gpu_utilization_percent"
+              - set(metric.name, "nvidia_gpu_memory_utilization_ratio") where metric.name == "nvidia_gpu_memory_utilization_percent"
+              - set(metric.name, "nvidia_gpu_memory_used_bytes") where metric.name == "nvidia_gpu_memory_used_mib"
+              - set(metric.name, "nvidia_gpu_memory_free_bytes") where metric.name == "nvidia_gpu_memory_free_mib"
     exporters:
       {{- if .Metrics }}
       prometheus:
@@ -210,7 +268,7 @@ spec:
       {{ if .Metrics }}
         metrics:
           receivers: [prometheus, otlp]
-          processors: [memory_limiter, k8sattributes, resourcedetection, batch]
+          processors: [memory_limiter, k8sattributes, resourcedetection, transform/dcgm_units, batch]
           exporters: [prometheus{{- if .MetricsExporterNames }}{{- range .MetricsExporterNames }}, {{ . }}{{- end }}{{- end }}]
       {{- end }}
       {{- end }}

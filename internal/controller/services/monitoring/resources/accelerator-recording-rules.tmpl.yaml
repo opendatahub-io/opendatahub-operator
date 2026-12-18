@@ -13,8 +13,10 @@ spec:
       rules:
         # Perses dashboards expect accelerator_* names on the data-science MonitoringStack.
         # Source series are normalized by the OTel collector DCGM scrape job.
+        # nvidia_gpu_utilization_ratio is a 0-1 ratio after transform/dcgm_units;
+        # the accelerator dashboards render this series as percent (0-100).
         - record: accelerator_gpu_utilization
-          expr: nvidia_gpu_utilization_ratio
+          expr: nvidia_gpu_utilization_ratio * 100
           labels:
             vendor: nvidia
         - record: accelerator_memory_used_bytes
@@ -29,4 +31,17 @@ spec:
           expr: nvidia_gpu_power_usage_watts
           labels:
             vendor: nvidia
+        # dcgm-exporter 4.9.0 reports clocks in hertz. Record the MHz names
+        # the dashboards consume; the hertz series only exist on 4.9.0+, so the
+        # conversion cannot apply twice to legacy exporters that emit MHz.
+        - record: nvidia_gpu_sm_clock_mhz
+          expr: nvidia_gpu_sm_clock_hertz / 1e6
+          labels:
+            vendor: nvidia
+            converted_from: hertz
+        - record: nvidia_gpu_memory_clock_mhz
+          expr: nvidia_gpu_memory_clock_hertz / 1e6
+          labels:
+            vendor: nvidia
+            converted_from: hertz
 {{- end }}
