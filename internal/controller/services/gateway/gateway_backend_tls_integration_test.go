@@ -16,7 +16,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Backend TLS watch wiring (RHAI-60405): these tests prove that the three
+// Backend TLS watch wiring: these tests prove that the three
 // event classes render-impacting BackendTLSPolicy artifacts actually reach
 // the reconciler through the live watch pipeline — envtest runs the real
 // manager with real informers, so a pass means event → predicate → reconcile
@@ -116,7 +116,7 @@ func assertBackendTLSPolicy(t *testing.T, tc *TestEnvContext, namespace, name, b
 	g.Expect(string(policy.Spec.Validation.CACertificateRefs[0].Name)).To(Equal(gateway.BackendTLSCABundleConfigMapName))
 }
 
-// RunAdditionalIngressBackendTLSPolicyTest covers RHAI-60405 trigger 1: a
+// RunAdditionalIngressBackendTLSPolicyTest covers the additional-ingress watch: a
 // route created on an additional ingress gateway must render its backend's
 // policy without an unrelated reconcile, and detaching it must collect the
 // policy again. On the pre-change code the route create never wakes the
@@ -221,7 +221,7 @@ func RunAdditionalIngressBackendTLSPolicyTest(t *testing.T, setup TestSetup) {
 	})
 }
 
-// RunBackendTLSPortRenameTest covers RHAI-60405 trigger 2: renaming a port on
+// RunBackendTLSPortRenameTest covers the backend Service port watch: renaming a port on
 // a foreign multi-port backend Service must rebuild its section-pinned policy
 // under the new port name. The initial render happens on the pre-change code
 // too (the route rides the default gateway, which the old watch covered);
@@ -259,7 +259,7 @@ func RunBackendTLSPortRenameTest(t *testing.T, setup TestSetup) {
 	})
 }
 
-// RunPlatformIssuerCARotationTest covers RHAI-60405 trigger 3: creating and
+// RunPlatformIssuerCARotationTest covers the issuer CA Secret watch: creating and
 // then rotating the platform issuer's CA Secret must flow into the backend
 // TLS trust bundle without an unrelated reconcile. Both steps need the new
 // Secret watch — on the pre-change code the bundle keeps its previous

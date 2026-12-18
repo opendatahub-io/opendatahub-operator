@@ -589,7 +589,7 @@ func buildBackendTLSPolicies(
 		portName, ok := portNames[referencedPort]
 		if !ok {
 			// The backend keeps the wildcard rule until the Service exposes
-			// the port again (watch gap tracked in RHAI-60405).
+			// the port again.
 			logf.FromContext(ctx).V(1).Info("route references a port the Service does not expose; keeping the wildcard rule",
 				"service", backend.Name, "namespace", backend.Namespace, "port", referencedPort)
 			continue
