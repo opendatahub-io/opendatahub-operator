@@ -38,6 +38,7 @@ func aiPipelinesTestSuite(t *testing.T) {
 		{"Validate module enabled", componentCtx.ValidateModuleEnabled},
 		{"Validate component conditions", componentCtx.ValidateConditions},
 		{"Validate operands have OwnerReferences", componentCtx.ValidateOperandsOwnerReferences},
+		{"Validate related image injection", componentCtx.ValidateRelatedImageInjection},
 		{"Validate update operand resources", componentCtx.ValidateUpdateDeploymentResources},
 		{"Validate component releases", componentCtx.ValidateComponentReleases},
 		{"Validate platform release", componentCtx.ValidatePlatformRelease},
@@ -65,6 +66,26 @@ func (tc *DataSciencePipelinesTestCtx) ValidateUpdateDeploymentResources(t *test
 		}),
 	)
 	tc.validateUpdateDeploymentsResources(t, *deployment)
+}
+
+// ValidateRelatedImageInjection verifies that the AI Pipelines module
+// controller Deployment receives the AutoRAG inference related image.
+func (tc *DataSciencePipelinesTestCtx) ValidateRelatedImageInjection(t *testing.T) {
+	t.Helper()
+
+	skipUnless(t, Smoke)
+
+	tc.EnsureResourceExists(
+		WithMinimalObject(gvk.Deployment, types.NamespacedName{
+			Namespace: tc.AppsNamespace,
+			Name:      aipipelinesModule.ControllerDeploymentName,
+		}),
+		WithCondition(jq.Match(
+			`any(.spec.template.spec.containers[]; any(.env[]?; `+
+				`.name == "RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE" and .value != null and .value != ""))`,
+		)),
+		WithCustomErrorMsg("AI Pipelines module operator Deployment should have RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE injected"),
+	)
 }
 
 // ValidateConditions validates that the AIPipelines module is ready.
