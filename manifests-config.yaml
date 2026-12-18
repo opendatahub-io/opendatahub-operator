@@ -110,7 +110,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ai-gateway-operator
-      ref: rhoai-3.7-ea.1@6df7790751dc2d9085b7c9ac63a171570fbc524d
+      ref: rhoai-3.7-ea.1@2e637b2811b348c4aceea91bc70f71a6669d25fc
       sourcePath: config
   mcplifecycleoperator:
     odh:
@@ -345,7 +345,7 @@ imageOverrides:
       digest: "sha256:26d5fdb2420e9474d98aa73266e746c016cc1fe87aaa411748bbb33ea41d78a9"
     rhoai:
       base: "quay.io/rhoai/odh-ai-gateway-operator-rhel9"
-      digest: "sha256:1ef546611f66403c9ef8e0eded374e8f60fb6c52328d7b243fb4abb676d6b122"
+      digest: "sha256:b85bebcd019ac6491ad555d7a8a895a2fd514b2bcbea7b4150c7337f96479c70"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_MODULE_OPERATOR_IMAGE:
     component: mcplifecycleoperator
     tagTemplate: "{SHA}"
