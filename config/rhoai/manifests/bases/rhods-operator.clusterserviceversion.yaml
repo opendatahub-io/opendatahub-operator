@@ -71,10 +71,10 @@ metadata:
               "managementState": "Managed"
             },
             "workbenches": {
-              "managementState": "Managed",
-              "workbenchesV2": {
-                "managementState": "Removed"
-              }
+              "managementState": "Managed"
+            },
+            "workspaces": {
+              "managementState": "Removed"
             },
             "trustyai": {
               "managementState": "Managed"

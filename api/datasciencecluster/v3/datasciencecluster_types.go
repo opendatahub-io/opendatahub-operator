@@ -37,6 +37,9 @@ type Components struct {
 	// Workbenches component configuration.
 	Workbenches componentApi.DSCWorkbenches `json:"workbenches,omitempty"`
 
+	// Workspaces component configuration.
+	Workspaces componentApi.WorkspacesSpec `json:"workspaces,omitempty"`
+
 	// AIPipelines component configuration.
 	AIPipelines componentApi.DSCDataSciencePipelines `json:"aipipelines,omitempty"`
 
@@ -92,8 +95,8 @@ type ComponentsStatus struct {
 	// Workbenches component status.
 	Workbenches componentApi.DSCWorkbenchesStatus `json:"workbenches,omitempty"`
 
-	// WorkbenchesV2 submodule status (submodule of Workbenches).
-	WorkbenchesV2 componentApi.DSCWorkbenchesV2Status `json:"workbenchesV2,omitempty"`
+	// Workspaces component status.
+	Workspaces componentApi.DSCWorkspacesStatus `json:"workspaces,omitempty"`
 
 	// AIPipelines component status.
 	AIPipelines componentApi.DSCDataSciencePipelinesStatus `json:"aipipelines,omitempty"`

@@ -30,6 +30,7 @@ func (in *Components) DeepCopyInto(out *Components) {
 	*out = *in
 	out.Dashboard = in.Dashboard
 	out.Workbenches = in.Workbenches
+	out.Workspaces = in.Workspaces
 	in.AIPipelines.DeepCopyInto(&out.AIPipelines)
 	in.Kserve.DeepCopyInto(&out.Kserve)
 	in.Kueue.DeepCopyInto(&out.Kueue)
@@ -62,7 +63,7 @@ func (in *ComponentsStatus) DeepCopyInto(out *ComponentsStatus) {
 	in.Dashboard.DeepCopyInto(&out.Dashboard)
 	out.MaaSPortal = in.MaaSPortal
 	in.Workbenches.DeepCopyInto(&out.Workbenches)
-	out.WorkbenchesV2 = in.WorkbenchesV2
+	out.Workspaces = in.Workspaces
 	in.AIPipelines.DeepCopyInto(&out.AIPipelines)
 	in.Kserve.DeepCopyInto(&out.Kserve)
 	in.Kueue.DeepCopyInto(&out.Kueue)

@@ -491,7 +491,7 @@ func TestWriteSubmoduleComponentStatus_FieldResolution(t *testing.T) {
 		"ModelsAsAService",
 		"BatchGateway",
 		"AIGrid",
-		"WorkbenchesV2",
+		"Workspaces",
 	}
 
 	for _, fieldName := range knownSubmoduleFields {
