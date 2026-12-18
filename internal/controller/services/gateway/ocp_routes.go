@@ -46,6 +46,13 @@ import (
 
 const (
 	serviceCAAnnotation = "router.openshift.io/service-ca-certificate"
+	// routeHSTSHeaderAnnotation is honoured by the OpenShift router (HAProxy) and
+	// applies HSTS to responses served through the Route.
+	routeHSTSHeaderAnnotation = "haproxy.router.openshift.io/hsts_header"
+	// gatewayRouteHSTSHeader matches the value already used by the dashboard
+	// redirect Routes so the platform serves a single HSTS policy: one year,
+	// subdomains included, eligible for the preload list.
+	gatewayRouteHSTSHeader = "max-age=31536000;includeSubDomains;preload"
 )
 
 // resolveOCPRouteServerTimeout preserves explicit overrides and otherwise applies
@@ -189,6 +196,7 @@ func buildAdditionalIngressRoute(ingress serviceApi.AdditionalIngress) (*routev1
 		"StandardHTTPSPort":  StandardHTTPSPort,
 		"RouteLabels":        gatewayRouteLabels(ingress.RouteLabels),
 		"RouteServerTimeout": "",
+		"RouteHSTSHeader":    "",
 	}
 
 	var rendered bytes.Buffer
