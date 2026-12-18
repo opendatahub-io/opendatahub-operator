@@ -220,6 +220,17 @@ func TestHTTPRouteReferencesConfiguredGateway(t *testing.T) {
 			expected: false,
 		},
 		{
+			name:          "non-Gateway parentRef kind does not match",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				rt := route("wrong-kind-route", "alpha-ingress", &gatewayNamespace)
+				notGateway := "NotGateway"
+				rt.Spec.ParentRefs[0].Kind = (*gwapiv1.Kind)(&notGateway)
+				return p.Create(event.CreateEvent{Object: rt})
+			},
+			expected: false,
+		},
+		{
 			name:          "route on the default gateway in the wrong namespace does not match",
 			gatewayConfig: gatewayConfigWithAdditional,
 			eventFunc: func(p predicate.Predicate) bool {

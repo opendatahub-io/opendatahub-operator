@@ -366,8 +366,12 @@ func backendTLSAllowedNamespaces() map[string]bool {
 // remove, or rename TCP ports. Other Service edits do not affect any rendered
 // BackendTLSPolicy and must not reconcile.
 func backendServicePortsChanged() predicate.Predicate {
+	// The allowed namespaces are fixed once the cluster is initialized; the
+	// Service informer is cluster-wide, so this runs on every Service event.
+	allowedNamespaces := backendTLSAllowedNamespaces()
+
 	inScope := func(obj client.Object) bool {
-		return obj != nil && backendTLSAllowedNamespaces()[obj.GetNamespace()]
+		return obj != nil && allowedNamespaces[obj.GetNamespace()]
 	}
 
 	// buildBackendTLSPolicies pins sectionName to the name of each TCP port,

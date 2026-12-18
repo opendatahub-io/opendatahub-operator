@@ -108,6 +108,14 @@ func httpRouteReferencesConfiguredGateway(ctx context.Context, cli client.Client
 			return false
 		}
 		for _, ref := range httpRoute.Spec.ParentRefs {
+			// Same kind/group filtering as the render path: a matching name on
+			// a non-Gateway ref never attaches and must not reconcile.
+			if ref.Kind != nil && string(*ref.Kind) != gvk.KubernetesGateway.Kind {
+				continue
+			}
+			if ref.Group != nil && string(*ref.Group) != gvk.KubernetesGateway.Group {
+				continue
+			}
 			refNamespace := GetGatewayNamespace()
 			if ref.Namespace != nil {
 				refNamespace = string(*ref.Namespace)
