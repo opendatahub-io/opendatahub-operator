@@ -341,8 +341,7 @@ func (tc *GatewayTestCtx) backendTLSOwnedRoute(t *testing.T, name, namespace, ga
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
-			// The part-of label makes the route operator-owned.
-			Labels: map[string]string{labels.PlatformPartOf: "backend-tls-e2e"},
+			Labels:    map[string]string{labels.PlatformPartOf: "backend-tls-e2e"},
 		},
 		Spec: gwapiv1.HTTPRouteSpec{
 			CommonRouteSpec: gwapiv1.CommonRouteSpec{
@@ -587,7 +586,10 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 	}
 
 	// Registered before mutation: an aborted assertion path still restores
-	// the cluster's real CA.
+	// the cluster's real CA. cert-manager owns this Secret and may renew it
+	// concurrently on long-lived clusters; the window here is minutes against
+	// a renewal cycle measured in years, and the appended block is additive,
+	// so a mid-test renewal degrades only this assertion, not the data plane.
 	t.Cleanup(func() {
 		tc.g.Eventually(func() error {
 			return retry.RetryOnConflict(retry.DefaultBackoff, func() error {

@@ -25,6 +25,7 @@ limitations under the License.
 package gateway_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -46,11 +47,29 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// quiescenceWindow is how long the GatewayConfig must stay unchanged before
-// scenario 1 creates its route: it must exceed the status-write cadence of
-// the spec-update reconcile cascade, so the route create cannot be absorbed
-// by collateral reconciles.
-const quiescenceWindow = 5 * time.Second
+// quiescenceWindow must exceed the additional-ingress requeue period: a
+// requeue timer armed before the readiness fake can fire up to that long
+// after it and absorb a mutation the test attributes to its watch.
+const quiescenceWindow = 35 * time.Second
+
+// cascadeSettleWindow covers the spec-update reconcile cascade only; the
+// default-gateway paths arm no requeue timers, so a short settle suffices.
+const cascadeSettleWindow = 10 * time.Second
+
+// waitForGatewayConfigQuiescence blocks until the GatewayConfig stays
+// unchanged for the window. Mutations that must be attributable to a watch
+// event — not to collateral reconciles — happen only after it returns.
+func waitForGatewayConfigQuiescence(g Gomega, ctx context.Context, cli client.Client, window time.Duration, timeout time.Duration) {
+	g.Eventually(func(g Gomega) {
+		before := &serviceApi.GatewayConfig{}
+		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, before)).To(Succeed())
+		time.Sleep(window)
+		after := &serviceApi.GatewayConfig{}
+		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, after)).To(Succeed())
+		g.Expect(after.ResourceVersion).To(Equal(before.ResourceVersion),
+			"GatewayConfig must stop changing before the next step")
+	}, timeout, TestInterval).Should(Succeed())
+}
 
 // backendTLSService builds a Service the operator does not own (no
 // ownerReferences), as foreign component backends are in production.
@@ -174,28 +193,19 @@ func RunAdditionalIngressBackendTLSPolicyTest(t *testing.T, setup TestSetup) {
 			Name:      gateway.KubeAuthProxyName + "-" + alpha.Name,
 			Namespace: gatewayNamespace,
 		}, proxy)).To(Succeed())
+		replicas := int32(1)
+		if proxy.Spec.Replicas != nil {
+			replicas = *proxy.Spec.Replicas
+		}
 		proxy.Status.ObservedGeneration = proxy.Generation
-		proxy.Status.Replicas = *proxy.Spec.Replicas
-		proxy.Status.ReadyReplicas = *proxy.Spec.Replicas
-		proxy.Status.AvailableReplicas = *proxy.Spec.Replicas
+		proxy.Status.Replicas = replicas
+		proxy.Status.ReadyReplicas = replicas
+		proxy.Status.AvailableReplicas = replicas
 		g.Expect(cli.Status().Update(ctx, proxy)).To(Succeed())
 	}, TestTimeout, TestInterval).Should(Succeed())
 
-	// The additional-ingress spec update keeps a reconcile cascade running:
-	// each reconcile writes GatewayConfig status, which re-triggers the
-	// GatewayConfig watch. Creating the route inside that cascade lets a
-	// collateral reconcile render the policy, passing on the pre-change code.
-	// Wait until the cascade goes quiet so only the route-create watch can
-	// respond.
-	g.Eventually(func(g Gomega) {
-		before := &serviceApi.GatewayConfig{}
-		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, before)).To(Succeed())
-		time.Sleep(quiescenceWindow)
-		after := &serviceApi.GatewayConfig{}
-		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, after)).To(Succeed())
-		g.Expect(after.ResourceVersion).To(Equal(before.ResourceVersion),
-			"GatewayConfig must stop changing before the route is created")
-	}, TestTimeout, TestInterval).Should(Succeed())
+	// Only the route-create watch may respond from here on.
+	waitForGatewayConfigQuiescence(g, ctx, cli, quiescenceWindow, 2*TestTimeout)
 
 	backend := backendTLSService(gatewayNamespace, "alpha-backend",
 		corev1.ServicePort{Name: "https", Port: 8443, Protocol: corev1.ProtocolTCP},
@@ -233,6 +243,10 @@ func RunBackendTLSPortRenameTest(t *testing.T, setup TestSetup) {
 
 	ctx, cli := setup.TC.Ctx, setup.TC.K8sClient
 	appsNamespace := cluster.GetApplicationNamespace()
+
+	// The rename step must be attributable to the Service watch, not to the
+	// setup reconcile's trailing status writes.
+	waitForGatewayConfigQuiescence(g, ctx, cli, cascadeSettleWindow, TestTimeout)
 
 	backend := backendTLSService(appsNamespace, "rename-backend",
 		corev1.ServicePort{Name: "https", Port: 8443, Protocol: corev1.ProtocolTCP},
@@ -272,6 +286,10 @@ func RunPlatformIssuerCARotationTest(t *testing.T, setup TestSetup) {
 	ctx, cli := setup.TC.Ctx, setup.TC.K8sClient
 	gatewayNamespace := gateway.GetGatewayNamespace()
 	certManagerNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
+
+	// The CA Secret create must be attributable to the Secret watch, not to
+	// the setup reconcile's trailing status writes.
+	waitForGatewayConfigQuiescence(g, ctx, cli, cascadeSettleWindow, TestTimeout)
 
 	const (
 		issuerCAOne = `-----BEGIN CERTIFICATE-----
