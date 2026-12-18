@@ -96,6 +96,10 @@ ignored:
     - sail-operator
     - gateway-api
     - rhcl-operator
+    # Test-fixture chart, not a DSC component/module: it exercises the
+    # module framework in the synthetic-e2e repo's own tests, so config
+    # changes to it never affect this repo's e2e scope.
+    - synthetic-e2e
 
 # ------------------------------------------------------------------------
 # components.<name> / services.<name> — one entry per real, registered

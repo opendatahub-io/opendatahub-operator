@@ -204,6 +204,11 @@ componentCharts:
       repo: red-hat-data-services/odh-observability
       ref: rhoai-3.7-ea.1@5ab380de9347908d9877cfa939d3dc6264b8018c
       sourcePath: charts/odh-observability
+  synthetic-e2e:
+    odh:
+      repo: opendatahub-io/synthetic-e2e
+      ref: main@b38717bac2ac5e28f8354c13cf01b1c903ad303d
+      sourcePath: charts/synthetice2e
 # Image overrides — pinned operator image digests, keyed by RELATED_IMAGE_* env var name.
 # Local directories symlinked into opt/manifests/ during development.
 # In container builds, these are COPYed directly in the Dockerfile.
