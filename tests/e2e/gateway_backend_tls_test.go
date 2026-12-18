@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -28,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
@@ -371,7 +373,9 @@ func (tc *GatewayTestCtx) backendTLSOwnedRoute(t *testing.T, name, namespace, ga
 // ValidateAdditionalIngressBackendTLSPolicyRefresh proves a route created
 // on an additional ingress gateway renders its
 // backend's BackendTLSPolicy without an unrelated reconcile, and removing
-// the route collects the policy again.
+// the route collects the policy again. Rendering reads only the Gateway
+// object, so this deploys a single shard and does not wait for the per-shard
+// auth-proxy readiness that small test clusters cannot schedule.
 func (tc *GatewayTestCtx) ValidateAdditionalIngressBackendTLSPolicyRefresh(t *testing.T) {
 	t.Helper()
 
@@ -380,16 +384,69 @@ func (tc *GatewayTestCtx) ValidateAdditionalIngressBackendTLSPolicyRefresh(t *te
 	tc.skipUnlessBackendTLSPolicyV1Served(t)
 
 	ctx := tc.Context()
-	fixture := newShardIngressFixture(t, tc)
-	shardGateway := fixture.ingresses[0].Name
 	appsNamespace := tc.AppsNamespace
+
+	original := &serviceApi.GatewayConfig{}
+	tc.g.Expect(tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, original)).To(Succeed())
+	tc.g.Expect(original.Spec.AdditionalIngresses).To(BeEmpty(),
+		"spec requires a GatewayConfig with no pre-existing additional ingresses")
+	originalGateway, err := tc.getGateway(ctx)
+	tc.g.Expect(err).NotTo(HaveOccurred())
+
+	shardName := fmt.Sprintf("e2e-btls-%x", time.Now().UnixNano())
+	ingress := serviceApi.AdditionalIngress{
+		Name:                  shardName,
+		Hostname:              shardName + ".e2e.invalid",
+		IngressControllerName: shardName,
+		RouteLabels:           map[string]string{"example.com/ingress": shardName},
+	}
+	controller := types.NamespacedName{Name: shardName, Namespace: cluster.IngressControllerName.Namespace}
+
+	// Cleanups registered before anything is created, LIFO: identity Secrets
+	// go last, restore runs after the evidence dump.
+	oidcSecretNames := make([]string, 0, 1)
+	t.Cleanup(func() { tc.deleteFixtureOIDCIdentities(t, oidcSecretNames) })
+	t.Cleanup(func() {
+		restoreAdditionalIngressGatewayTest(t, tc, original, originalGateway, []string{shardName}, controller)
+	})
+	t.Cleanup(func() { tc.logAdditionalIngressEvidence(t, controller) })
+
+	replicas := int32(1)
+	tc.g.Expect(tc.Client().Create(ctx, &operatorv1.IngressController{
+		ObjectMeta: metav1.ObjectMeta{Name: controller.Name, Namespace: controller.Namespace},
+		Spec: operatorv1.IngressControllerSpec{
+			Domain:   ingress.Hostname,
+			Replicas: &replicas,
+			EndpointPublishingStrategy: &operatorv1.EndpointPublishingStrategy{
+				Type: operatorv1.PrivateStrategyType,
+			},
+			RouteSelector: &metav1.LabelSelector{MatchLabels: ingress.RouteLabels},
+		},
+	})).To(Succeed())
+
+	if original.Spec.OIDC != nil {
+		tc.injectFixtureOIDCIdentities(t, serviceApi.AdditionalIngresses{ingress}, &oidcSecretNames)
+	}
+
+	tc.g.Eventually(func() error {
+		return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+			current := &serviceApi.GatewayConfig{}
+			if err := tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, current); err != nil {
+				return err
+			}
+			current.Spec.AdditionalIngresses = serviceApi.AdditionalIngresses{ingress}
+			return tc.Client().Update(ctx, current)
+		})
+	}).Should(Succeed())
+
+	tc.validateAdditionalGatewayAndRoute(t, ingress)
 
 	backend := tc.backendTLSForeignService(t, backendTLSIngressBackendName, appsNamespace)
 	t.Cleanup(func() {
 		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, backend))).To(Succeed())
 	})
 
-	route := tc.backendTLSOwnedRoute(t, backendTLSIngressBackendName, appsNamespace, shardGateway, backendTLSIngressBackendName, backendTLSPort)
+	route := tc.backendTLSOwnedRoute(t, backendTLSIngressBackendName, appsNamespace, ingress.Name, backendTLSIngressBackendName, backendTLSPort)
 	t.Cleanup(func() {
 		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, route))).To(Succeed())
 	})
