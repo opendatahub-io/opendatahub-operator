@@ -56,3 +56,6 @@ map:
     src: charts/synthetice2e
     dest: synthetic-e2e
     type: chart
+  odh-training-service-operator:
+    src: operator/config
+    dest: trainingservice

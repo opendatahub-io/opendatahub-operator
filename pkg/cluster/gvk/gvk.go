@@ -36,6 +36,12 @@ const (
 	SubscriptionCRDname            = "subscriptions.operators.coreos.com"
 	VariantAutoscalingCRDname      = "variantautoscalings.llmd.ai"
 
+	// Gateway API CRDs — gateway.networking.k8s.io. The name is explicit
+	// because it is used for direct CRD lookups in tests; production code
+	// resolves CRDs through the shared cluster.HasCRD helper, which derives
+	// resource names from the client's RESTMapper.
+	BackendTLSPolicyCRDName = "backendtlspolicies.gateway.networking.k8s.io"
+
 	// Platform configuration CRDs.
 	DataScienceClusterCRDName = "datascienceclusters.datasciencecluster.opendatahub.io"
 	DSCInitializationCRDName  = "dscinitializations.dscinitialization.opendatahub.io"
@@ -105,6 +111,12 @@ var (
 		Group:   operatorsv1alpha1.SchemeGroupVersion.Group,
 		Version: operatorsv1alpha1.SchemeGroupVersion.Version,
 		Kind:    operatorsv1alpha1.SubscriptionKind,
+	}
+
+	PackageManifest = schema.GroupVersionKind{
+		Group:   "packages.operators.coreos.com",
+		Version: "v1",
+		Kind:    "PackageManifest",
 	}
 
 	InstallPlan = schema.GroupVersionKind{
@@ -631,6 +643,12 @@ var (
 		Kind:    "HTTPRoute",
 	}
 
+	BackendTLSPolicy = schema.GroupVersionKind{
+		Group:   gwapiv1.GroupVersion.Group,
+		Version: gwapiv1.GroupVersion.Version,
+		Kind:    "BackendTLSPolicy",
+	}
+
 	OAuthClient = schema.GroupVersionKind{
 		Group:   oauthv1.GroupVersion.Group,
 		Version: oauthv1.GroupVersion.Version,
@@ -1099,6 +1117,12 @@ var (
 		Group:   "infrastructure.opendatahub.io",
 		Version: "v1alpha1",
 		Kind:    "AWSKubernetesEngine",
+	}
+
+	GoogleKubernetesEngine = schema.GroupVersionKind{
+		Group:   "infrastructure.opendatahub.io",
+		Version: "v1alpha1",
+		Kind:    "GoogleKubernetesEngine",
 	}
 
 	SparkApplication = schema.GroupVersionKind{

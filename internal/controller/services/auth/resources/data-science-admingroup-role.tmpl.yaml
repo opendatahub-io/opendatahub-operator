@@ -15,12 +15,6 @@ rules:
   - patch
   - update
 - apiGroups:
-  - services.opendatahub.io
-  resources:
-  - auths/status
-  verbs:
-  - get
-- apiGroups:
   - infrastructure.opendatahub.io
   resources:
   - hardwareprofiles
@@ -144,6 +138,17 @@ rules:
     - get
     - list
     - watch
+    - patch
+    - update
+# Let admins save the dashboard brand. The dashboard operator creates this ConfigMap;
+# resourceNames cannot limit create, so create is not granted.
+- apiGroups:
+    - ''
+  resources:
+    - configmaps
+  resourceNames:
+    - dashboard-brand-default
+  verbs:
     - patch
     - update
 # Support managing customer LLMInferenceServiceConfigs
