@@ -84,6 +84,15 @@ func NewDataScienceClusterReconciler(ctx context.Context, mgr ctrl.Manager) erro
 			reconciler.WithPredicates(
 				resources.CreatedOrUpdatedOrDeletedNamed(gates.AcksConfigMap),
 			)).
+		// Module CRs leave out namespaces that do not exist yet, such as the
+		// Dashboard Secret grant targets. Rebuild them when one appears or
+		// starts terminating.
+		Watches(
+			&corev1.Namespace{},
+			reconciler.WithEventMapper(func(ctx context.Context, obj client.Object) []reconcile.Request {
+				return dscsReferencingNamespace(ctx, mgr.GetClient(), obj.GetName())
+			}),
+			reconciler.WithPredicates(namespaceReadinessChanged())).
 		Watches(
 			odhresources.GvkToUnstructured(gvk.CustomResourceDefinition),
 			reconciler.WithEventMapper(func(ctx context.Context, _ client.Object) []reconcile.Request {

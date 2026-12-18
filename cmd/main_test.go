@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -434,4 +435,18 @@ func TestCreateCacheOptionsLeavesHTTPRouteToGuardedRegistration(t *testing.T) {
 	addCacheIfAvailable(unservedCli, byObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
 	_, found = httpRouteEntry(byObject)
 	require.False(t, found, "HTTPRoute must not be cache-registered when the Gateway API CRDs are absent")
+}
+
+func TestRBACCacheConfigWatchesDashboardSecretGrants(t *testing.T) {
+	oDHCache := map[string]cache.Config{"redhat-ods-applications": {}}
+	namespaces := rbacCacheConfig(oDHCache)
+
+	require.NotContains(t, oDHCache, cache.AllNamespaces, "the shared namespace map must not change")
+	require.Contains(t, namespaces, "redhat-ods-applications")
+	require.Nil(t, namespaces["redhat-ods-applications"].LabelSelector, "operator namespaces keep caching all RBAC")
+
+	selector := namespaces[cache.AllNamespaces].LabelSelector
+	require.NotNil(t, selector)
+	assert.True(t, selector.Matches(k8slabels.Set{"dashboard.opendatahub.io/secret-rbac-scope": "notebooks"}))
+	assert.False(t, selector.Matches(k8slabels.Set{"app": "other"}))
 }

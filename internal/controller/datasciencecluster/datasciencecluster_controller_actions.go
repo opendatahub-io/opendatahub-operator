@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
@@ -96,6 +99,43 @@ func checkGPUOperatorPrerequisite(ctx context.Context, rr *odhtype.Reconciliatio
 
 func watchDataScienceClusters(ctx context.Context, cli client.Client) []reconcile.Request {
 	return cluster.WatchDataScienceClusters(ctx, cli)
+}
+
+// dscsReferencingNamespace returns the DSCs whose module CRs can name the
+// namespace: the configured or default Workbenches namespace, or the AI Hub
+// instances namespace.
+func dscsReferencingNamespace(ctx context.Context, cli client.Client, namespace string) []reconcile.Request {
+	list := &dscApi.DataScienceClusterList{}
+	if err := cli.List(ctx, list); err != nil {
+		logf.FromContext(ctx).Error(err, "listing DataScienceClusters for a namespace event", "namespace", namespace)
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range list.Items {
+		components := list.Items[i].Spec.Components
+		if slices.Contains([]string{
+			components.Workbenches.WorkbenchNamespace,
+			components.AIHub.InstancesNamespace,
+			cluster.DefaultNotebooksNamespaceODH,
+			cluster.DefaultNotebooksNamespaceRHOAI,
+		}, namespace) {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+		}
+	}
+	return requests
+}
+
+// namespaceReadinessChanged passes namespace creation, deletion and the start
+// of termination, which change whether a module CR can name the namespace.
+func namespaceReadinessChanged() predicate.Funcs {
+	return predicate.Funcs{
+		CreateFunc:  func(event.CreateEvent) bool { return true },
+		DeleteFunc:  func(event.DeleteEvent) bool { return true },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return e.ObjectOld.GetDeletionTimestamp().IsZero() != e.ObjectNew.GetDeletionTimestamp().IsZero()
+		},
+	}
 }
 
 func buildDSCContext(dsc *dscApi.DataScienceCluster) *modules.DSCContext {
@@ -387,22 +427,13 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		Release:               rr.Release,
 	}
 
-	var requeue *odherrors.RequeueAfterError
-	err = moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
+	return moduleReg.ForConfigSource(modules.ConfigFromDSC, func(handler modules.ModuleHandler, _ bool) error {
 		name := handler.GetName()
 		if !enabledModules[name] {
 			return nil
 		}
 
 		moduleCR, err := handler.BuildModuleCR(ctx, rr.Client, dscCtx, crCfg)
-		// A handler can return its CR with a retry request when it left a field
-		// out until the cluster catches up. Apply the CR and retry later.
-		if retry, ok := errors.AsType[odherrors.RequeueAfterError](err); ok && moduleCR != nil {
-			if requeue == nil || retry.After < requeue.After {
-				requeue = &retry
-			}
-			err = nil
-		}
 		if err != nil {
 			return fmt.Errorf("BuildModuleCR failed for module %s: %w", name, err)
 		}
@@ -411,13 +442,6 @@ func provisionModuleCRsWith(ctx context.Context, rr *odhtype.ReconciliationReque
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if requeue != nil {
-		return *requeue
-	}
-	return nil
 }
 
 func updateStatus(ctx context.Context, rr *odhtype.ReconciliationRequest) error {

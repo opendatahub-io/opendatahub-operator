@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
@@ -256,14 +257,9 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 				}
 				return
 			}
-			if tc.missingNotebooks {
-				// The Dashboard CR is still applied, without the namespace, and the DSC retries.
-				var requeue odherrors.RequeueAfterError
-				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "%v", err)
-				g.Expect(requeue.After).To(Equal(time.Minute))
-			} else {
-				g.Expect(err).NotTo(HaveOccurred())
-			}
+			// A missing notebooks namespace still applies the Dashboard CR, without
+			// the namespace; the namespace watch reconciles the DSC once it exists.
+			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(rr.Resources).To(HaveLen(2))
 			dashboardIdx := slices.IndexFunc(rr.Resources, func(obj unstructured.Unstructured) bool {
 				return obj.GroupVersionKind() == dashboard.NewHandler().GetGVK()
@@ -584,4 +580,40 @@ func TestCheckGPUOperatorPrerequisite(t *testing.T) {
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		})
 	}
+}
+
+func TestDSCsReferencingNamespace(t *testing.T) {
+	g := NewWithT(t)
+	custom := newDSC()
+	custom.Name = "custom-dsc"
+	custom.Spec.Components.Workbenches.WorkbenchNamespace = "team-notebooks"
+	custom.Spec.Components.AIHub.InstancesNamespace = "team-models"
+	cli, err := fakeclient.New(fakeclient.WithObjects(custom))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	for namespace, want := range map[string]int{
+		"team-notebooks":                       1,
+		"team-models":                          1,
+		cluster.DefaultNotebooksNamespaceODH:   1,
+		cluster.DefaultNotebooksNamespaceRHOAI: 1,
+		"unrelated-project":                    0,
+	} {
+		g.Expect(dscsReferencingNamespace(t.Context(), cli, namespace)).To(HaveLen(want), namespace)
+	}
+}
+
+func TestNamespaceReadinessChanged(t *testing.T) {
+	g := NewWithT(t)
+	p := namespaceReadinessChanged()
+	active := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-notebooks"}}
+	terminating := active.DeepCopy()
+	terminating.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	relabeled := active.DeepCopy()
+	relabeled.Labels = map[string]string{"team": "a"}
+
+	g.Expect(p.Create(event.CreateEvent{Object: active})).To(BeTrue())
+	g.Expect(p.Delete(event.DeleteEvent{Object: active})).To(BeTrue())
+	g.Expect(p.Update(event.UpdateEvent{ObjectOld: active, ObjectNew: terminating})).To(BeTrue())
+	g.Expect(p.Update(event.UpdateEvent{ObjectOld: active, ObjectNew: relabeled})).To(BeFalse())
+	g.Expect(p.Generic(event.GenericEvent{Object: active})).To(BeFalse())
 }

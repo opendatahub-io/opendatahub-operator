@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
-	"strings"
-	"time"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -15,23 +12,22 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
-	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 )
 
 const (
-	operatorSecretScopeLabel = "dashboard.opendatahub.io/secret-rbac-scope"
-	secretGrantDriftInterval = 15 * time.Minute
-	// pendingSecretTargetRequeue retries while a target namespace is missing or terminating.
-	pendingSecretTargetRequeue = time.Minute
-	notebooksNamespaceValue    = "notebooksNamespace"
-	modelRegistryValue         = "modelRegistryNamespace"
+	operatorSecretScopeLabel = labels.DashboardSecretRBACScope
+	notebooksNamespaceValue  = "notebooksNamespace"
+	modelRegistryValue       = "modelRegistryNamespace"
 )
 
 type dashboardSecretTargets struct {
@@ -51,11 +47,12 @@ func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.Modu
 	if dscCtx == nil || dscCtx.DSC == nil || dscCtx.DSC.Spec.Components.Dashboard.Standard.ManagementState != operatorv1.Managed {
 		return dashboardSecretTargets{}, nil
 	}
-	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
+	// Tests run without an initialized cluster config; an empty operator
+	// namespace then matches no target.
+	operatorNamespace, _ := cluster.GetOperatorNamespace()
 	var ineligible []string
 	eligible := func(namespace string) string {
-		if namespace == operatorNamespace || namespace == "default" || namespace == "openshift" ||
-			strings.HasPrefix(namespace, "kube-") || strings.HasPrefix(namespace, "openshift-") {
+		if namespace == operatorNamespace || cluster.IsReservedNamespace(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}) {
 			ineligible = append(ineligible, namespace)
 			return ""
 		}
@@ -69,9 +66,11 @@ func dashboardSecretTargetsFromDSC(dscCtx *modules.DSCContext, cfg *modules.Modu
 
 // availableSecretTargets leaves out targets whose namespace does not exist or
 // is terminating, and describes each one it left out. The chart then renders
-// without that grant and the Dashboard CR omits the namespace, so the narrowed
-// ClusterRole never ships ahead of a grant it depends on. Read errors other
-// than NotFound are returned so callers fail closed.
+// without that grant and the Dashboard CR omits the namespace, so a target
+// that Workbenches or AI Hub has not created yet does not block the Dashboard
+// rollout. The DSC controller watches these namespaces and projects the target
+// once it is ready. Read errors other than NotFound are returned so callers
+// fail closed.
 func availableSecretTargets(
 	ctx context.Context, reader client.Reader, targets dashboardSecretTargets,
 ) (dashboardSecretTargets, []string, error) {
@@ -122,7 +121,7 @@ func (h *handler) OperatorValuesFromDSC(
 
 func (h *handler) StageOperatorResources(
 	ctx context.Context,
-	cli client.Client,
+	cli client.Reader,
 	operatorValues map[string]string,
 	rendered []unstructured.Unstructured,
 	apply func([]unstructured.Unstructured) error,
@@ -174,7 +173,6 @@ func (h *handler) StageOperatorResources(
 	}
 	applicationsNamespace := dashboardApplicationsNamespace(operator)
 	desiredGrants := make([]unstructured.Unstructured, 0, len(grants))
-	uncached := false
 	for _, target := range []struct{ scope, namespace string }{
 		{"applications", applicationsNamespace},
 		{"notebooks", operatorValues[notebooksNamespaceValue]},
@@ -192,7 +190,6 @@ func (h *handler) StageOperatorResources(
 			return fmt.Errorf("staging Dashboard operator Secret grant for %s: %w", target.scope, err)
 		}
 		desiredGrants = append(desiredGrants, *role.DeepCopy(), *binding.DeepCopy())
-		uncached = uncached || target.namespace != applicationsNamespace
 	}
 	if len(grants) != len(desiredGrants) {
 		return errors.New("unexpected rendered Dashboard operator Secret grants")
@@ -203,14 +200,39 @@ func (h *handler) StageOperatorResources(
 	if err := verifyStagedSecretGrants(ctx, cli, desiredGrants); err != nil {
 		return err
 	}
-	if !uncached {
-		// The manager caches Roles and RoleBindings in the applications
-		// namespace, so the PlatformModule watch already sees drift there.
+	return h.verifyDashboardCRTargets(ctx, cli, operatorValues)
+}
+
+// verifyDashboardCRTargets stops the rollout until the live Dashboard CR names
+// the same targets as the staged grants. The rest of the chart narrows the
+// ClusterRole and stale cleanup removes the previous grants, so a Dashboard
+// operator still reading the old targets would lose Secret access there. The
+// DSC controller updates the CR, and that change reconciles this module again.
+// A missing CR has no targets to serve yet. Without operator values there is
+// no DSC, as on xKS, and the Dashboard CR is managed outside the platform.
+func (h *handler) verifyDashboardCRTargets(ctx context.Context, cli client.Reader, operatorValues map[string]string) error {
+	if len(operatorValues) == 0 {
 		return nil
 	}
-	// Other target namespaces are outside the manager cache. Check them for
-	// drift periodically; errors above retry with backoff before deploying.
-	return odherrors.NewRequeueAfterError(secretGrantDriftInterval)
+	cr := &unstructured.Unstructured{}
+	cr.SetGroupVersionKind(h.Config.GVK)
+	switch err := cli.Get(ctx, client.ObjectKey{Name: h.Config.CRName}, cr); {
+	case k8serr.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("reading Dashboard CR %q: %w", h.Config.CRName, err)
+	}
+	for _, field := range []string{notebooksNamespaceValue, modelRegistryValue} {
+		live, _, err := unstructured.NestedString(cr.Object, "spec", field)
+		if err != nil {
+			return fmt.Errorf("reading Dashboard CR spec.%s: %w", field, err)
+		}
+		if live != operatorValues[field] {
+			return fmt.Errorf("waiting for Dashboard CR spec.%s to change from %q to %q before narrowing Secret access",
+				field, live, operatorValues[field])
+		}
+	}
+	return nil
 }
 
 func dashboardChartKeepsClusterSecretAccess(resource *unstructured.Unstructured) (bool, error) {

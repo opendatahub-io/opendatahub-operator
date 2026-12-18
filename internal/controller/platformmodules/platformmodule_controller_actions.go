@@ -262,7 +262,7 @@ func handlePlatformModuleDeletion(ctx context.Context, rr *odhtype.Reconciliatio
 
 	log.Info("deleting tracked operator resources", "module", name, "resourceCount", len(pm.Status.Resources))
 
-	return deletePlatformModuleResources(ctx, moduleResourceClient(rr), pm, pm.Status.Resources)
+	return deletePlatformModuleResources(ctx, rr.Client, pm, pm.Status.Resources)
 }
 
 // cleanupStalePlatformModuleResources compares the checkpoint with the newly
@@ -484,7 +484,7 @@ func updatePlatformModuleStatus(ctx context.Context, rr *odhtype.ReconciliationR
 	}
 
 	desired := resourceRefs(rr.Resources)
-	if err := cleanupStalePlatformModuleResources(ctx, moduleResourceClient(rr), pm, desired); err != nil {
+	if err := cleanupStalePlatformModuleResources(ctx, rr.Client, pm, desired); err != nil {
 		if pending, ok := errors.AsType[odherrors.RequeueAfterError](err); ok {
 			// Convert only on apply: finalizers must retain the shared deletion error.
 			// Do not wrap the requeue marker; the framework would continue past it.

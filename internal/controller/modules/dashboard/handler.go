@@ -24,7 +24,6 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
-	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 )
 
@@ -139,10 +138,11 @@ func (h *handler) GetOperatorManifests(platform *modules.PlatformContext) module
 			}
 			xks["enabled"] = true
 			vals["xks"] = xks
-		} else {
-			vals[notebooksNamespaceValue] = platform.OperatorValues[notebooksNamespaceValue]
-			vals[modelRegistryValue] = platform.OperatorValues[modelRegistryValue]
 		}
+		// Every platform gets the same Secret grant targets. Without a DSC, as on
+		// xKS today, both are empty and only the applications grant renders.
+		vals[notebooksNamespaceValue] = platform.OperatorValues[notebooksNamespaceValue]
+		vals[modelRegistryValue] = platform.OperatorValues[modelRegistryValue]
 		return vals, nil
 	}
 	return result
@@ -207,7 +207,6 @@ func (h *handler) BuildModuleCR(
 
 	if len(pending) > 0 {
 		log.Info("omitting Dashboard Secret targets from the Dashboard CR until their namespaces are ready", "pending", pending)
-		return u, odherrors.NewRequeueAfterError(pendingSecretTargetRequeue)
 	}
 	return u, nil
 }

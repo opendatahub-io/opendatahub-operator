@@ -23,7 +23,6 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
-	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
@@ -42,7 +41,7 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 			wantWorkbenches: "teams-workbenches", wantRegistry: "teams-models"},
 		{name: "default RHOAI workbenches", release: cluster.SelfManagedRhoai, registry: "teams-models",
 			wantWorkbenches: cluster.DefaultNotebooksNamespaceRHOAI, wantRegistry: "teams-models"},
-		{name: "protected targets", release: cluster.OpenDataHub, workbenches: "kube-system", registry: "platform-system"},
+		{name: "protected targets", release: cluster.OpenDataHub, workbenches: "kube-system", registry: "openshift-monitoring"},
 		{name: "workbenches namespace not created yet", release: cluster.SelfManagedRhoai, registry: "teams-models",
 			missing: cluster.DefaultNotebooksNamespaceRHOAI, wantRegistry: "teams-models",
 			wantPending: []string{`notebooksNamespace: namespace "rhods-notebooks" does not exist`}},
@@ -50,7 +49,6 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 			registry: "teams-models", terminating: "teams-models", wantWorkbenches: "teams-workbenches",
 			wantPending: []string{`modelRegistryNamespace: namespace "teams-models" is terminating`}},
 	}
-	t.Setenv("OPERATOR_NAMESPACE", "platform-system")
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
@@ -80,15 +78,9 @@ func TestDashboardSecretChartValuesMatchDSCProjection(t *testing.T) {
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(vals).To(HaveKeyWithValue("notebooksNamespace", tt.wantWorkbenches))
 			g.Expect(vals).To(HaveKeyWithValue("modelRegistryNamespace", tt.wantRegistry))
+			// The CR omits a pending namespace; the DSC namespace watch adds it later.
 			cr, err := h.BuildModuleCR(t.Context(), cli, dsc, &modules.ModuleCRConfig{Release: release})
-			if tt.wantPending != nil {
-				// The CR omits the pending namespace and the DSC controller retries.
-				var requeue odherrors.RequeueAfterError
-				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "%v", err)
-				g.Expect(requeue.After).To(Equal(time.Minute))
-			} else {
-				g.Expect(err).NotTo(HaveOccurred())
-			}
+			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(cr).NotTo(BeNil())
 			for field, want := range map[string]string{"notebooksNamespace": tt.wantWorkbenches, "modelRegistryNamespace": tt.wantRegistry} {
 				actual, _, err := unstructured.NestedString(cr.Object, "spec", field)
@@ -119,8 +111,6 @@ func TestDashboardSecretTargetReadErrorFailsClosed(t *testing.T) {
 	g.Expect(platform.ResolveModuleOperatorValues(t.Context(), cli, h)).To(MatchError(readErr))
 	_, err = h.BuildModuleCR(t.Context(), cli, dsc, &modules.ModuleCRConfig{Release: release})
 	g.Expect(err).To(MatchError(readErr))
-	var requeue odherrors.RequeueAfterError
-	g.Expect(errors.As(err, &requeue)).To(BeFalse())
 }
 
 func TestDashboardXKSChartWithoutDSC(t *testing.T) {
@@ -135,25 +125,27 @@ func TestDashboardXKSChartWithoutDSC(t *testing.T) {
 	vals, err := manifest.HelmCharts[0].Values(t.Context())
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(vals).To(HaveKeyWithValue("xks", map[string]any{"enabled": true}))
-	g.Expect(vals).NotTo(HaveKey("notebooksNamespace"))
-	g.Expect(vals).NotTo(HaveKey("modelRegistryNamespace"))
+	g.Expect(vals).To(HaveKeyWithValue("notebooksNamespace", BeEmpty()))
+	g.Expect(vals).To(HaveKeyWithValue("modelRegistryNamespace", BeEmpty()))
 }
 
 func TestDashboardSecretGrantStage(t *testing.T) {
 	tests := []struct {
 		name, behavior, wantError string
 		calls                     int
-		wantDriftRequeue          bool
 	}{
-		{"verified grants", "success", "", 1, true},
-		{"XKS stages only its cached applications grant", "xks", "", 1, false},
-		{"changed targets stop rollout", "changed target", "missing the Role and RoleBinding", 0, false},
-		{"apply failure stops rollout", "fail apply", "binding apply forbidden", 1, false},
-		{"missing live binding stops rollout", "omit binding", "verifying Dashboard operator Secret grant RoleBinding", 1, false},
-		{"wrong live binding stops rollout", "wrong binding", "does not match the chart", 1, false},
-		{"target namespace removed after rendering", "missing namespace", "reading target namespace", 0, false},
-		{"expected chart binding missing", "missing manifest", "missing the Role and RoleBinding", 0, false},
-		{"legacy chart retains broad permission", "legacy", "", 0, false},
+		{"verified grants", "success", "", 1},
+		{"XKS stages only its applications grant", "xks", "", 1},
+		{"changed targets stop rollout", "changed target", "missing the Role and RoleBinding", 0},
+		{"apply failure stops rollout", "fail apply", "binding apply forbidden", 1},
+		{"missing live binding stops rollout", "omit binding", "verifying Dashboard operator Secret grant RoleBinding", 1},
+		{"wrong live binding stops rollout", "wrong binding", "does not match the chart", 1},
+		{"target namespace removed after rendering", "missing namespace", "reading target namespace", 0},
+		{"expected chart binding missing", "missing manifest", "missing the Role and RoleBinding", 0},
+		{"legacy chart retains broad permission", "legacy", "", 0},
+		{"stale Dashboard CR stops rollout", "stale CR", `spec.notebooksNamespace to change from "old-notebooks" to "private-notebooks"`, 1},
+		{"converged Dashboard CR", "converged CR", "", 1},
+		{"XKS ignores the externally managed Dashboard CR", "xks with CR", "", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,11 +157,23 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 			if tt.behavior != "missing namespace" {
 				objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: target}})
 			}
+			h := dashboard.NewHandler()
+			switch tt.behavior {
+			case "stale CR", "converged CR", "xks with CR":
+				notebooks := target
+				if tt.behavior == "stale CR" {
+					notebooks = "old-notebooks"
+				}
+				cr := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"notebooksNamespace": notebooks}}}
+				cr.SetGroupVersionKind(h.GetGVK())
+				cr.SetName(h.Config.CRName)
+				objects = append(objects, cr)
+			}
 			cli := secretGrantClient(t, objects...)
 			renderTarget, wantGrantCount := target, 4
 			operatorValues := map[string]string{"notebooksNamespace": target}
 			switch tt.behavior {
-			case "xks":
+			case "xks", "xks with CR":
 				renderTarget, wantGrantCount = "", 2
 				operatorValues = nil
 			case "changed target":
@@ -177,7 +181,7 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 			}
 			rendered := secretGrantChart(t, apps, renderTarget, tt.behavior)
 			calls := 0
-			err := dashboard.NewHandler().StageOperatorResources(ctx, cli, operatorValues, rendered,
+			err := h.StageOperatorResources(ctx, cli, operatorValues, rendered,
 				func(grants []unstructured.Unstructured) error {
 					calls++
 					g.Expect(grants).To(HaveLen(wantGrantCount))
@@ -200,14 +204,9 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 					return nil
 				})
 			g.Expect(calls).To(Equal(tt.calls))
-			switch {
-			case tt.wantError != "":
+			if tt.wantError != "" {
 				g.Expect(err).To(MatchError(ContainSubstring(tt.wantError)))
-			case tt.wantDriftRequeue:
-				var requeue odherrors.RequeueAfterError
-				g.Expect(errors.As(err, &requeue)).To(BeTrue(), "grants outside the cache schedule a drift check: %v", err)
-				g.Expect(requeue.After).To(Equal(15 * time.Minute))
-			default:
+			} else {
 				g.Expect(err).NotTo(HaveOccurred())
 			}
 		})
@@ -247,7 +246,7 @@ func secretGrantChart(t *testing.T, apps, target, behavior string) []unstructure
 		ObjectMeta: metav1.ObjectMeta{Name: "dashboard-operator", Namespace: apps},
 		Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: "dashboard-operator"}}},
 	}
-	if behavior == "xks" {
+	if behavior == "xks" || behavior == "xks with CR" {
 		operator.Namespace = "platform-operator"
 		operator.Spec.Template.Spec.Containers = []corev1.Container{{Env: []corev1.EnvVar{{Name: "APPLICATIONS_NAMESPACE", Value: apps}}}}
 	}

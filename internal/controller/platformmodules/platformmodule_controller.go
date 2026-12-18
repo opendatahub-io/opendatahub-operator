@@ -46,10 +46,6 @@ import (
 // NewPlatformModuleReconciler creates the controller that reconciles
 // PlatformModule CRs, one instance per registered module.
 func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
-	liveClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme(), Mapper: mgr.GetRESTMapper()})
-	if err != nil {
-		return fmt.Errorf("creating live client for module deployment stages: %w", err)
-	}
 	b := reconciler.ReconcilerFor(mgr, &configApi.PlatformModule{}).
 		WithInstanceName("platformmodule").
 		WithDynamicOwnership(reconciler.ExcludeGVKs(gvk.Lease)).
@@ -71,7 +67,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 				resourcepredicates.CreatedOrUpdatedOrDeletedLabeled(gates.UpgradeGateLabel, "true"),
 			)),
 		).
-		WithFinalizer(withModuleResourceClient(liveClient, modules.DefaultRegistry(), handlePlatformModuleDeletion)).
+		WithFinalizer(handlePlatformModuleDeletion).
 		WithAction(checkPlatformModuleRunlevelGate).
 		WithAction(provisionModuleOperator).
 		WithAction(helmrender.NewAction()).
@@ -81,8 +77,8 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
 		WithAction(recordIntendedInventory).
-		WithAction(withModuleResourceClient(liveClient, modules.DefaultRegistry(), stageModuleOperatorResources(modules.DefaultRegistry()))).
-		WithAction(withoutStagedResources(deploy.NewAction(
+		WithAction(stageModuleOperatorResources(modules.DefaultRegistry(), mgr.GetAPIReader())).
+		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
 			// and from platform on upgrades from 3.6.
 			// TODO: remove the legacy once upgrade from 3.5 is no longer supported
@@ -91,8 +87,8 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 			deploy.WithApplyOrder(),
 			deploy.WithContinueOnError(),
 			deploy.WithApplyCustomizer(gvk.Deployment, newModuleDeploymentCustomizer(modules.DefaultRegistry())),
-		))).
-		WithAction(withModuleResourceClient(liveClient, modules.DefaultRegistry(), updatePlatformModuleStatus))
+		)).
+		WithAction(updatePlatformModuleStatus)
 
 	// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
 	b = b.
@@ -136,7 +132,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		return registeredPlatformModuleRequests(ctx, mgr.GetClient())
 	})
 
-	_, err = b.WithConditions(reconciler.DependentConditions(
+	_, err := b.WithConditions(reconciler.DependentConditions(
 		status.ConditionTypeModuleCRReady,
 		status.ConditionDeploymentsAvailable,
 	)...).Build(ctx)

@@ -77,9 +77,6 @@ type ModuleHandler interface {
 	// dscCtx.DSCI.
 	// ModuleCRConfig carries platform-level fields (gateway status, Release)
 	// that are not part of DSC/DSCI but needed for CR construction.
-	// A handler may return the CR together with an errors.RequeueAfterError
-	// when it omitted a field until cluster state catches up. The DSC
-	// controller applies that CR and retries after the requested interval.
 	BuildModuleCR(ctx context.Context, cli client.Client, dscCtx *DSCContext, cfg *ModuleCRConfig) (*unstructured.Unstructured, error)
 
 	// GetRelatedImages returns the RELATED_IMAGE_* environment variable names
@@ -301,8 +298,8 @@ type PlatformContext struct {
 
 	// PendingOperatorValues describes DSC-derived chart inputs that were left
 	// out of OperatorValues until the cluster catches up, for example a target
-	// namespace that does not exist yet. The chart renders without them and the
-	// module is reconciled again until they are resolved.
+	// namespace that does not exist yet. The chart renders without them; the
+	// watch that resolves them reconciles the module again.
 	PendingOperatorValues []string
 
 	// ApplicationsNamespace is the namespace where module operands deploy.
@@ -349,11 +346,13 @@ type DSCOperatorValuesProvider interface {
 }
 
 // OperatorResourceStager applies and verifies prerequisite resources before
-// the PlatformModule controller applies the rest of the rendered chart.
+// the PlatformModule controller applies the rest of the rendered chart. The
+// reader reads the API server directly, so verification does not depend on
+// informer lag. An error stops the reconcile before the rest of the chart.
 type OperatorResourceStager interface {
 	StageOperatorResources(
 		ctx context.Context,
-		cli client.Client,
+		reader client.Reader,
 		operatorValues map[string]string,
 		rendered []unstructured.Unstructured,
 		apply func([]unstructured.Unstructured) error,

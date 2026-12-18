@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
@@ -16,7 +14,6 @@ import (
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
@@ -145,11 +142,7 @@ func TestHandlerCompliance_GetOperatorManifestsReturnsAtLeastOneSource(t *testin
 func TestHandlerCompliance_BuildModuleCR_ValidGVK(t *testing.T) {
 	dscCtx, cfg := managedDSCContext()
 
-	// Handlers can hold back fields for target namespaces that do not exist
-	// yet, so the compliant baseline has the Workbenches namespace in place.
-	cli, err := fakeclient.New(fakeclient.WithObjects(
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: cluster.DefaultNotebooksNamespaceODH}},
-	))
+	cli, err := fakeclient.New()
 	if err != nil {
 		t.Fatalf("create fake client: %v", err)
 	}
