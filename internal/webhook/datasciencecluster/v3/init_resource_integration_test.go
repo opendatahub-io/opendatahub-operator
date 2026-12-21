@@ -54,6 +54,7 @@ func componentStates(c dscApi.Components) map[string]operatorv1.ManagementState 
 		"sparkoperator":        c.SparkOperator.ManagementState,
 		"mcplifecycleoperator": c.MCPLifecycleOperator.ManagementState,
 		"databaseservice":      c.DatabaseService.ManagementState,
+		"trainingservice":      c.TrainingService.ManagementState,
 	}
 }
 

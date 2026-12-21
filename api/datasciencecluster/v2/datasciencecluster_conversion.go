@@ -300,6 +300,7 @@ func (c *DataScienceCluster) ConvertTo(dstRaw conversion.Hub) error {
 			AIGateway:            src.Spec.Components.AIGateway,
 			MCPLifecycleOperator: src.Spec.Components.MCPLifecycleOperator,
 			DatabaseService:      src.Spec.Components.DatabaseService,
+			TrainingService:      src.Spec.Components.TrainingService,
 		},
 	}
 	dst.Status = dscApi.DataScienceClusterStatus{
@@ -332,6 +333,7 @@ func (c *DataScienceCluster) ConvertTo(dstRaw conversion.Hub) error {
 			AIGrid:               src.Status.Components.AIGrid,
 			MCPLifecycleOperator: src.Status.Components.MCPLifecycleOperator,
 			DatabaseService:      src.Status.Components.DatabaseService,
+			TrainingService:      src.Status.Components.TrainingService,
 		},
 		Release: src.Status.Release,
 	}
@@ -430,6 +432,7 @@ func (c *DataScienceCluster) ConvertFrom(srcRaw conversion.Hub) error {
 			AIGateway:            src.Spec.Components.AIGateway,
 			MCPLifecycleOperator: src.Spec.Components.MCPLifecycleOperator,
 			DatabaseService:      src.Spec.Components.DatabaseService,
+			TrainingService:      src.Spec.Components.TrainingService,
 		},
 	}
 	dst.Status = DataScienceClusterStatus{
@@ -462,6 +465,7 @@ func (c *DataScienceCluster) ConvertFrom(srcRaw conversion.Hub) error {
 			AIGrid:               src.Status.Components.AIGrid,
 			MCPLifecycleOperator: src.Status.Components.MCPLifecycleOperator,
 			DatabaseService:      src.Status.Components.DatabaseService,
+			TrainingService:      src.Status.Components.TrainingService,
 		},
 		Release: src.Status.Release,
 	}

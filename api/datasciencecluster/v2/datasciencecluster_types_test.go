@@ -28,6 +28,7 @@ var expectedDSCComponentNames = []string{
 	"sparkoperator",
 	"trainer",
 	"trainingoperator",
+	"trainingservice",
 	"trustyai",
 	"workbenches",
 }

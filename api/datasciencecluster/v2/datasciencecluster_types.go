@@ -97,6 +97,9 @@ type Components struct {
 
 	// DatabaseService module configuration.
 	DatabaseService componentApi.DSCDatabaseService `json:"databaseservice,omitempty"`
+
+	// TrainingService module configuration.
+	TrainingService componentApi.DSCTrainingService `json:"trainingservice,omitempty"`
 }
 
 // componentJSONName returns the DSC component key from a struct field json tag.
@@ -199,6 +202,10 @@ type ComponentsStatus struct {
 	// DatabaseService module status.
 	// Field name must match GVK.Kind so WriteDSCComponentStatus can find it.
 	DatabaseService componentApi.DSCDatabaseServiceStatus `json:"databaseservice,omitempty"`
+
+	// TrainingService module status.
+	// Field name must match GVK.Kind so WriteDSCComponentStatus can find it.
+	TrainingService componentApi.DSCTrainingServiceStatus `json:"trainingservice,omitempty"`
 }
 
 // DataScienceClusterStatus defines the observed state of DataScienceCluster.

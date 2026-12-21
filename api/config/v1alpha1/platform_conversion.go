@@ -29,6 +29,7 @@ func (p *Platform) ConvertTo(dstRaw conversion.Hub) error {
 			TrustyAI:             src.Spec.Modules.TrustyAI,
 			AIHub:                src.Spec.Modules.ModelRegistry,
 			DatabaseService:      src.Spec.Modules.DatabaseService,
+			TrainingService:      src.Spec.Modules.TrainingService,
 		},
 	}
 	dst.Status = v1alpha2.PlatformStatus{
@@ -62,6 +63,7 @@ func (p *Platform) ConvertFrom(srcRaw conversion.Hub) error {
 			TrustyAI:             src.Spec.Modules.TrustyAI,
 			ModelRegistry:        src.Spec.Modules.AIHub,
 			DatabaseService:      src.Spec.Modules.DatabaseService,
+			TrainingService:      src.Spec.Modules.TrainingService,
 		},
 	}
 	p.Status = PlatformStatus{
