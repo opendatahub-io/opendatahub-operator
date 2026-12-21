@@ -170,6 +170,8 @@ components:
 
   databaseservice: {}
 
+  trainingservice: {}
+
 services:
   auth: {}
   gateway: {}

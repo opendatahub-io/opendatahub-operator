@@ -52,10 +52,11 @@ map:
   odh-trainer-operator:
     src: rhoai/operator/config
     dest: trainer
+  odh-training-service-operator:
+    src: operator/charts/training-service-operator
+    dest: trainingservice
+    type: chart
   odh-synthetic-e2e:
     src: charts/synthetice2e
     dest: synthetic-e2e
     type: chart
-  odh-training-service-operator:
-    src: operator/config
-    dest: trainingservice

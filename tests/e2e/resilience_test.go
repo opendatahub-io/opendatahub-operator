@@ -285,8 +285,9 @@ func (tc *OperatorResilienceTestCtx) ValidateComponentsDeploymentFailure(t *test
 	// AIPipelines is excluded because it is a module (reports AIPipelinesReady via ModulesReady, not ComponentsReady)
 	// Ray is excluded because it is a module (reports RayReady via ModulesReady, not ComponentsReady)
 	// DatabaseService is excluded because it is a module so it does not report DSC ComponentsReady condition
+	// TrainingService is excluded because it is a module so it does not report DSC ComponentsReady condition
 	//nolint:mnd // explicit count of excluded components
-	excludedComponents := 16
+	excludedComponents := 17
 	expectedTestableComponents := expectedComponentCount - excludedComponents
 	tc.g.Expect(componentsLength).Should(Equal(expectedTestableComponents),
 		"allComponents list is out of sync with DSC Components struct. "+

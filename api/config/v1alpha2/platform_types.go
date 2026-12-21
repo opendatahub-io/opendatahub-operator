@@ -70,6 +70,10 @@ type PlatformModules struct {
 	// +optional
 	DatabaseService common.ManagementSpec `json:"databaseservice,omitempty"`
 
+	// TrainingService controls the Training Service module operator lifecycle.
+	// +optional
+	TrainingService common.ManagementSpec `json:"trainingservice,omitempty"`
+
 	// Kserve controls the kserve module operator lifecycle.
 	// +optional
 	Kserve common.ManagementSpec `json:"kserve,omitempty"`

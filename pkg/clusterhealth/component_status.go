@@ -23,7 +23,7 @@ var KnownComponents = map[string]string{
 	"ogx":                  "OGX", "modelmeshserving": "ModelMeshServing",
 	"mlflowoperator": "MLflowOperator", "sparkoperator": "SparkOperator",
 	"modelcontroller": "ModelController", "modelsasservice": "ModelsAsService",
-	"trainer": "Trainer",
+	"trainer": "Trainer", "trainingservice": "TrainingService",
 }
 
 // ComponentStatusResult holds the health details for a single ODH component.

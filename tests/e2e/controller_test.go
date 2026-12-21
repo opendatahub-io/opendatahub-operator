@@ -157,6 +157,7 @@ var (
 				componentApi.AIGatewayComponentName:            aiGatewayTestSuite,
 				componentApi.MCPLifecycleOperatorComponentName: mcpLifecycleOperatorTestSuite,
 				componentApi.DatabaseServiceComponentName:      databaseServiceTestSuite,
+				componentApi.TrainingServiceComponentName:      trainingServiceTestSuite,
 			},
 			{
 				// Dashboard and Data mutate the singleton DSC's data lifecycle fields.

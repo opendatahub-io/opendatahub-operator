@@ -111,6 +111,10 @@ type PlatformModules struct {
 	// DatabaseService controls the shared database module operator lifecycle.
 	// +optional
 	DatabaseService common.ManagementSpec `json:"databaseservice,omitempty"`
+
+	// TrainingService controls the Training Service module operator lifecycle.
+	// +optional
+	TrainingService common.ManagementSpec `json:"trainingservice,omitempty"`
 }
 
 // PlatformStatus defines the observed state of Platform.

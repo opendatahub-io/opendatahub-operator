@@ -45,6 +45,8 @@ spec:
           value: 'true'
         - name: RHAI_DISABLE_TRAINER_MODULE
           value: 'true'
+        - name: RHAI_DISABLE_TRAININGSERVICE_MODULE
+          value: 'true'
         - name: RHAI_DISABLE_TRUSTYAI_MODULE
           value: 'true'
         - name: RHAI_DISABLE_WORKBENCHES_MODULE

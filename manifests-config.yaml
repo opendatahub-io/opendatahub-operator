@@ -204,6 +204,16 @@ componentCharts:
       repo: red-hat-data-services/odh-observability
       ref: rhoai-3.7-ea.1@5ab380de9347908d9877cfa939d3dc6264b8018c
       sourcePath: charts/odh-observability
+  trainingservice:
+    odh:
+      repo: opendatahub-io/training-service
+      ref: main@7fd4821e1017573f3f8061d796679642c7130ae4
+      sourcePath: operator/charts/training-service-operator
+    # red-hat-data-services fork not published yet; pin the ODH chart for both platforms until it is.
+    rhoai:
+      repo: opendatahub-io/training-service
+      ref: main@7fd4821e1017573f3f8061d796679642c7130ae4
+      sourcePath: operator/charts/training-service-operator
 # Image overrides — pinned operator image digests, keyed by RELATED_IMAGE_* env var name.
 # Local directories symlinked into opt/manifests/ during development.
 # In container builds, these are COPYed directly in the Dockerfile.
@@ -1029,6 +1039,11 @@ imageOverrides:
     rhoai:
       base: "quay.io/rhoai/odh-trainer-operator-rhel9"
       digest: "sha256:41723c2f6092138452297ffbc1233dbae2befe8c8a9e0500e50d35c38c77cd90"
+  RELATED_IMAGE_ODH_TRAINING_SERVICE_OPERATOR_IMAGE:
+    source: "csv"
+    odh:
+      base: "quay.io/opendatahub/odh-training-service-operator"
+      digest: "sha256:951f37739bc43844bcc7df7b0c764da1fedf19bea84fef23223a96de1915f62a"
   RELATED_IMAGE_ODH_TRAINING_CUDA121_TORCH24_PY311_IMAGE:
     source: "csv"
     odh:
