@@ -31,6 +31,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -56,18 +57,45 @@ const quiescenceWindow = 35 * time.Second
 // default-gateway paths arm no requeue timers, so a short settle suffices.
 const cascadeSettleWindow = 10 * time.Second
 
-// waitForGatewayConfigQuiescence blocks until the GatewayConfig stays
-// unchanged for the window. Mutations that must be attributable to a watch
-// event — not to collateral reconciles — happen only after it returns.
+// waitForGatewayConfigQuiescence blocks until the current GatewayConfig
+// generation is observed and GatewayConfig plus rendered backend TLS artifacts
+// stay unchanged across window.
 func waitForGatewayConfigQuiescence(g Gomega, ctx context.Context, cli client.Client, window time.Duration, timeout time.Duration) {
+	snapshot := func(g Gomega) map[string]string {
+		gc := &serviceApi.GatewayConfig{}
+		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, gc)).To(Succeed())
+		g.Expect(gc.Generation).To(BeNumerically(">", 0))
+		g.Expect(gc.Status.ObservedGeneration).To(Equal(gc.Generation),
+			"GatewayConfig current generation must be reconciled before measuring quiescence")
+
+		versions := map[string]string{
+			"GatewayConfig/" + gc.Name: gc.ResourceVersion,
+		}
+		for _, ns := range gateway.BackendTLSNamespaces() {
+			policies := &gwapiv1.BackendTLSPolicyList{}
+			g.Expect(cli.List(ctx, policies, client.InNamespace(ns))).To(Succeed())
+			for i := range policies.Items {
+				item := &policies.Items[i]
+				versions["BackendTLSPolicy/"+ns+"/"+item.Name] = item.ResourceVersion
+			}
+
+			bundle := &corev1.ConfigMap{}
+			err := cli.Get(ctx, types.NamespacedName{Name: gateway.BackendTLSCABundleConfigMapName, Namespace: ns}, bundle)
+			if err == nil {
+				versions["ConfigMap/"+ns+"/"+bundle.Name] = bundle.ResourceVersion
+			} else {
+				g.Expect(k8serr.IsNotFound(err)).To(BeTrue(), "unexpected error reading bundle ConfigMap in %s: %v", ns, err)
+			}
+		}
+		return versions
+	}
+
 	g.Eventually(func(g Gomega) {
-		before := &serviceApi.GatewayConfig{}
-		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, before)).To(Succeed())
+		before := snapshot(g)
 		time.Sleep(window)
-		after := &serviceApi.GatewayConfig{}
-		g.Expect(cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, after)).To(Succeed())
-		g.Expect(after.ResourceVersion).To(Equal(before.ResourceVersion),
-			"GatewayConfig must stop changing before the next step")
+		after := snapshot(g)
+		g.Expect(after).To(Equal(before),
+			"GatewayConfig and backend TLS artifacts must stop changing before the next step")
 	}, timeout, TestInterval).Should(Succeed())
 }
 
@@ -212,20 +240,23 @@ func RunAdditionalIngressBackendTLSPolicyTest(t *testing.T, setup TestSetup) {
 		corev1.ServicePort{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolTCP},
 	)
 	g.Expect(cli.Create(ctx, backend)).To(Succeed())
+	// Defer, not t.Cleanup, so fixture teardown runs while GatewayConfig still exists.
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
+		waitForGatewayResourcesRemoved(t, setup.TC, &gwapiv1.BackendTLSPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: backend.Name + ".https", Namespace: gatewayNamespace},
+		})
+	}()
 
 	// Only the route-create watch may respond from here on.
 	waitForGatewayConfigQuiescence(g, ctx, cli, quiescenceWindow, 2*TestTimeout)
 
 	route := backendTLSRoute(gatewayNamespace, "alpha-extra-route", alpha.Name, gatewayNamespace, backend.Name, 8443)
 	g.Expect(cli.Create(ctx, route)).To(Succeed())
-
-	// The shared OAuth envtest environment outlives this test; its fixtures
-	// must not. A defer, not t.Cleanup, so the bundle re-render the deletions
-	// trigger happens while the GatewayConfig still exists to observe it.
 	defer func() {
 		g := NewWithT(t)
 		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, route))).To(Succeed())
-		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
 	}()
 
 	assertBackendTLSPolicy(t, setup.TC, gatewayNamespace, backend.Name+".https", backend.Name, "https")
@@ -267,20 +298,20 @@ func RunBackendTLSPortRenameTest(t *testing.T, setup TestSetup) {
 		corev1.ServicePort{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolTCP},
 	)
 	g.Expect(cli.Create(ctx, backend)).To(Succeed())
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
+		waitForGatewayResourcesRemoved(t, setup.TC,
+			&gwapiv1.BackendTLSPolicy{ObjectMeta: metav1.ObjectMeta{Name: backend.Name + ".https", Namespace: appsNamespace}},
+			&gwapiv1.BackendTLSPolicy{ObjectMeta: metav1.ObjectMeta{Name: backend.Name + ".websecure", Namespace: appsNamespace}},
+		)
+	}()
 
 	route := backendTLSRoute(appsNamespace, "rename-route", gateway.GetDefaultGatewayName(), appsNamespace, backend.Name, 8443)
 	g.Expect(cli.Create(ctx, route)).To(Succeed())
-
-	// The shared OAuth envtest environment outlives this test; its fixtures
-	// must not. The route deletion triggers the policy collection, so the
-	// wait keeps the environment clean for whatever test runs next.
 	defer func() {
 		g := NewWithT(t)
 		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, route))).To(Succeed())
-		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
-		waitForGatewayResourcesRemoved(t, setup.TC, &gwapiv1.BackendTLSPolicy{
-			ObjectMeta: metav1.ObjectMeta{Name: backend.Name + ".websecure", Namespace: appsNamespace},
-		})
 	}()
 
 	// The initial render is expected on the pre-change code too (the route
@@ -342,19 +373,6 @@ ISSUERTWO
 	})
 	g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
 
-	bootstrapConfig := certmanager.DefaultBootstrapConfig()
-	issuer := &unstructured.Unstructured{}
-	issuer.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
-	issuer.SetName(bootstrapConfig.CAIssuerName)
-	g.Expect(unstructured.SetNestedField(issuer.Object, "opendatahub-ca", "spec", "ca", "secretName")).To(Succeed())
-	g.Expect(cli.Create(ctx, issuer)).To(Succeed())
-
-	caSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: certManagerNamespace},
-		Data:       map[string][]byte{"ca.crt": []byte(issuerCAOne)},
-	}
-	g.Expect(cli.Create(ctx, caSecret)).To(Succeed())
-
 	bundleData := func() (string, error) {
 		bundle := &corev1.ConfigMap{}
 		if err := cli.Get(ctx, types.NamespacedName{
@@ -366,14 +384,26 @@ ISSUERTWO
 		return bundle.Data[gateway.BackendTLSCABundleConfigMapKey], nil
 	}
 
-	// The shared OAuth envtest environment outlives this test; its stateful
-	// fixtures must not persist, and the bundle must drop the issuer CA so
-	// later tests see the service-CA-only state they were written against.
-	// The namespace itself stays: deleting it would strand it Terminating.
+	bootstrapConfig := certmanager.DefaultBootstrapConfig()
+	issuer := &unstructured.Unstructured{}
+	issuer.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
+	issuer.SetName(bootstrapConfig.CAIssuerName)
+	g.Expect(unstructured.SetNestedField(issuer.Object, "opendatahub-ca", "spec", "ca", "secretName")).To(Succeed())
+	g.Expect(cli.Create(ctx, issuer)).To(Succeed())
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, issuer))).To(Succeed())
+	}()
+
+	caSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "opendatahub-ca", Namespace: certManagerNamespace},
+		Data:       map[string][]byte{"ca.crt": []byte(issuerCAOne)},
+	}
+	g.Expect(cli.Create(ctx, caSecret)).To(Succeed())
 	defer func() {
 		g := NewWithT(t)
 		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, caSecret))).To(Succeed())
-		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, issuer))).To(Succeed())
+		// Wait while issuer still exists so isPlatformIssuerCASecret accepts the delete event.
 		g.Eventually(func(g Gomega) {
 			data, err := bundleData()
 			g.Expect(err).NotTo(HaveOccurred())
@@ -387,6 +417,8 @@ ISSUERTWO
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(data).To(ContainSubstring("ISSUERONE"))
 	}, TestTimeout, TestInterval).Should(Succeed())
+
+	waitForGatewayConfigQuiescence(g, ctx, cli, cascadeSettleWindow, TestTimeout)
 
 	// Rotate the CA; the bundle must follow without any other trigger.
 	g.Eventually(func(g Gomega) {

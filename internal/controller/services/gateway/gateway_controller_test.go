@@ -141,7 +141,6 @@ func TestGatewayCRDWatchPredicate(t *testing.T) {
 }
 
 func TestHTTPRouteReferencesConfiguredGateway(t *testing.T) {
-	t.Parallel()
 	setClusterType(t, cluster.ClusterTypeOpenShift)
 
 	gatewayNS := GetGatewayNamespace()
@@ -313,7 +312,6 @@ func TestHTTPRouteReferencesConfiguredGateway(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			g := NewWithT(t)
 
 			builder := setupTestClient()

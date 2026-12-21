@@ -294,8 +294,7 @@ const (
 	backendTLSRenamedPort        = "websecure"
 	backendTLSMetricsPort        = int32(9090)
 
-	backendTLSRotationMarker = "ROTATIONMARKER"
-	backendTLSRotationCA     = "-----BEGIN CERTIFICATE-----\n" + backendTLSRotationMarker + "\n-----END CERTIFICATE-----\n"
+	backendTLSRotationMarkerPrefix = "ROTATIONMARKER"
 )
 
 // assertBackendTLSPolicyShape pins the shape the render produces for a
@@ -634,21 +633,29 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 	if len(originalCA) == 0 {
 		t.Skipf("platform issuer CA Secret %s carries no CA data; nothing to rotate", secretKey)
 	}
+	var nonce [8]byte
+	_, err = rand.Read(nonce[:])
+	tc.g.Expect(err).NotTo(HaveOccurred())
+	rotationMarker := fmt.Sprintf("%s-%x", backendTLSRotationMarkerPrefix, nonce)
+	rotationCA := fmt.Sprintf("-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n", rotationMarker)
 	caSecretUID := caSecret.UID
-	rotatedCA := append(append([]byte(nil), originalCA...), []byte(backendTLSRotationCA)...)
+	rotatedCA := append(append([]byte(nil), originalCA...), []byte(rotationCA)...)
 
 	// Registered before mutation: an aborted assertion path still removes the
 	// test CA. cert-manager owns this Secret and may renew it concurrently;
-	// the restore removes only the exact value this test wrote, so a genuine
-	// renewal wins and is never reverted.
+	// the restore removes only the exact value on the exact Secret UID this
+	// test wrote, so a genuine renewal or replacement wins and is never reverted.
 	t.Cleanup(func() {
 		tc.g.Eventually(func() error {
 			return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 				current := &corev1.Secret{}
 				if err := tc.Client().Get(ctx, secretKey, current); err != nil {
+					if k8serr.IsNotFound(err) {
+						return nil
+					}
 					return err
 				}
-				if !bytes.Equal(current.Data[caKey], rotatedCA) {
+				if current.UID != caSecretUID || !bytes.Equal(current.Data[caKey], rotatedCA) {
 					return nil
 				}
 				current.Data[caKey] = originalCA
@@ -694,7 +701,7 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 			Namespace: gatewayNamespace,
 		}, bundle)).To(Succeed())
 		data := bundle.Data[gateway.BackendTLSCABundleConfigMapKey]
-		g.Expect(data).To(ContainSubstring(backendTLSRotationMarker),
+		g.Expect(data).To(ContainSubstring(rotationMarker),
 			"the trust bundle must pick up the rotated issuer CA")
 		g.Expect(data).NotTo(Equal(bundleBefore),
 			"the trust bundle must change on rotation")
