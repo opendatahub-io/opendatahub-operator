@@ -78,6 +78,10 @@ package modules
 // +kubebuilder:rbac:groups=services.platform.opendatahub.io,resources=monitorings/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=services.platform.opendatahub.io,resources=monitorings/finalizers,verbs=update
 
+// The platform applies the observability chart's RHOBS ServiceMonitor and cleans up legacy ServiceMonitors.
+// +kubebuilder:rbac:groups=authorization.observability.openshift.io,resources=servicemonitors;servicemonitors/crossnamespace,verbs=create;delete;update
+// +kubebuilder:rbac:groups=authentication.k8s.io,resources=selfsubjectreviews,verbs=create
+
 // DatabaseService module
 // +kubebuilder:rbac:groups=services.platform.opendatahub.io,resources=databaseservices,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=services.platform.opendatahub.io,resources=databaseservices/status,verbs=get;update;patch

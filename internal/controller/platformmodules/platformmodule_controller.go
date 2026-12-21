@@ -79,8 +79,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(checkModuleUpgradeGates).
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
-		WithAction(injectOperatorMetricsRBAC).
-		WithAction(injectPipelineServiceMonitorRBAC).
+		WithAction(customizeModuleOperatorResources).
 		WithAction(recordIntendedInventory).
 		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
