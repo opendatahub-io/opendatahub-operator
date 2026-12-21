@@ -375,17 +375,19 @@ func backendServicePortsChanged() predicate.Predicate {
 	}
 
 	// buildBackendTLSPolicies pins sectionName to the name of each TCP port,
-	// keyed by port number; that map is exactly what must be compared.
-	servicePorts := func(obj client.Object) ([]string, bool) {
+	// keyed by port number — but switches to a whole-Service policy when the
+	// Service has at most one port of ANY protocol. Both facts must be
+	// compared: the TCP map, and the all-protocol one-port boundary.
+	servicePorts := func(obj client.Object) ([]string, int, bool) {
 		svc, ok := obj.(*corev1.Service)
 		if !ok {
 			unstr, isUnstructured := obj.(*unstructured.Unstructured)
 			if !isUnstructured {
-				return nil, false
+				return nil, 0, false
 			}
 			svc = &corev1.Service{}
 			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(unstr.Object, svc); err != nil {
-				return nil, false
+				return nil, 0, false
 			}
 		}
 
@@ -395,12 +397,12 @@ func backendServicePortsChanged() predicate.Predicate {
 				ports = append(ports, fmt.Sprintf("%d:%s", port.Port, port.Name))
 			}
 		}
-		return ports, true
+		return ports, len(svc.Spec.Ports), true
 	}
 
 	portsEqual := func(oldObj, newObj client.Object) bool {
-		oldPorts, oldOK := servicePorts(oldObj)
-		newPorts, newOK := servicePorts(newObj)
+		oldPorts, oldTotal, oldOK := servicePorts(oldObj)
+		newPorts, newTotal, newOK := servicePorts(newObj)
 		if !oldOK || !newOK {
 			// Unreadable forms fail open: an extra reconcile is harmless, a
 			// missed port rename leaves a stale sectionName.
@@ -409,7 +411,8 @@ func backendServicePortsChanged() predicate.Predicate {
 		slices.Sort(oldPorts)
 		slices.Sort(newPorts)
 
-		return slices.Equal(oldPorts, newPorts)
+		return slices.Equal(oldPorts, newPorts) &&
+			(oldTotal <= 1) == (newTotal <= 1)
 	}
 
 	return predicate.Funcs{

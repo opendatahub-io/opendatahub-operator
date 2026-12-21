@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/util/retry"
@@ -326,7 +328,7 @@ func (tc *GatewayTestCtx) backendTLSForeignService(t *testing.T, name, namespace
 			},
 		},
 	}
-	tc.g.Expect(client.IgnoreAlreadyExists(tc.Client().Create(tc.Context(), service))).To(Succeed())
+	tc.g.Expect(tc.Client().Create(tc.Context(), service)).To(Succeed())
 
 	return service
 }
@@ -364,7 +366,7 @@ func (tc *GatewayTestCtx) backendTLSOwnedRoute(t *testing.T, name, namespace, ga
 			}},
 		},
 	}
-	tc.g.Expect(client.IgnoreAlreadyExists(tc.Client().Create(tc.Context(), route))).To(Succeed())
+	tc.g.Expect(tc.Client().Create(tc.Context(), route)).To(Succeed())
 
 	return route
 }
@@ -423,8 +425,11 @@ func (tc *GatewayTestCtx) ValidateAdditionalIngressBackendTLSPolicyRefresh(t *te
 		},
 	})).To(Succeed())
 
+	// One slice for both calls: injectFixtureOIDCIdentities mutates its
+	// elements in place, and the GatewayConfig must apply that mutation.
+	ingresses := serviceApi.AdditionalIngresses{ingress}
 	if original.Spec.OIDC != nil {
-		tc.injectFixtureOIDCIdentities(t, serviceApi.AdditionalIngresses{ingress}, &oidcSecretNames)
+		tc.injectFixtureOIDCIdentities(t, ingresses, &oidcSecretNames)
 	}
 
 	tc.g.Eventually(func() error {
@@ -433,40 +438,48 @@ func (tc *GatewayTestCtx) ValidateAdditionalIngressBackendTLSPolicyRefresh(t *te
 			if err := tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, current); err != nil {
 				return err
 			}
-			current.Spec.AdditionalIngresses = serviceApi.AdditionalIngresses{ingress}
+			current.Spec.AdditionalIngresses = ingresses
 			return tc.Client().Update(ctx, current)
 		})
 	}).Should(Succeed())
 
 	tc.validateAdditionalGatewayAndRoute(t, ingress)
 
-	backend := tc.backendTLSForeignService(t, backendTLSIngressBackendName, appsNamespace)
+	backendName := fmt.Sprintf("%s-%x", backendTLSIngressBackendName, time.Now().UnixNano())
+	backend := tc.backendTLSForeignService(t, backendName, appsNamespace)
+	backendUID := backend.UID
 	t.Cleanup(func() {
-		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, backend))).To(Succeed())
+		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, backend,
+			client.Preconditions{UID: &backendUID}))).To(Succeed())
 	})
 
-	route := tc.backendTLSOwnedRoute(t, backendTLSIngressBackendName, appsNamespace, ingress.Name, backendTLSIngressBackendName, backendTLSPort)
+	route := tc.backendTLSOwnedRoute(t, backendName, appsNamespace, ingress.Name, backendName, backendTLSPort)
+	routeUID := route.UID
 	t.Cleanup(func() {
-		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, route))).To(Succeed())
+		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, route,
+			client.Preconditions{UID: &routeUID}))).To(Succeed())
 	})
 
 	policy := &gwapiv1.BackendTLSPolicy{}
 	tc.g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
-			Name:      backendTLSIngressBackendName + ".https",
+			Name:      backendName + ".https",
 			Namespace: appsNamespace,
 		}, policy)).To(Succeed())
 		assertGatewayConfigOwnership(g, policy)
-		assertBackendTLSPolicyShape(g, policy, backendTLSIngressBackendName, appsNamespace, "https")
+		assertBackendTLSPolicyShape(g, policy, backendName, appsNamespace, "https")
 	}).Should(Succeed(), "a route on an additional ingress gateway must render its backend policy")
 
 	// Backend-set change on the shard: removing the route must collect the policy.
 	tc.g.Expect(tc.Client().Delete(ctx, route)).To(Succeed())
 	tc.g.Eventually(func() error {
 		err := tc.Client().Get(ctx, types.NamespacedName{
-			Name:      backendTLSIngressBackendName + ".https",
+			Name:      backendName + ".https",
 			Namespace: appsNamespace,
 		}, &gwapiv1.BackendTLSPolicy{})
+		if err == nil {
+			return fmt.Errorf("BackendTLSPolicy %s/%s still exists", appsNamespace, backendName+".https")
+		}
 		return client.IgnoreNotFound(err)
 	}).Should(Succeed(), "removing the route must collect its BackendTLSPolicy")
 }
@@ -482,34 +495,36 @@ func (tc *GatewayTestCtx) ValidateBackendTLSPortRename(t *testing.T) {
 	ctx := tc.Context()
 	appsNamespace := tc.AppsNamespace
 
-	backend := tc.backendTLSForeignService(t, backendTLSRenameBackendName, appsNamespace)
+	backendName := fmt.Sprintf("%s-%x", backendTLSRenameBackendName, time.Now().UnixNano())
+	backend := tc.backendTLSForeignService(t, backendName, appsNamespace)
+	backendUID := backend.UID
 	t.Cleanup(func() {
-		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, backend))).To(Succeed())
+		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, backend,
+			client.Preconditions{UID: &backendUID}))).To(Succeed())
 	})
 
-	route := tc.backendTLSOwnedRoute(t, backendTLSRenameBackendName, appsNamespace, tc.gatewayName(), backendTLSRenameBackendName, backendTLSPort)
+	route := tc.backendTLSOwnedRoute(t, backendName, appsNamespace, tc.gatewayName(), backendName, backendTLSPort)
+	routeUID := route.UID
 	t.Cleanup(func() {
-		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, route))).To(Succeed())
+		tc.g.Expect(client.IgnoreNotFound(tc.Client().Delete(ctx, route,
+			client.Preconditions{UID: &routeUID}))).To(Succeed())
 	})
 
 	policy := &gwapiv1.BackendTLSPolicy{}
 	tc.g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
-			Name:      backendTLSRenameBackendName + ".https",
+			Name:      backendName + ".https",
 			Namespace: appsNamespace,
 		}, policy)).To(Succeed())
 		assertGatewayConfigOwnership(g, policy)
-		assertBackendTLSPolicyShape(g, policy, backendTLSRenameBackendName, appsNamespace, "https")
+		assertBackendTLSPolicyShape(g, policy, backendName, appsNamespace, "https")
 	}).Should(Succeed(), "the initial policy must render pinned to the https port")
 
 	// Rename the routed port: the number stays, only the pinned sectionName changes.
 	tc.g.Eventually(func() error {
 		return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 			current := &corev1.Service{}
-			if err := tc.Client().Get(ctx, types.NamespacedName{
-				Name:      backendTLSRenameBackendName,
-				Namespace: appsNamespace,
-			}, current); err != nil {
+			if err := tc.Client().Get(ctx, client.ObjectKeyFromObject(backend), current); err != nil {
 				return err
 			}
 			for i, port := range current.Spec.Ports {
@@ -523,18 +538,21 @@ func (tc *GatewayTestCtx) ValidateBackendTLSPortRename(t *testing.T) {
 
 	tc.g.Eventually(func(g Gomega) {
 		g.Expect(tc.Client().Get(ctx, types.NamespacedName{
-			Name:      backendTLSRenameBackendName + "." + backendTLSRenamedPort,
+			Name:      backendName + "." + backendTLSRenamedPort,
 			Namespace: appsNamespace,
 		}, policy)).To(Succeed())
 		assertGatewayConfigOwnership(g, policy)
-		assertBackendTLSPolicyShape(g, policy, backendTLSRenameBackendName, appsNamespace, backendTLSRenamedPort)
+		assertBackendTLSPolicyShape(g, policy, backendName, appsNamespace, backendTLSRenamedPort)
 	}).Should(Succeed(), "the policy must be rebuilt for the renamed port")
 
 	tc.g.Eventually(func() error {
 		err := tc.Client().Get(ctx, types.NamespacedName{
-			Name:      backendTLSRenameBackendName + ".https",
+			Name:      backendName + ".https",
 			Namespace: appsNamespace,
 		}, &gwapiv1.BackendTLSPolicy{})
+		if err == nil {
+			return fmt.Errorf("stale BackendTLSPolicy %s/%s still exists", appsNamespace, backendName+".https")
+		}
 		return client.IgnoreNotFound(err)
 	}).Should(Succeed(), "the stale pre-rename policy must be collected")
 }
@@ -552,13 +570,41 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 	ctx := tc.Context()
 	gatewayNamespace := tc.gatewayNamespace()
 
-	// Resolve the platform issuer CA Secret exactly as the operator does.
+	// Mirror the operator's resolution (resolveIssuerRef + the kind switch in
+	// the backend TLS render path): the GatewayConfig's issuerRef overrides
+	// the bootstrap defaults, and the CA Secret's namespace follows the kind.
+	issuerName := certmanager.DefaultBootstrapConfig().CAIssuerName
+	issuerKind := certmanager.DefaultBootstrapConfig().IssuerRefKind
+	var issuerGVK schema.GroupVersionKind
+	gatewayConfig := &serviceApi.GatewayConfig{}
+	tc.g.Expect(tc.Client().Get(ctx, types.NamespacedName{Name: gatewayConfigName}, gatewayConfig)).To(Succeed())
+	if gatewayConfig.Spec.Certificate != nil && gatewayConfig.Spec.Certificate.IssuerRef != nil {
+		if ref := gatewayConfig.Spec.Certificate.IssuerRef; ref.Name != "" {
+			issuerName = ref.Name
+		}
+		if ref := gatewayConfig.Spec.Certificate.IssuerRef; ref.Kind != "" {
+			issuerKind = ref.Kind
+		}
+	}
+	switch issuerKind {
+	case gvk.CertManagerClusterIssuer.Kind:
+		issuerGVK = gvk.CertManagerClusterIssuer
+	case gvk.CertManagerIssuer.Kind:
+		issuerGVK = gvk.CertManagerIssuer
+	default:
+		t.Skipf("unsupported platform issuer kind %q; nothing to rotate", issuerKind)
+	}
+
 	issuer := &unstructured.Unstructured{}
-	issuer.SetGroupVersionKind(gvk.CertManagerClusterIssuer)
-	issuer.SetName(certmanager.DefaultBootstrapConfig().CAIssuerName)
-	err := tc.Client().Get(ctx, types.NamespacedName{Name: issuer.GetName()}, issuer)
+	issuer.SetGroupVersionKind(issuerGVK)
+	issuer.SetName(issuerName)
+	issuerKey := types.NamespacedName{Name: issuer.GetName()}
+	if issuerGVK == gvk.CertManagerIssuer {
+		issuerKey.Namespace = gatewayNamespace
+	}
+	err := tc.Client().Get(ctx, issuerKey, issuer)
 	if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-		t.Skipf("platform issuer %s not found; trust bundle is service-CA-only on this cluster", issuer.GetName())
+		t.Skipf("platform issuer %s (%s) not found; trust bundle is service-CA-only on this cluster", issuerName, issuerKind)
 	}
 	tc.g.Expect(err).NotTo(HaveOccurred())
 
@@ -568,8 +614,12 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 		t.Skip("platform issuer carries no CA secret reference; nothing to rotate")
 	}
 
+	secretNamespace := certmanager.DefaultBootstrapConfig().CertManagerNamespace
+	if issuerGVK == gvk.CertManagerIssuer {
+		secretNamespace = gatewayNamespace
+	}
 	caSecret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: secretName, Namespace: certmanager.DefaultBootstrapConfig().CertManagerNamespace}
+	secretKey := types.NamespacedName{Name: secretName, Namespace: secretNamespace}
 	err = tc.Client().Get(ctx, secretKey, caSecret)
 	if k8serr.IsNotFound(err) {
 		t.Skipf("platform issuer CA Secret %s not found; nothing to rotate", secretKey)
@@ -584,12 +634,13 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 	if len(originalCA) == 0 {
 		t.Skipf("platform issuer CA Secret %s carries no CA data; nothing to rotate", secretKey)
 	}
+	caSecretUID := caSecret.UID
+	rotatedCA := append(append([]byte(nil), originalCA...), []byte(backendTLSRotationCA)...)
 
-	// Registered before mutation: an aborted assertion path still restores
-	// the cluster's real CA. cert-manager owns this Secret and may renew it
-	// concurrently on long-lived clusters; the window here is minutes against
-	// a renewal cycle measured in years, and the appended block is additive,
-	// so a mid-test renewal degrades only this assertion, not the data plane.
+	// Registered before mutation: an aborted assertion path still removes the
+	// test CA. cert-manager owns this Secret and may renew it concurrently;
+	// the restore removes only the exact value this test wrote, so a genuine
+	// renewal wins and is never reverted.
 	t.Cleanup(func() {
 		tc.g.Eventually(func() error {
 			return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
@@ -597,10 +648,13 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 				if err := tc.Client().Get(ctx, secretKey, current); err != nil {
 					return err
 				}
+				if !bytes.Equal(current.Data[caKey], rotatedCA) {
+					return nil
+				}
 				current.Data[caKey] = originalCA
 				return tc.Client().Update(ctx, current)
 			})
-		}).Should(Succeed(), "must restore the platform issuer CA Secret after rotation")
+		}).Should(Succeed(), "must remove the rotated test CA from the platform issuer CA Secret")
 	})
 
 	// Snapshot the pre-rotation bundle so the assertion can prove a change.
@@ -622,7 +676,13 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 			if err := tc.Client().Get(ctx, secretKey, current); err != nil {
 				return err
 			}
-			current.Data[caKey] = append(append([]byte(nil), originalCA...), []byte(backendTLSRotationCA)...)
+			if current.UID != caSecretUID {
+				return fmt.Errorf("platform issuer CA Secret %s was replaced (UID %s != %s); refusing to mutate a Secret this test did not snapshot", secretKey, current.UID, caSecretUID)
+			}
+			if !bytes.Equal(current.Data[caKey], originalCA) {
+				return fmt.Errorf("platform issuer CA Secret %s changed since the snapshot (a concurrent renewal); refusing to overwrite it", secretKey)
+			}
+			current.Data[caKey] = rotatedCA
 			return tc.Client().Update(ctx, current)
 		})
 	}).Should(Succeed())

@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -456,7 +457,8 @@ func TestIsPlatformIssuerCASecret(t *testing.T) {
 }
 
 func TestBackendServicePortsChanged(t *testing.T) {
-	t.Parallel()
+	// No t.Parallel: setClusterType flips process-global cluster info, which
+	// parallel top-level tests would observe mid-flip.
 	setClusterType(t, cluster.ClusterTypeOpenShift)
 
 	gatewayNS := GetGatewayNamespace()
@@ -514,6 +516,51 @@ func TestBackendServicePortsChanged(t *testing.T) {
 				oldSvc := multiPortService(gatewayNS, "https")
 				newSvc := multiPortService(gatewayNS, "https")
 				newSvc.Spec.Ports[0].Protocol = corev1.ProtocolUDP
+				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
+			},
+			expected: true,
+		},
+		{
+			name: "update crossing the one-port boundary via a non-TCP port fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				oldSvc := multiPortService(appsNamespace, "https")
+				newSvc := multiPortService(appsNamespace, "https")
+				newSvc.Spec.Ports = append(newSvc.Spec.Ports, corev1.ServicePort{
+					Name:       "udp-metrics",
+					Port:       9090,
+					Protocol:   corev1.ProtocolUDP,
+					TargetPort: intstr.FromInt32(9090),
+				})
+				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
+			},
+			expected: true,
+		},
+		{
+			name: "update adding a non-TCP port to a multi-port Service does not fire",
+			eventFunc: func(p predicate.Predicate) bool {
+				oldSvc := multiPortService(appsNamespace, "https", "metrics")
+				newSvc := multiPortService(appsNamespace, "https", "metrics")
+				newSvc.Spec.Ports = append(newSvc.Spec.Ports, corev1.ServicePort{
+					Name:       "udp-metrics",
+					Port:       9090,
+					Protocol:   corev1.ProtocolUDP,
+					TargetPort: intstr.FromInt32(9090),
+				})
+				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
+			},
+			expected: false,
+		},
+		{
+			name: "update crossing the one-port boundary downward via a non-TCP port fires",
+			eventFunc: func(p predicate.Predicate) bool {
+				oldSvc := multiPortService(appsNamespace, "https")
+				oldSvc.Spec.Ports = append(oldSvc.Spec.Ports, corev1.ServicePort{
+					Name:       "udp-metrics",
+					Port:       9090,
+					Protocol:   corev1.ProtocolUDP,
+					TargetPort: intstr.FromInt32(9090),
+				})
+				newSvc := multiPortService(appsNamespace, "https")
 				return p.Update(event.UpdateEvent{ObjectOld: oldSvc, ObjectNew: newSvc})
 			},
 			expected: true,
@@ -582,9 +629,10 @@ func TestBackendServicePortsChanged(t *testing.T) {
 		},
 	}
 
+	// No subtest t.Parallel either: the cases read the cluster-type global
+	// flipped above, so they must not interleave with parallel top-level tests.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			g := gomega.NewWithT(t)
 
 			g.Expect(tc.eventFunc(backendServicePortsChanged())).To(gomega.Equal(tc.expected))

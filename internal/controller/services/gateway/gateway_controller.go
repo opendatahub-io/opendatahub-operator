@@ -116,7 +116,9 @@ func httpRouteReferencesConfiguredGateway(ctx context.Context, cli client.Client
 			if ref.Group != nil && string(*ref.Group) != gvk.KubernetesGateway.Group {
 				continue
 			}
-			refNamespace := GetGatewayNamespace()
+			// An omitted namespace resolves to the route's own, matching the
+			// render path and the Gateway API spec.
+			refNamespace := httpRoute.Namespace
 			if ref.Namespace != nil {
 				refNamespace = string(*ref.Namespace)
 			}

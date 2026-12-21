@@ -204,19 +204,37 @@ func RunAdditionalIngressBackendTLSPolicyTest(t *testing.T, setup TestSetup) {
 		g.Expect(cli.Status().Update(ctx, proxy)).To(Succeed())
 	}, TestTimeout, TestInterval).Should(Succeed())
 
-	// Only the route-create watch may respond from here on.
-	waitForGatewayConfigQuiescence(g, ctx, cli, quiescenceWindow, 2*TestTimeout)
-
+	// The backend Service is created before the gate: its own create-event
+	// reconcile settles inside the window, so the later route create is
+	// attributable to the HTTPRoute watch alone.
 	backend := backendTLSService(gatewayNamespace, "alpha-backend",
 		corev1.ServicePort{Name: "https", Port: 8443, Protocol: corev1.ProtocolTCP},
 		corev1.ServicePort{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolTCP},
 	)
 	g.Expect(cli.Create(ctx, backend)).To(Succeed())
 
+	// Only the route-create watch may respond from here on.
+	waitForGatewayConfigQuiescence(g, ctx, cli, quiescenceWindow, 2*TestTimeout)
+
 	route := backendTLSRoute(gatewayNamespace, "alpha-extra-route", alpha.Name, gatewayNamespace, backend.Name, 8443)
 	g.Expect(cli.Create(ctx, route)).To(Succeed())
 
+	// The shared OAuth envtest environment outlives this test; its fixtures
+	// must not. A defer, not t.Cleanup, so the bundle re-render the deletions
+	// trigger happens while the GatewayConfig still exists to observe it.
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, route))).To(Succeed())
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
+	}()
+
 	assertBackendTLSPolicy(t, setup.TC, gatewayNamespace, backend.Name+".https", backend.Name, "https")
+
+	// The removal must be attributable to the detach event, not to the
+	// initial render's trailing status writes. The 35s window, not the
+	// cascade one: this is the additional-ingress path, where a degraded
+	// readiness sub-check arms 30s requeue timers.
+	waitForGatewayConfigQuiescence(g, ctx, cli, quiescenceWindow, 2*TestTimeout)
 
 	// Detach: point the route at a gateway the operator does not configure.
 	g.Eventually(func(g Gomega) {
@@ -244,10 +262,6 @@ func RunBackendTLSPortRenameTest(t *testing.T, setup TestSetup) {
 	ctx, cli := setup.TC.Ctx, setup.TC.K8sClient
 	appsNamespace := cluster.GetApplicationNamespace()
 
-	// The rename step must be attributable to the Service watch, not to the
-	// setup reconcile's trailing status writes.
-	waitForGatewayConfigQuiescence(g, ctx, cli, cascadeSettleWindow, TestTimeout)
-
 	backend := backendTLSService(appsNamespace, "rename-backend",
 		corev1.ServicePort{Name: "https", Port: 8443, Protocol: corev1.ProtocolTCP},
 		corev1.ServicePort{Name: "metrics", Port: 9090, Protocol: corev1.ProtocolTCP},
@@ -257,7 +271,25 @@ func RunBackendTLSPortRenameTest(t *testing.T, setup TestSetup) {
 	route := backendTLSRoute(appsNamespace, "rename-route", gateway.GetDefaultGatewayName(), appsNamespace, backend.Name, 8443)
 	g.Expect(cli.Create(ctx, route)).To(Succeed())
 
+	// The shared OAuth envtest environment outlives this test; its fixtures
+	// must not. The route deletion triggers the policy collection, so the
+	// wait keeps the environment clean for whatever test runs next.
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, route))).To(Succeed())
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, backend))).To(Succeed())
+		waitForGatewayResourcesRemoved(t, setup.TC, &gwapiv1.BackendTLSPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: backend.Name + ".websecure", Namespace: appsNamespace},
+		})
+	}()
+
+	// The initial render is expected on the pre-change code too (the route
+	// rides the default gateway); only the rename needs the Service watch.
 	assertBackendTLSPolicy(t, setup.TC, appsNamespace, backend.Name+".https", backend.Name, "https")
+
+	// The rename must be attributable to the Service watch, not to the
+	// initial render's trailing status writes.
+	waitForGatewayConfigQuiescence(g, ctx, cli, cascadeSettleWindow, TestTimeout)
 
 	// Rename the routed port; the number stays, only the pinned sectionName changes.
 	g.Eventually(func(g Gomega) {
@@ -302,9 +334,13 @@ ISSUERTWO
 `
 	)
 
-	g.Expect(cli.Create(ctx, &corev1.Namespace{
+	// envtest runs no namespace lifecycle controller: a deleted namespace
+	// stays Terminating forever, so reuse it instead of deleting it. Only
+	// its contents are state that can pollute later tests.
+	err := cli.Create(ctx, &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{Name: certManagerNamespace},
-	})).To(Succeed())
+	})
+	g.Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
 
 	bootstrapConfig := certmanager.DefaultBootstrapConfig()
 	issuer := &unstructured.Unstructured{}
@@ -329,6 +365,21 @@ ISSUERTWO
 		}
 		return bundle.Data[gateway.BackendTLSCABundleConfigMapKey], nil
 	}
+
+	// The shared OAuth envtest environment outlives this test; its stateful
+	// fixtures must not persist, and the bundle must drop the issuer CA so
+	// later tests see the service-CA-only state they were written against.
+	// The namespace itself stays: deleting it would strand it Terminating.
+	defer func() {
+		g := NewWithT(t)
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, caSecret))).To(Succeed())
+		g.Expect(client.IgnoreNotFound(cli.Delete(ctx, issuer))).To(Succeed())
+		g.Eventually(func(g Gomega) {
+			data, err := bundleData()
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(data).NotTo(ContainSubstring("ISSUER"))
+		}, TestTimeout, TestInterval).Should(Succeed())
+	}()
 
 	// The Secret create must reach the reconciler and add the issuer CA.
 	g.Eventually(func(g Gomega) {

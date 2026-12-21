@@ -239,12 +239,22 @@ func TestHTTPRouteReferencesConfiguredGateway(t *testing.T) {
 			expected: false,
 		},
 		{
-			name:          "unset parentRef namespace is treated as the gateway namespace",
+			name:          "unset parentRef namespace resolves to the route's namespace (gateway ns: matches)",
 			gatewayConfig: gatewayConfigWithAdditional,
 			eventFunc: func(p predicate.Predicate) bool {
 				return p.Create(event.CreateEvent{Object: route("implicit-ns-route", "alpha-ingress", nil)})
 			},
 			expected: true,
+		},
+		{
+			name:          "unset parentRef namespace resolves to the route's namespace (apps ns: does not match)",
+			gatewayConfig: gatewayConfigWithAdditional,
+			eventFunc: func(p predicate.Predicate) bool {
+				rt := route("implicit-ns-route", "alpha-ingress", nil)
+				rt.Namespace = "opendatahub"
+				return p.Create(event.CreateEvent{Object: rt})
+			},
+			expected: false,
 		},
 		{
 			name:          "detaching a route from an additional ingress still matches on update",
