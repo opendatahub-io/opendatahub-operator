@@ -18,6 +18,7 @@ import (
 
 	semver "github.com/blang/semver/v4"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/workqueue"
@@ -29,9 +30,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/deploy"
 	helmrender "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/render/helm"
@@ -76,6 +79,8 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(checkModuleUpgradeGates).
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
+		WithAction(injectOperatorMetricsRBAC).
+		WithAction(injectPipelineServiceMonitorRBAC).
 		WithAction(recordIntendedInventory).
 		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
@@ -89,8 +94,27 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		)).
 		WithAction(updatePlatformModuleStatus)
 
-	// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
+	// AI Pipelines can be deployed before the optional monitoring namespace.
 	b = b.
+		Watches(&corev1.Namespace{},
+			reconciler.WithEventMapper(func(ctx context.Context, obj client.Object) []reconcile.Request {
+				namespace, err := cluster.MonitoringNamespace(ctx, mgr.GetClient())
+				if err != nil {
+					logf.FromContext(ctx).Error(err, "resolving monitoring namespace for AI Pipelines")
+					return nil
+				}
+				if obj.GetName() != namespace {
+					return nil
+				}
+				return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: componentApi.AIPipelinesComponentName}}}
+			}),
+			reconciler.WithPredicates(predicate.Funcs{
+				UpdateFunc:  func(event.UpdateEvent) bool { return false },
+				DeleteFunc:  func(event.DeleteEvent) bool { return false },
+				GenericFunc: func(event.GenericEvent) bool { return false },
+			}),
+		).
+		// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
 		Watches(&admissionregistrationv1.ValidatingWebhookConfiguration{},
 			reconciler.WithEventMapper(monitoringModuleRequests),
 			reconciler.WithPredicates(otelCollectorWebhookPredicate()),
