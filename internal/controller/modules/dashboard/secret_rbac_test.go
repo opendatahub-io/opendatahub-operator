@@ -10,9 +10,12 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -146,6 +149,8 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 		{"stale Dashboard CR stops rollout", "stale CR", `spec.notebooksNamespace to change from "old-notebooks" to "private-notebooks"`, 1},
 		{"converged Dashboard CR", "converged CR", "", 1},
 		{"XKS ignores the externally managed Dashboard CR", "xks with CR", "", 1},
+		{"Dashboard CRD not installed yet", "no CRD", "", 1},
+		{"Dashboard CR read forbidden", "forbidden CR", "reading Dashboard CR", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -180,8 +185,28 @@ func TestDashboardSecretGrantStage(t *testing.T) {
 				operatorValues["notebooksNamespace"] = "new-target"
 			}
 			rendered := secretGrantChart(t, apps, renderTarget, tt.behavior)
+			var reader client.Reader = cli
+			switch tt.behavior {
+			case "no CRD", "forbidden CR":
+				// The chart installs the Dashboard CRD, so on a first install
+				// staging runs before the kind exists.
+				readErr := error(&meta.NoKindMatchError{GroupKind: h.GetGVK().GroupKind()})
+				if tt.behavior == "forbidden CR" {
+					readErr = k8serr.NewForbidden(schema.GroupResource{Group: h.GetGVK().Group, Resource: "dashboards"}, h.Config.CRName, errors.New("denied"))
+				}
+				watcher, ok := cli.(client.WithWatch)
+				g.Expect(ok).To(BeTrue())
+				reader = interceptor.NewClient(watcher, interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if obj.GetObjectKind().GroupVersionKind() == h.GetGVK() {
+							return readErr
+						}
+						return c.Get(ctx, key, obj, opts...)
+					},
+				})
+			}
 			calls := 0
-			err := h.StageOperatorResources(ctx, cli, operatorValues, rendered,
+			err := h.StageOperatorResources(ctx, reader, operatorValues, rendered,
 				func(grants []unstructured.Unstructured) error {
 					calls++
 					g.Expect(grants).To(HaveLen(wantGrantCount))

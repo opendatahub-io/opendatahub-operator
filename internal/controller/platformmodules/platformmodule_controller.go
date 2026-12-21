@@ -67,7 +67,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 				resourcepredicates.CreatedOrUpdatedOrDeletedLabeled(gates.UpgradeGateLabel, "true"),
 			)),
 		).
-		WithFinalizer(handlePlatformModuleDeletion).
+		WithFinalizer(handlePlatformModuleDeletion(mgr.GetAPIReader())).
 		WithAction(checkPlatformModuleRunlevelGate).
 		WithAction(provisionModuleOperator).
 		WithAction(helmrender.NewAction()).
@@ -88,7 +88,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 			deploy.WithContinueOnError(),
 			deploy.WithApplyCustomizer(gvk.Deployment, newModuleDeploymentCustomizer(modules.DefaultRegistry())),
 		)).
-		WithAction(updatePlatformModuleStatus)
+		WithAction(updatePlatformModuleStatus(mgr.GetAPIReader()))
 
 	// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
 	b = b.

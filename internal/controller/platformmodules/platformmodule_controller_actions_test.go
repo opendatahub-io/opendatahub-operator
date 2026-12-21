@@ -137,7 +137,7 @@ func TestUpdatePlatformModuleStatusSkipsDeferredDeployment(t *testing.T) {
 	rr := completionRequest(pm, cli, desired)
 	rr.SkipDeploy = true
 	before := pm.DeepCopy()
-	g.Expect(updatePlatformModuleStatus(t.Context(), rr)).To(Succeed())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), rr)).To(Succeed())
 	g.Expect(pm.Status.Release).To(Equal(before.Status.Release))
 	g.Expect(pm.Status.Resources).To(Equal(before.Status.Resources))
 	moduleCRReady := conditions.FindStatusCondition(pm, status.ConditionTypeModuleCRReady)
@@ -165,7 +165,7 @@ func TestHandlePlatformModuleDeletionModuleCRState(t *testing.T) {
 			})
 			cli, err := fakeclient.New()
 			g.Expect(err).NotTo(HaveOccurred())
-			err = handlePlatformModuleDeletion(t.Context(), &odhtype.ReconciliationRequest{
+			err = handlePlatformModuleDeletion(nil)(t.Context(), &odhtype.ReconciliationRequest{
 				Client: cli, Instance: &configApi.PlatformModule{ObjectMeta: metav1.ObjectMeta{Name: "testmod"}},
 			})
 			if tc.state == modules.CRStateAbsent {
@@ -224,7 +224,7 @@ func TestHandlePlatformModuleDeletion_TwoPhaseCleanup(t *testing.T) {
 
 	// Phase 1: the module CR is still deleting, so the tracker finalizer must
 	// keep all operator resources available for the module operator.
-	err = handlePlatformModuleDeletion(context.Background(), rr)
+	err = handlePlatformModuleDeletion(nil)(context.Background(), rr)
 	g.Expect(err).To(HaveOccurred())
 	for _, ref := range trackedRefs {
 		obj := &unstructured.Unstructured{}
@@ -236,10 +236,10 @@ func TestHandlePlatformModuleDeletion_TwoPhaseCleanup(t *testing.T) {
 	// Phase 2: once the module CR is gone, the tracker finalizer deletes the
 	// resources recorded in PlatformModule.Status.Resources.
 	handler.crState = modules.CRStateAbsent
-	err = handlePlatformModuleDeletion(context.Background(), rr)
+	err = handlePlatformModuleDeletion(nil)(context.Background(), rr)
 	var pending odherrors.RequeueAfterError
 	g.Expect(errors.As(err, &pending)).To(BeTrue())
-	g.Expect(handlePlatformModuleDeletion(context.Background(), rr)).To(Succeed())
+	g.Expect(handlePlatformModuleDeletion(nil)(context.Background(), rr)).To(Succeed())
 	for _, ref := range trackedRefs {
 		obj := &unstructured.Unstructured{}
 		obj.SetGroupVersionKind(ref.GroupVersionKind())
@@ -256,7 +256,7 @@ func TestTrackerDeletionPersistsWaitingStatus(t *testing.T) {
 	pm.SetConditions([]common.Condition{{Type: status.ConditionTypeReady, Status: metav1.ConditionTrue}})
 	cli, err := fakeclient.New(fakeclient.WithObjects(pm), fakeclient.WithStatusSubresources(pm))
 	g.Expect(err).NotTo(HaveOccurred())
-	err = handlePlatformModuleDeletion(t.Context(), &odhtype.ReconciliationRequest{Client: cli, Instance: pm})
+	err = handlePlatformModuleDeletion(nil)(t.Context(), &odhtype.ReconciliationRequest{Client: cli, Instance: pm})
 	g.Expect(err).To(HaveOccurred(), "operator cleanup must wait for module CR deletion")
 	current := &configApi.PlatformModule{}
 	g.Expect(cli.Get(t.Context(), client.ObjectKeyFromObject(pm), current)).To(Succeed())
@@ -283,7 +283,7 @@ func TestHandlePlatformModuleDeletion_MissingHandlerRetainsFinalizer(t *testing.
 	cli, err := fakeclient.New(fakeclient.WithObjects(pm, resource), fakeclient.WithStatusSubresources(pm))
 	g.Expect(err).NotTo(HaveOccurred())
 	before := pm.DeepCopy()
-	err = handlePlatformModuleDeletion(t.Context(), &odhtype.ReconciliationRequest{
+	err = handlePlatformModuleDeletion(nil)(t.Context(), &odhtype.ReconciliationRequest{
 		Client:   cli,
 		Instance: pm,
 	})
@@ -351,9 +351,9 @@ func TestCleanupStalePlatformModuleResourcesSafeInventoryDiff(t *testing.T) {
 
 	rr := &odhtype.ReconciliationRequest{Client: cli, Instance: pm, Resources: []unstructured.Unstructured{*desiredUnstructured}}
 	var pending odherrors.RequeueAfterError
-	err = cleanupStalePlatformModuleResources(context.Background(), rr.Client, pm, resourceRefs(rr.Resources))
+	err = cleanupStalePlatformModuleResources(context.Background(), rr.Client, nil, pm, resourceRefs(rr.Resources))
 	g.Expect(errors.As(err, &pending)).To(BeTrue())
-	g.Expect(cleanupStalePlatformModuleResources(context.Background(), rr.Client, pm, resourceRefs(rr.Resources))).To(Succeed())
+	g.Expect(cleanupStalePlatformModuleResources(context.Background(), rr.Client, nil, pm, resourceRefs(rr.Resources))).To(Succeed())
 	// Snapshot before the verification loop performs its own reads.
 	desiredGetsDuringCleanup := len(desiredGets)
 
@@ -394,10 +394,10 @@ func TestDeletePlatformModuleResourcesUsesReverseOrder(t *testing.T) {
 		{Version: "v1", Kind: gvk.ConfigMap.Kind, Namespace: "test", Name: "second"},
 	}
 	var pending odherrors.RequeueAfterError
-	err = deletePlatformModuleResources(context.Background(), cli, pm, refs)
+	err = deletePlatformModuleResources(context.Background(), cli, nil, pm, refs)
 	g.Expect(errors.As(err, &pending)).To(BeTrue())
 	g.Expect(err).To(MatchError(ContainSubstring("ConfigMap test/second; ConfigMap test/first")))
-	g.Expect(deletePlatformModuleResources(context.Background(), cli, pm, refs)).To(Succeed())
+	g.Expect(deletePlatformModuleResources(context.Background(), cli, nil, pm, refs)).To(Succeed())
 	g.Expect(deleted).To(Equal([]string{"second", "first"}))
 }
 
@@ -494,14 +494,14 @@ func TestDeletePlatformModuleResourcesSharedClusterObjects(t *testing.T) {
 			}))
 			g.Expect(err).NotTo(HaveOccurred())
 			pm := &configApi.PlatformModule{ObjectMeta: metav1.ObjectMeta{Name: "testmod", UID: trackerUID}}
-			err = deletePlatformModuleResources(t.Context(), cli, pm, refs)
+			err = deletePlatformModuleResources(t.Context(), cli, nil, pm, refs)
 			switch {
 			case tc.lookupError:
 				g.Expect(err).To(HaveOccurred())
 			case tc.wantDeleted:
 				var pending odherrors.RequeueAfterError
 				g.Expect(errors.As(err, &pending)).To(BeTrue())
-				g.Expect(deletePlatformModuleResources(t.Context(), cli, pm, refs)).To(Succeed())
+				g.Expect(deletePlatformModuleResources(t.Context(), cli, nil, pm, refs)).To(Succeed())
 			default:
 				g.Expect(err).NotTo(HaveOccurred())
 			}
@@ -526,7 +526,7 @@ func TestCleanupProtectedResourcesDetachesTrackerOwner(t *testing.T) {
 	lease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "operator-lock", Namespace: "apps", OwnerReferences: []metav1.OwnerReference{platformModuleOwner(pm.UID)}}}
 	cli, err := fakeclient.New(fakeclient.WithObjects(lease))
 	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{{
+	g.Expect(deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{{
 		Group: "coordination.k8s.io", Version: "v1", Kind: gvk.Lease.Kind, Namespace: lease.Namespace, Name: lease.Name,
 	}})).To(Succeed())
 	current := &coordinationv1.Lease{}
@@ -550,7 +550,7 @@ func TestCleanupRetainedResourcesDetachesStaleOwnerRegardlessOfController(t *tes
 	}}
 	cli, err := fakeclient.New(fakeclient.WithObjects(deployment))
 	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{{
+	g.Expect(deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{{
 		Group: "apps", Version: "v1", Kind: "Deployment", Namespace: deployment.Namespace, Name: deployment.Name,
 	}})).To(Succeed())
 	current := &appsv1.Deployment{}
@@ -601,7 +601,7 @@ func TestDeletePlatformModuleResourcesPropagatesAlternateReadErrors(t *testing.T
 				Group: unserved.Group, Version: unserved.Version, Kind: unserved.Kind,
 				Namespace: obj.GetNamespace(), Name: obj.GetName(),
 			}
-			err = deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{ref})
+			err = deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{ref})
 			g.Expect(err).To(MatchError(ContainSubstring("before deletion")), "lookup failure must propagate, got: %v", err)
 			g.Expect(errors.Is(err, tc.err) || strings.Contains(err.Error(), tc.err.Error())).To(BeTrue(), "expected %v in: %v", tc.err, err)
 		})
@@ -633,7 +633,7 @@ func TestDeletePlatformModuleResourcesPropagatesMapperErrors(t *testing.T) {
 				}).
 				Build()
 			ref := configApi.ResourceRef{Group: unserved.Group, Version: unserved.Version, Kind: unserved.Kind, Namespace: "apps", Name: "recorded"}
-			err := deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{ref})
+			err := deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{ref})
 			if tc.wantError {
 				g.Expect(err).To(MatchError(tc.err), "mapper failure must propagate")
 			} else {
@@ -676,9 +676,9 @@ func TestDeletePlatformModuleResourcesResolvesServedVersion(t *testing.T) {
 		Namespace: obj.GetNamespace(), Name: obj.GetName(),
 	}
 	var pending odherrors.RequeueAfterError
-	err = deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{ref})
+	err = deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{ref})
 	g.Expect(errors.As(err, &pending)).To(BeTrue(), "resource must be selected for deletion, got: %v", err)
-	g.Expect(deletePlatformModuleResources(t.Context(), cli, pm, []configApi.ResourceRef{ref})).To(Succeed())
+	g.Expect(deletePlatformModuleResources(t.Context(), cli, nil, pm, []configApi.ResourceRef{ref})).To(Succeed())
 	g.Expect(cli.Get(t.Context(), client.ObjectKeyFromObject(obj), obj)).To(HaveOccurred(),
 		"a resource recorded at a no-longer-served version must still be deleted")
 }
@@ -705,7 +705,7 @@ func TestCleanupStaleResourcesPreservesConcurrentOwnershipChange(t *testing.T) {
 	}))
 	g.Expect(err).NotTo(HaveOccurred())
 	wantInventory := append([]configApi.ResourceRef(nil), pm.Status.Resources...)
-	err = cleanupStalePlatformModuleResources(t.Context(), cli, pm, nil)
+	err = cleanupStalePlatformModuleResources(t.Context(), cli, nil, pm, nil)
 	g.Expect(k8serr.IsConflict(err)).To(BeTrue(), "concurrent owner change must fail deletion: %v", err)
 	g.Expect(pm.Status.Resources).To(Equal(wantInventory))
 	current := &corev1.ConfigMap{}
@@ -847,8 +847,8 @@ func TestModuleCRReadinessRejectsDegradedOrDeletingModules(t *testing.T) {
 			cli, err := fakeclient.New(fakeclient.WithObjects(stale, pm))
 			g.Expect(err).NotTo(HaveOccurred())
 			var pending odherrors.StopError
-			g.Expect(errors.As(updatePlatformModuleStatus(t.Context(), completionRequest(pm, cli, desired)), &pending)).To(BeTrue())
-			g.Expect(updatePlatformModuleStatus(t.Context(), completionRequest(pm, cli, desired))).To(Succeed())
+			g.Expect(errors.As(updatePlatformModuleStatus(nil)(t.Context(), completionRequest(pm, cli, desired)), &pending)).To(BeTrue())
+			g.Expect(updatePlatformModuleStatus(nil)(t.Context(), completionRequest(pm, cli, desired))).To(Succeed())
 			ready := conditions.FindStatusCondition(pm, status.ConditionTypeModuleCRReady)
 			g.Expect(ready).NotTo(BeNil())
 			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
@@ -895,7 +895,7 @@ func TestCompletionChecksDeletionOnNextReconcile(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 	rr := completionRequest(pm, cli, desired)
 	before := pm.DeepCopy()
-	err = updatePlatformModuleStatus(t.Context(), rr)
+	err = updatePlatformModuleStatus(nil)(t.Context(), rr)
 	g.Expect(reads).To(Equal(1), "deletion is checked on the next reconciliation")
 	var pending odherrors.StopError
 	g.Expect(errors.As(err, &pending)).To(BeTrue())
@@ -904,7 +904,7 @@ func TestCompletionChecksDeletionOnNextReconcile(t *testing.T) {
 	g.Expect(errors.As(err, &delayed)).To(BeFalse(), "the framework must see a stop, not a continue-and-requeue marker")
 	g.Expect(pm.Status.Release).To(Equal(before.Status.Release))
 	g.Expect(pm.Status.Resources).To(Equal(before.Status.Resources))
-	g.Expect(updatePlatformModuleStatus(t.Context(), rr)).To(Succeed())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), rr)).To(Succeed())
 	g.Expect(reads).To(Equal(2))
 	g.Expect(pm.Status.Release.Version.String()).To(Equal("2.0.0"))
 	g.Expect(pm.Status.Resources).To(Equal([]configApi.ResourceRef{{Group: "apps", Version: "v1", Kind: gvk.Deployment.Kind, Namespace: "apps", Name: "operator"}}))
@@ -926,8 +926,8 @@ func TestCompletionSurvivesOperatorStatusReadError(t *testing.T) {
 	}))
 	g.Expect(err).NotTo(HaveOccurred())
 	var pending odherrors.StopError
-	g.Expect(errors.As(updatePlatformModuleStatus(t.Context(), completionRequest(pm, cli, desired)), &pending)).To(BeTrue())
-	g.Expect(updatePlatformModuleStatus(t.Context(), completionRequest(pm, cli, desired))).To(Succeed())
+	g.Expect(errors.As(updatePlatformModuleStatus(nil)(t.Context(), completionRequest(pm, cli, desired)), &pending)).To(BeTrue())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), completionRequest(pm, cli, desired))).To(Succeed())
 	g.Expect(pm.Status.Release.Version.String()).To(Equal("2.0.0"))
 	g.Expect(pm.Status.Resources).To(Equal(resourceRefs([]unstructured.Unstructured{desired})))
 	g.Expect(conditions.FindStatusCondition(pm, status.ConditionDeploymentsAvailable)).To(HaveValue(And(
@@ -944,8 +944,8 @@ func TestTrackerCleanupReturnsAPIErrorsBeforePendingAndCanRetry(t *testing.T) {
 		action      func(context.Context, *odhtype.ReconciliationRequest) error
 		wantRelease string
 	}{
-		{name: "completion", action: updatePlatformModuleStatus, wantRelease: "2.0.0"},
-		{name: "finalization", action: handlePlatformModuleDeletion, wantRelease: "1.0.0"},
+		{name: "completion", action: updatePlatformModuleStatus(nil), wantRelease: "2.0.0"},
+		{name: "finalization", action: handlePlatformModuleDeletion(nil), wantRelease: "1.0.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)
@@ -1017,8 +1017,8 @@ func TestCompletionDoesNotDependOnXKSModuleCRReadiness(t *testing.T) {
 	rr := completionRequest(pm, cli, desired)
 	rr.Release.Name = cluster.XKS
 	var pending odherrors.StopError
-	g.Expect(errors.As(updatePlatformModuleStatus(t.Context(), rr), &pending)).To(BeTrue())
-	g.Expect(updatePlatformModuleStatus(t.Context(), rr)).To(Succeed())
+	g.Expect(errors.As(updatePlatformModuleStatus(nil)(t.Context(), rr), &pending)).To(BeTrue())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), rr)).To(Succeed())
 	g.Expect(pm.Status.Release.Version.String()).To(Equal("2.0.0"))
 	g.Expect(pm.Status.Release.Name).To(Equal(cluster.XKS))
 	g.Expect(conditions.FindStatusCondition(pm, status.ConditionTypeModuleCRReady).Status).NotTo(Equal(metav1.ConditionTrue))
@@ -1031,13 +1031,13 @@ func TestCompletionPreservesCommitOnLaterRuntimeFailure(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 	rr := completionRequest(pm, cli, desired)
 	var pending odherrors.StopError
-	g.Expect(errors.As(updatePlatformModuleStatus(t.Context(), rr), &pending)).To(BeTrue())
-	g.Expect(updatePlatformModuleStatus(t.Context(), rr)).To(Succeed())
+	g.Expect(errors.As(updatePlatformModuleStatus(nil)(t.Context(), rr), &pending)).To(BeTrue())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), rr)).To(Succeed())
 	committed := pm.DeepCopy()
 	handler, ok := modules.DefaultRegistry().Lookup("testmod").(*stubModuleHandler)
 	g.Expect(ok).To(BeTrue())
 	handler.moduleStatus.Conditions[0].Status = metav1.ConditionFalse
-	g.Expect(updatePlatformModuleStatus(t.Context(), rr)).To(Succeed())
+	g.Expect(updatePlatformModuleStatus(nil)(t.Context(), rr)).To(Succeed())
 	g.Expect(pm.Status.Release).To(Equal(committed.Status.Release))
 	g.Expect(pm.Status.Resources).To(Equal(committed.Status.Resources))
 	g.Expect(conditions.FindStatusCondition(pm, status.ConditionTypeModuleCRReady).Status).To(Equal(metav1.ConditionFalse))
@@ -1088,7 +1088,7 @@ func TestPendingCleanupKeepsCheckpointedInventory(t *testing.T) {
 	g.Expect(recordIntendedInventory(t.Context(), rr)).To(Succeed())
 
 	var pending odherrors.StopError
-	g.Expect(errors.As(updatePlatformModuleStatus(t.Context(), rr), &pending)).To(BeTrue())
+	g.Expect(errors.As(updatePlatformModuleStatus(nil)(t.Context(), rr), &pending)).To(BeTrue())
 	g.Expect(pm.Status.Resources).To(ConsistOf(
 		configApi.ResourceRef{Version: "v1", Kind: gvk.ConfigMap.Kind, Namespace: "apps", Name: "stale"},
 		configApi.ResourceRef{Group: "apps", Version: "v1", Kind: gvk.Deployment.Kind, Namespace: "apps", Name: "operator"},
@@ -1130,12 +1130,59 @@ func TestCleanupCollectsCommittedAndInterruptedInventories(t *testing.T) {
 
 	desiredRefs := resourceRefs([]unstructured.Unstructured{*desired})
 	var pending odherrors.RequeueAfterError
-	err = cleanupStalePlatformModuleResources(t.Context(), cli, pm, desiredRefs)
+	err = cleanupStalePlatformModuleResources(t.Context(), cli, nil, pm, desiredRefs)
 	g.Expect(errors.As(err, &pending)).To(BeTrue(), "foreground deletion must be awaited")
-	err = cleanupStalePlatformModuleResources(t.Context(), cli, pm, desiredRefs)
+	err = cleanupStalePlatformModuleResources(t.Context(), cli, nil, pm, desiredRefs)
 	g.Expect(err).To(Succeed())
 	for _, name := range []string{"old", "leftover"} {
 		g.Expect(k8serr.IsNotFound(cli.Get(t.Context(), client.ObjectKey{Namespace: "test", Name: name}, &corev1.ConfigMap{}))).To(BeTrue(),
 			"%s must be deleted by the post-failure cleanup", name)
 	}
+}
+
+// A tracked grant can drop out of the label-selected cache while it still
+// exists (its scope label was removed). Cleanup must confirm the cache miss
+// through the API reader instead of dropping the reference with the grant live.
+func TestDeletePlatformModuleResourcesConfirmsCacheMissThroughAPIReader(t *testing.T) {
+	const trackerUID = k8stypes.UID("tracker-uid")
+	grant := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
+		Name: "dashboard-secrets", Namespace: "user-ns",
+		OwnerReferences: []metav1.OwnerReference{platformModuleOwner(trackerUID)},
+	}}
+	ref := configApi.ResourceRef{Group: rbacv1.GroupName, Version: "v1", Kind: "RoleBinding", Namespace: "user-ns", Name: "dashboard-secrets"}
+	pm := &configApi.PlatformModule{ObjectMeta: metav1.ObjectMeta{Name: "testmod", UID: trackerUID}}
+
+	newClients := func(t *testing.T) (client.Client, client.Client) {
+		t.Helper()
+		apiServer, err := fakeclient.New(fakeclient.WithObjects(grant.DeepCopy()))
+		NewWithT(t).Expect(err).ToNot(HaveOccurred())
+		watcher, ok := apiServer.(client.WithWatch)
+		NewWithT(t).Expect(ok).To(BeTrue())
+		cached := interceptor.NewClient(watcher, interceptor.Funcs{
+			Get: func(ctx context.Context, cli client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if obj.GetObjectKind().GroupVersionKind().Kind == "RoleBinding" {
+					return k8serr.NewNotFound(rbacv1.Resource("rolebindings"), key.Name)
+				}
+				return cli.Get(ctx, key, obj, opts...)
+			},
+		})
+		return cached, apiServer
+	}
+
+	t.Run("cache miss confirmed through the API reader deletes the grant", func(t *testing.T) {
+		g := NewWithT(t)
+		cached, apiServer := newClients(t)
+
+		var pending odherrors.RequeueAfterError
+		g.Expect(errors.As(deletePlatformModuleResources(t.Context(), cached, apiServer, pm, []configApi.ResourceRef{ref}), &pending)).To(BeTrue())
+		g.Expect(k8serr.IsNotFound(apiServer.Get(t.Context(), client.ObjectKeyFromObject(grant), &rbacv1.RoleBinding{}))).To(BeTrue())
+	})
+
+	t.Run("cache miss alone would drop the live grant", func(t *testing.T) {
+		g := NewWithT(t)
+		cached, apiServer := newClients(t)
+
+		g.Expect(deletePlatformModuleResources(t.Context(), cached, nil, pm, []configApi.ResourceRef{ref})).To(Succeed())
+		g.Expect(apiServer.Get(t.Context(), client.ObjectKeyFromObject(grant), &rbacv1.RoleBinding{})).To(Succeed())
+	})
 }

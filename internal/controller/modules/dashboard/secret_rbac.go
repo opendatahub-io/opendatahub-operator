@@ -12,6 +12,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -208,7 +209,7 @@ func (h *handler) StageOperatorResources(
 // ClusterRole and stale cleanup removes the previous grants, so a Dashboard
 // operator still reading the old targets would lose Secret access there. The
 // DSC controller updates the CR, and that change reconciles this module again.
-// A missing CR has no targets to serve yet. Without operator values there is
+// A missing CR (or CRD) has no targets to serve yet. Without operator values there is
 // no DSC, as on xKS, and the Dashboard CR is managed outside the platform.
 func (h *handler) verifyDashboardCRTargets(ctx context.Context, cli client.Reader, operatorValues map[string]string) error {
 	if len(operatorValues) == 0 {
@@ -217,7 +218,9 @@ func (h *handler) verifyDashboardCRTargets(ctx context.Context, cli client.Reade
 	cr := &unstructured.Unstructured{}
 	cr.SetGroupVersionKind(h.Config.GVK)
 	switch err := cli.Get(ctx, client.ObjectKey{Name: h.Config.CRName}, cr); {
-	case k8serr.IsNotFound(err):
+	case k8serr.IsNotFound(err), meta.IsNoMatchError(err):
+		// The chart installs the Dashboard CRD, so on a first install the kind
+		// does not exist yet when staging runs.
 		return nil
 	case err != nil:
 		return fmt.Errorf("reading Dashboard CR %q: %w", h.Config.CRName, err)
