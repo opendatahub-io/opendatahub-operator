@@ -1,6 +1,7 @@
 package aipipelines_test
 
 import (
+	"slices"
 	"testing"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -105,6 +106,14 @@ func TestOperatorManifestsAndEnvironment(t *testing.T) {
 	}
 	if got := h.GetExtraEnv()["DSPO_ENABLEAIPIPELINESMODULECONTROLLER"]; got != "true" {
 		t.Fatalf("expected module controller handoff flag, got %q", got)
+	}
+}
+
+func TestRelatedImagesIncludeAutoRAGInferenceImage(t *testing.T) {
+	h := aipipelines.NewHandler()
+
+	if !slices.Contains(h.GetRelatedImages(), "RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE") {
+		t.Fatal("expected RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE to be injected into the AI Pipelines module")
 	}
 }
 
