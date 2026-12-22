@@ -20,7 +20,7 @@ buildConfig:
     ref: main@83cd6f9e5bb32b7e0c16a77aafc372e6dc2d52ca
   rhoai:
     repo: red-hat-data-services/RHOAI-Build-Config
-    ref: rhoai-3.7-ea.1@bf41b11d6863ce7d92e72649e234b759a0fa3e34
+    ref: rhoai-3.7@9dc62cae148a27ec4e098ce41f5576c1a5a541fd
 components:
   kserve-module-operator:
     odh:
@@ -29,7 +29,7 @@ components:
       sourcePath: kserve-module/config
     rhoai:
       repo: red-hat-data-services/kserve
-      ref: rhoai-3.7-ea.1@765b40fffde43ae3dcb7dec26cf096e39c9510fa
+      ref: rhoai-3.7@35facc6cf3a376260fe3e8c732bd581cbffbd96a
       sourcePath: kserve-module/config
   ray:
     odh:
@@ -38,7 +38,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ray-module-operator
-      ref: rhoai-3.7-ea.1@70ccc4b04808ce1208e115c42475d48e2a54d797
+      ref: rhoai-3.7@cb2bc2fcaaf6067dcf2396c989821237e6ed66b7
       sourcePath: config
   trustyai:
     odh:
@@ -47,7 +47,7 @@ components:
       sourcePath: trustyai-operator-module/config
     rhoai:
       repo: red-hat-data-services/trustyai-service-operator
-      ref: rhoai-3.7-ea.1@f5b2bc1063d550e0aa85fe2b5f14d4f463e89b55
+      ref: rhoai-3.7@e48e2a7150371f1cd7f7e284849a7be281912afb
       sourcePath: trustyai-operator-module/config
   aihub:
     odh:
@@ -56,7 +56,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/model-registry-operator
-      ref: rhoai-3.7-ea.1@215ae827f834de3604af51634eb7568680057abb
+      ref: rhoai-3.7@266477fa74a80870cfbf6828f7ea54052992f9b5
       sourcePath: config
   datasciencepipelines:
     odh:
@@ -65,7 +65,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/data-science-pipelines-operator
-      ref: rhoai-3.7-ea.1@f67804f1e61a487db7d3f6d0776a9ad58320038d
+      ref: rhoai-3.7@28929c4ccc7a12609549281ca87027ca3bcdaafe
       sourcePath: config
   ogx:
     odh:
@@ -74,7 +74,7 @@ components:
       sourcePath: ogx-module/config
     rhoai:
       repo: red-hat-data-services/ogx-k8s-operator
-      ref: rhoai-3.7-ea.1@f0cdbaf04283ac1f6c985ba7d766c96102ce67c4
+      ref: rhoai-3.7@0407302fce91af59a4eb0feb77f5c93bffb6108b
       sourcePath: ogx-module/config
   trainer:
     odh:
@@ -83,7 +83,7 @@ components:
       sourcePath: rhoai/operator/config
     rhoai:
       repo: red-hat-data-services/trainer
-      ref: rhoai-3.7-ea.1@e0360e549bed10aa5406e59760fe453a142e4d0d
+      ref: rhoai-3.7@915800c87b8d9928f6d7bbffcdbd20ac80479f06
       sourcePath: rhoai/operator/config
   mlflowoperator:
     odh:
@@ -92,7 +92,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/mlflow-operator
-      ref: rhoai-3.7-ea.1@cae45322dfae8514e33da7a2ae6224cb8a69e58c
+      ref: rhoai-3.7@cb2752bf24b28c8bd7dde3e13bde8ccfa5c57318
       sourcePath: config
   sparkoperator:
     odh:
@@ -101,7 +101,7 @@ components:
       sourcePath: spark-operator-module/config
     rhoai:
       repo: red-hat-data-services/spark-operator
-      ref: rhoai-3.7-ea.1@4c9b28e5852a395cbf0e31e7e892e43ae95828ea
+      ref: rhoai-3.7@e71284a0b9f799d622413b229540f2cc80b0d1d2
       sourcePath: spark-operator-module/config
   aigateway:
     odh:
@@ -110,7 +110,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ai-gateway-operator
-      ref: rhoai-3.7-ea.1@2e637b2811b348c4aceea91bc70f71a6669d25fc
+      ref: rhoai-3.7@fa48ff535a4e0438ec311873898c550d363514f5
       sourcePath: config
   mcplifecycleoperator:
     odh:
@@ -119,7 +119,7 @@ components:
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/mcp-lifecycle-module-operator
-      ref: rhoai-3.7-ea.1@ce1154936051468797c8cd1369d202f3ebf0e189
+      ref: rhoai-3.7@fdfcd69661682db4f09f25a06c10442bb4a26774
       sourcePath: config
 ccmCharts:
   lws-operator:
@@ -129,7 +129,7 @@ ccmCharts:
       sourcePath: charts/dependencies/lws-operator
     rhoai:
       repo: red-hat-data-services/odh-gitops
-      ref: rhoai-3.7-ea.1@d5a9f6af8f33dc0cbfff4d8ac1635fd89ec306d3
+      ref: rhoai-3.7@371614c4070ecf01a0c2aec8bbe73c90474fe9a8
       sourcePath: charts/dependencies/lws-operator
   sail-operator:
     odh:
@@ -138,7 +138,7 @@ ccmCharts:
       sourcePath: charts/dependencies/sail-operator
     rhoai:
       repo: red-hat-data-services/odh-gitops
-      ref: rhoai-3.7-ea.1@d5a9f6af8f33dc0cbfff4d8ac1635fd89ec306d3
+      ref: rhoai-3.7@371614c4070ecf01a0c2aec8bbe73c90474fe9a8
       sourcePath: charts/dependencies/sail-operator
   gateway-api:
     odh:
@@ -147,7 +147,7 @@ ccmCharts:
       sourcePath: charts/dependencies/gateway-api
     rhoai:
       repo: red-hat-data-services/odh-gitops
-      ref: rhoai-3.7-ea.1@d5a9f6af8f33dc0cbfff4d8ac1635fd89ec306d3
+      ref: rhoai-3.7@371614c4070ecf01a0c2aec8bbe73c90474fe9a8
       sourcePath: charts/dependencies/gateway-api
   rhcl-operator:
     odh:
@@ -156,7 +156,7 @@ ccmCharts:
       sourcePath: charts/dependencies/rhcl-operator
     rhoai:
       repo: red-hat-data-services/odh-gitops
-      ref: rhoai-3.7-ea.1@d5a9f6af8f33dc0cbfff4d8ac1635fd89ec306d3
+      ref: rhoai-3.7@371614c4070ecf01a0c2aec8bbe73c90474fe9a8
       sourcePath: charts/dependencies/rhcl-operator
 componentCharts:
   dashboard-operator:
@@ -166,7 +166,7 @@ componentCharts:
       sourcePath: dashboard-operator/charts/dashboard
     rhoai:
       repo: red-hat-data-services/odh-dashboard
-      ref: rhoai-3.7-ea.1@9e63961355c013b68275e0fa3c1b31c41efb0856
+      ref: rhoai-3.7@51064c221263dced17f14b5496db8a95c3f2bdb0
       sourcePath: dashboard-operator/charts/dashboard
   workbenches:
     odh:
@@ -175,7 +175,7 @@ componentCharts:
       sourcePath: charts/operator
     rhoai:
       repo: red-hat-data-services/workbenches-operator
-      ref: rhoai-3.7-ea.1@d9e677fb23da2c5e0946c5cce7f0d4a05e770521
+      ref: rhoai-3.7@e3587a27c940a662bf9ae0ef8b5aa7b76d6de634
       sourcePath: charts/operator
   data:
     odh:
@@ -184,7 +184,7 @@ componentCharts:
       sourcePath: config/chart
     rhoai:
       repo: red-hat-data-services/feast-module-operator
-      ref: rhoai-3.7-ea.1@eca2a8548b053a51e6cb36691fd7ae5a6e9b6cf3
+      ref: rhoai-3.7@605d630a03dcf8921b5e0f10502ed16a25235d05
       sourcePath: config/chart
   databaseservice:
     odh:
@@ -193,7 +193,7 @@ componentCharts:
       sourcePath: config/chart
     rhoai:
       repo: red-hat-data-services/rhai-db-operator
-      ref: rhoai-3.7-ea.1@59b58d486aa05f7f4ac1a6145074ba94333b53a9
+      ref: rhoai-3.7@cebef7246bda51e2208e249faeb51da4df3060b0
       sourcePath: config/chart
   odh-observability:
     odh:
@@ -202,7 +202,7 @@ componentCharts:
       sourcePath: charts/odh-observability
     rhoai:
       repo: red-hat-data-services/odh-observability
-      ref: rhoai-3.7-ea.1@5ab380de9347908d9877cfa939d3dc6264b8018c
+      ref: rhoai-3.7@cef4d220108728351f281754bad3650f79b00ed3
       sourcePath: charts/odh-observability
 # Image overrides — pinned operator image digests, keyed by RELATED_IMAGE_* env var name.
 # Local directories symlinked into opt/manifests/ during development.
@@ -232,7 +232,7 @@ imageOverrides:
       digest: "sha256:2ab9832517381e4b0872445f024e9fe34e65fe34f8ffc2cf4bdf17cbf8682e58"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-controller-rhel9"
-      digest: "sha256:824b86bd22e8f52433fb1ceb8951495e1c1e43266280ef2329431f01bebb25a8"
+      digest: "sha256:664e7afea0194651d10a2356d61cd0994aa4bf9956406d798d567da228e14344"
   RELATED_IMAGE_ODH_KSERVE_LLMISVC_CONTROLLER_IMAGE:
     component: kserve-module-operator
     tagTemplate: "{SHA}"
@@ -241,7 +241,7 @@ imageOverrides:
       digest: "sha256:5afda9c67426122feec91f52ad5eff58afe811a611df35f5226a2326a6304b56"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-llmisvc-controller-rhel9"
-      digest: "sha256:24c477e5e0649f917602d804cb4baffe04ff60ec0086fd35de633485aa0ad3ee"
+      digest: "sha256:2823978f2cd61b4a9feb4cac87ae99f9207bbcf6a76d2135e0590530c4c7352e"
   RELATED_IMAGE_ODH_KSERVE_LOCALMODEL_CONTROLLER_IMAGE:
     component: kserve-module-operator
     tagTemplate: "{SHA}"
@@ -250,7 +250,7 @@ imageOverrides:
       digest: "sha256:af899058c206c399b34eb129ec329490ca8974eb97b9afd0608442ac984f6692"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-localmodel-controller-rhel9"
-      digest: "sha256:d94498c0ba01538a99563b10fe6decbe267dae3d9d3384c3b270578ed2f31e4c"
+      digest: "sha256:07c30999443474c54aba46db4237065004fa25f559182de0cb139a49c58bbcb2"
   RELATED_IMAGE_ODH_KSERVE_MODULE_OPERATOR_IMAGE:
     component: kserve-module-operator
     tagTemplate: "{SHA}"
@@ -259,7 +259,7 @@ imageOverrides:
       digest: "sha256:20b756f34dcbdd6ec959b2a0f3b7729fd3575b7ba823fc305c7d529d2fa31703"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-module-operator-rhel9"
-      digest: "sha256:d8fa35203011e3becd57924ffb2b5e13b49695126a50b697b1e2c41c0d3e2838"
+      digest: "sha256:41e25d9a3bae428a9070990d565ac789719ed9d3d5d7c6bfaf03a5ed698192fa"
   RELATED_IMAGE_ODH_KUBERAY_OPERATOR_CONTROLLER_IMAGE:
     component: ray
     paramsEnvKey: odh-kuberay-operator-controller-image
@@ -269,7 +269,7 @@ imageOverrides:
       digest: "sha256:7d2157ddde13211e70786ff03cdd4624d6a2e5645129e8be2356b9e3a28f18c5"
     rhoai:
       base: quay.io/rhoai/odh-kuberay-operator-controller-rhel9
-      digest: "sha256:d9a4ce5384851b4ae3d6dbf16d06fb08d28034fdbb37c8045862473d9b88dc49"
+      digest: "sha256:c61cc1ea2d5a25bbb470bb411a77203ea8d1d62a1c5047b9b78dee72e0ba6fc1"
   RELATED_IMAGE_ODH_TRUSTYAI_SERVICE_OPERATOR_IMAGE:
     component: trustyai
     tagTemplate: "{SHA}"
@@ -278,24 +278,24 @@ imageOverrides:
       digest: "sha256:bad19787fce8d2b37ab5da3c8de285d50901bbd83a1778d63d9aea9c3ed363e2"
     rhoai:
       base: "quay.io/rhoai/odh-trustyai-service-operator-rhel9"
-      digest: "sha256:be0d74708c6463bdc2e8d97d5468a4d371b8aadc6a2f19d9824596da5e309489"
+      digest: "sha256:7a33a8c32104164123c0eb3a5b2a95beac47b92ca9f0deecf9d572d4b375357c"
   RELATED_IMAGE_ODH_MODEL_REGISTRY_OPERATOR_IMAGE:
     component: aihub
     paramsEnvKey: IMAGES_MODELREGISTRY_OPERATOR
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/model-registry-operator"
-      digest: "sha256:0a50d07c5147216c9d867cdb4f5053c7c741c34875a94bc2971dab469b7ca5cc"
+      digest: "sha256:9b0a979fcca6530f6fa1018621e00745eaa2a13945ff9cfbdedaf83ba98bd759"
     rhoai:
       base: "quay.io/rhoai/odh-model-registry-operator-rhel9"
-      digest: "sha256:feb58013847c8509863a3df21feb6a0cb93839f46f61bb4f59d558a9b52d030b"
+      digest: "sha256:82ecf85a5c9a28dfed12c7e5d1dccd885514f2437cd384b87f69116280cac095"
   RELATED_IMAGE_ODH_DATA_SCIENCE_PIPELINES_OPERATOR_CONTROLLER_IMAGE:
     component: datasciencepipelines
     paramsEnvKey: IMAGES_DSPO
     tagTemplate: "odh-main-{SHORT_SHA}"
     odh:
       base: "quay.io/opendatahub/data-science-pipelines-operator"
-      digest: "sha256:5e20138b0fb8a2280934a60c2546380a8e158e39443c74491f86e5aadcb3bd49"
+      digest: "sha256:3196fe7f328241319b83deea6b37e0bbb76b8d53868ee719eb3b8c5849be35c6"
     rhoai:
       # Downstream Konflux tags use rhoai-3.6-ea.2-{SHA}, unlike the ODH tag template above.
       pinned: true
@@ -309,7 +309,7 @@ imageOverrides:
       digest: "sha256:54560f782025e8f1e3ab4264a834658a0342a7e4062eb7b7fcf7c49d6846932f"
     rhoai:
       base: "quay.io/rhoai/odh-ogx-k8s-operator-rhel9"
-      digest: "sha256:e18ae8985e91a246bf1c41eb6b218b1e429b5966da3753a7daeb6ae001312a93"
+      digest: "sha256:159c07f5cbec3c03f82425cee00078d2c96857066a79b2ab813cee97ba599e5a"
   RELATED_IMAGE_ODH_TRAINER_IMAGE:
     component: trainer
     tagTemplate: "{SHA}"
@@ -318,7 +318,7 @@ imageOverrides:
       digest: "sha256:4750bd3cd93cc59169975d298d6c30fc7d51b0e96d722b372d763b74e00f2e95"
     rhoai:
       base: "quay.io/rhoai/odh-trainer-rhel9"
-      digest: "sha256:4b3207eac790362b93b68e37607225f746e3551499b2743df3918dd9b9a834c9"
+      digest: "sha256:4df6ec8af6f11f491a1649e8c18845e99381582cee68407dfdd6b25df19827c0"
   RELATED_IMAGE_ODH_MLFLOW_OPERATOR_IMAGE:
     component: mlflowoperator
     tagTemplate: "{SHA}"
@@ -327,7 +327,7 @@ imageOverrides:
       digest: "sha256:134a9df8f0432fab12c589a4979ec583afdd23993ce2a927db567ee1afdb09b9"
     rhoai:
       base: "quay.io/rhoai/odh-mlflow-operator-rhel9"
-      digest: "sha256:b8dd92cbd01f3e341bdf9926dba0a678d58715e1680a48fa8346cd694a6f55fe"
+      digest: "sha256:0d6a7ccfe34f96dc55992ed6c69edeb57cae48d4a6e0a14bdb600ac43c4bb380"
   RELATED_IMAGE_ODH_SPARK_OPERATOR_IMAGE:
     component: sparkoperator
     tagTemplate: "{SHA}"
@@ -336,7 +336,7 @@ imageOverrides:
       digest: "sha256:2fb4a97547bf873700e4283c9af035680670cdf7422819a426ce17082a3a7f3e"
     rhoai:
       base: "quay.io/rhoai/odh-spark-operator-rhel9"
-      digest: "sha256:d0f20ab08c37588ba77ace8a02b86d69a281433530a29e03e0f8c1b4c7771526"
+      digest: "sha256:aecd90223c307bf61c2c5d8a0e09c7cb5a5daa6875a5ff3939657864a0042951"
   RELATED_IMAGE_ODH_AI_GATEWAY_OPERATOR_IMAGE:
     component: aigateway
     tagTemplate: "{SHA}"
@@ -345,7 +345,7 @@ imageOverrides:
       digest: "sha256:26d5fdb2420e9474d98aa73266e746c016cc1fe87aaa411748bbb33ea41d78a9"
     rhoai:
       base: "quay.io/rhoai/odh-ai-gateway-operator-rhel9"
-      digest: "sha256:b85bebcd019ac6491ad555d7a8a895a2fd514b2bcbea7b4150c7337f96479c70"
+      digest: "sha256:69b48771873af572883352d2f58bdd06f6ebba58090121d862c683e3f03b085e"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_MODULE_OPERATOR_IMAGE:
     component: mcplifecycleoperator
     tagTemplate: "{SHA}"
@@ -354,7 +354,7 @@ imageOverrides:
       digest: "sha256:e4cd4f6451c56efd4a497293c1682210e2d864c747f737d37b33a61746d5211f"
     rhoai:
       base: "quay.io/rhoai/odh-mcp-lifecycle-module-operator-rhel9"
-      digest: "sha256:0769b77c81b34ecc1b3c65f33af5ac572df0c36e77781c0de795a17e6453cb5d"
+      digest: "sha256:7fd832d334777299ac9b90db7af42cd08d69355959d7a1082a4cb40964dcf724"
   RELATED_IMAGE_ODH_DASHBOARD_OPERATOR_IMAGE:
     component: dashboard-operator
     tagTemplate: "{SHA}"
@@ -363,7 +363,7 @@ imageOverrides:
       digest: "sha256:c2c2ce0f30e7d552f1aa244889f1bab01a1971ba4bb181a01e0d05517d54a4b2"
     rhoai:
       base: "quay.io/rhoai/odh-dashboard-operator-rhel9"
-      digest: "sha256:4fe0d5af68bd641e299b70fb9db5d9d5946feb9761f5a2c93ea24bb8a5ba329e"
+      digest: "sha256:9d90004aa132743b3e5765019cd1dfebfb5b39efab36bad815b2586684617bf2"
   RELATED_IMAGE_ODH_DASHBOARD_IMAGE:
     component: dashboard-operator
     tagTemplate: "{SHA}"
@@ -372,7 +372,7 @@ imageOverrides:
       digest: "sha256:a42df7c18f9ca13ca375d79ddf45bfc2f8e3eb92857c0ad2b523588dfbae0850"
     rhoai:
       base: "quay.io/rhoai/odh-dashboard-rhel9"
-      digest: "sha256:54ec48ad55d61373b09babc2c7d0bb0d97ff21200273a293f7013b8b99c4359c"
+      digest: "sha256:4ed183505bca613af0452ffeeace66a664fbb4ff14e8281df65cd1bed56d03b1"
   RELATED_IMAGE_ODH_WORKBENCHES_OPERATOR_IMAGE:
     component: workbenches
     tagTemplate: "{SHA}"
@@ -381,7 +381,7 @@ imageOverrides:
       digest: "sha256:cc50ccc2683997a2730be851dda793bd3ded552684475bf6b865cb893e4547ad"
     rhoai:
       base: "quay.io/rhoai/odh-workbenches-operator-rhel9"
-      digest: "sha256:fe51477ce83ec107eb0581fb548281789d54b4f919eb44cbfbe206dab9e28621"
+      digest: "sha256:43f78386f247828897d206394bf6b3d6087e9db1d9cd18a7c083fc7811b43fbe"
   RELATED_IMAGE_ODH_FEAST_MODULE_OPERATOR_IMAGE:
     component: data
     tagTemplate: "{SHA}"
@@ -391,7 +391,7 @@ imageOverrides:
       digest: "sha256:2bbbdd1c9f5b62f4f745903a59d59ef02db7ca0d79a08e23cd7d4e34b4f74ad8"
     rhoai:
       base: "quay.io/rhoai/odh-feast-module-operator-rhel9"
-      digest: "sha256:cc241178dbd5f11979e31647708fac018ade1b484fcd18216d7a99d7601e104f"
+      digest: "sha256:8d2bda953795b678aa31a95dd6697be3258319bbe29562649fa52e2c80244b07"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_OPERATOR_IMAGE:
     component: mcplifecycleoperator
     source: "csv"
@@ -400,7 +400,7 @@ imageOverrides:
       digest: "sha256:483d3c0b0384f4813d9eb01cb296ef6a0d80ffbaea4ea1a36b2038f22dce2bd9"
     rhoai:
       base: "quay.io/rhoai/odh-mcp-lifecycle-operator-rhel9"
-      digest: "sha256:8f4920bc110261d3c54262ba8060bbee3a743b99a4a41754c3f0cb0c286acfbf"
+      digest: "sha256:eaf70d96f05dbf3d2be3ab14e33270600b57cdd9d76b90d2f30efcad21afc897"
   RELATED_IMAGE_ODH_MODEL_CONTROLLER_IMAGE:
     component: kserve-module-operator
     source: "csv"
@@ -409,7 +409,7 @@ imageOverrides:
       digest: "sha256:5d087f114bcbe03f4ebc8123bdd6db136796a4949c629ca0a8c6039901ba2cc5"
     rhoai:
       base: "quay.io/rhoai/odh-model-controller-rhel9"
-      digest: "sha256:3e939ea7ad24d64db314a16ef0c4e01de1fdfd04a601349a44eee5c78c396b62"
+      digest: "sha256:15422dee264a7dae238c0fd858095912b8164cce8e8d0d510c6cb4238ce46448"
   RELATED_IMAGE_ODH_FEAST_OPERATOR_IMAGE:
     source: "csv"
     component: data
@@ -418,7 +418,7 @@ imageOverrides:
       digest: "sha256:4fac92968c3c25edb64f94bcbc9a124ad6069934f2d59bfdbd308e34d38e78bb"
     rhoai:
       base: "quay.io/rhoai/odh-feast-operator-rhel9"
-      digest: "sha256:15f81947aec0936ca6f76fa7c6ee7c7ed18f60c61e4e72f542f726334a33499f"
+      digest: "sha256:0ad79b84f4c87f4f7a76609967751d78507b94fca81ec384eb8804572aa87e65"
   RELATED_IMAGE_ODH_AGENTS_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -436,7 +436,7 @@ imageOverrides:
       digest: "sha256:ac6c9cb0e2d7cbfda0abbba4c31c088c9482e28a824caf0fa5c4cdc701d2d939"
     rhoai:
       base: "quay.io/rhoai/odh-ai-gateway-payload-processing-rhel9"
-      digest: "sha256:579e55f19b779e4a45a7f23dd7b2b01fd2505cd20099bf49ce7ec4f607b3d797"
+      digest: "sha256:450c29c4b9becb70197952cd28e08df084c9072c8fa47514b55c976c08aacd7f"
   RELATED_IMAGE_ODH_AUTHBRIDGE_PROXY_IMAGE:
     source: "csv"
     odh:
@@ -449,7 +449,7 @@ imageOverrides:
       digest: "sha256:e58b3a1032229fc037b437fce2bf07ff8c8cc6ee2d829e7da4b80c494ee6f883"
     rhoai:
       base: "quay.io/rhoai/odh-automl-rhel9"
-      digest: "sha256:095581b1762e09e5e899c5e72eaa022eaccc6eae525b392c27ff71079bb65580"
+      digest: "sha256:b66a26e5553804a6d4dbf41440246146237f5cc721596868c54848332104297a"
   RELATED_IMAGE_ODH_AUTORAG_IMAGE:
     source: "csv"
     odh:
@@ -457,7 +457,7 @@ imageOverrides:
       digest: "sha256:8df52a37d638d9cf506c8857ee3e636bd85472ac80a9e7cfa1ea35badcf20202"
     rhoai:
       base: "quay.io/rhoai/odh-autorag-rhel9"
-      digest: "sha256:af2ad528085b32b170b3bcba1730adeffdb75a5a0a519bedd1ac8e80a2c14ef6"
+      digest: "sha256:7961e482783f76cf71d2856c0b0673877dc97a0ba46f02dd26c4e3c59ba5ea18"
   RELATED_IMAGE_ODH_CORE_BFF_IMAGE:
     source: "csv"
     odh:
@@ -465,7 +465,7 @@ imageOverrides:
       digest: "sha256:54c511d55e0dfc16ca2c60d9d03577584eaa8e60225e2dceea84dafb500124c5"
     rhoai:
       base: "quay.io/rhoai/odh-core-bff-rhel9"
-      digest: "sha256:3c2ad102ffe6aaf2d497f6449880bb34067b130480fab784300de7cf2827a62c"
+      digest: "sha256:3a8112d28d3335f5c755d17164a3c65d51e20d86600345de54cf67212f34ceef"
   RELATED_IMAGE_ODH_DATA_CONNECT_HUB_FLIGHT_IMAGE:
     source: "csv"
     odh:
@@ -473,7 +473,7 @@ imageOverrides:
       digest: "sha256:3070e2715cb8a148682e3b6d3b40e38910bdb048ecd4ae8795e54ab1c3023f89"
     rhoai:
       base: "quay.io/rhoai/odh-data-connect-hub-flight-rhel9"
-      digest: "sha256:48d64eb7d860bf7383613346bcdd9080283228a1e83381bb164a815cdac20abe"
+      digest: "sha256:254d70124e0afdbdef557ecfc5f6a904df8f775702624cb7e9dbd6f2716e60ca"
   RELATED_IMAGE_ODH_DATA_CONNECT_HUB_REST_IMAGE:
     source: "csv"
     odh:
@@ -481,7 +481,7 @@ imageOverrides:
       digest: "sha256:6d4a7daa8dae4646eeba94db2adb2948150e302f68df9cc4aff77e3f3fdd69af"
     rhoai:
       base: "quay.io/rhoai/odh-data-connect-hub-rest-rhel9"
-      digest: "sha256:32f49dd55fc264c13463e28ed11f87da340c576831ce5d80365a9d6150402bc0"
+      digest: "sha256:28185be6070fdbb092210adcbdef240bcb12717d7637e46f7c0b04d1c7463b14"
   RELATED_IMAGE_ODH_DATA_SCIENCE_PIPELINES_ARGO_ARGOEXEC_IMAGE:
     source: "csv"
     odh:
@@ -489,7 +489,7 @@ imageOverrides:
       digest: "sha256:5c848bd662183ed92edc8e300015e0e48d52d1ab0381f07d1a06ad8a671d475c"
     rhoai:
       base: "quay.io/rhoai/odh-data-science-pipelines-argo-argoexec-rhel9"
-      digest: "sha256:5d0b878c39239cc696646f1a2bf5d86fc0f2949466156bd49335e961e7325100"
+      digest: "sha256:408863cefa2c48f71c9af90a26ca473d82bc24be2c873c4f430ff77ddb129428"
   RELATED_IMAGE_ODH_DATA_SCIENCE_PIPELINES_ARGO_WORKFLOWCONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -497,7 +497,7 @@ imageOverrides:
       digest: "sha256:d9267162774f547c4ba580acbe3bfc88a3fad2ca4b58c3e3fc9da5115aab6c02"
     rhoai:
       base: "quay.io/rhoai/odh-data-science-pipelines-argo-workflowcontroller-rhel9"
-      digest: "sha256:7cde9ac83afc23f7a521eb5473a0a73df2b0c314ed17194272e9afd924c7613f"
+      digest: "sha256:db977838fcd2e6727beb9b63a289dfe8d19bdb2bbd6089985376a2b6d0da8c01"
   RELATED_IMAGE_ODH_EVAL_HUB_IMAGE:
     source: "csv"
     odh:
@@ -505,7 +505,7 @@ imageOverrides:
       digest: "sha256:3db3621f7f67b2802b252b3dd33040482de03ae09982cc12ac02192627977500"
     rhoai:
       base: "quay.io/rhoai/odh-eval-hub-rhel9"
-      digest: "sha256:faf796d105422aeb71e2f5facc391c2135852cd0a3733dd8115a8fea6f5760a1"
+      digest: "sha256:b86b3627d5da537c2008f1c662f0d28bb4c726d0bd976da7eedc331108cf209d"
   RELATED_IMAGE_ODH_FEATURE_SERVER_IMAGE:
     source: "csv"
     odh:
@@ -513,7 +513,7 @@ imageOverrides:
       digest: "sha256:38052039975b8aea098006966098954b3867e005fc0cbb038161e418ed594b75"
     rhoai:
       base: "quay.io/rhoai/odh-feature-server-rhel9"
-      digest: "sha256:29af5f02172bf8b023ed8ec620a554ca6a0d733f5b8bdb9613c2c3dab8e687fb"
+      digest: "sha256:0e194e50703194e5cda461a1dd209da8f398be76fdf0e07740a5a2679bdb1c08"
   RELATED_IMAGE_ODH_GUARDRAILS_DETECTOR_HUGGINGFACE_RUNTIME_IMAGE:
     source: "csv"
     odh:
@@ -521,7 +521,7 @@ imageOverrides:
       digest: "sha256:01de40dc221e33ed5e3668e1a4e5c0158ed875a8f50d40406f86b4fffe1d241f"
     rhoai:
       base: "quay.io/rhoai/odh-guardrails-detector-huggingface-runtime-rhel9"
-      digest: "sha256:cc632f8dd73d6c75c6e2abe94ea93db39d11073132c1b1667ae405114f64e90f"
+      digest: "sha256:338a6c5c60a4d720d8de17f37d216d33850c76100ccb8c60011c8fd6ddd614a7"
   RELATED_IMAGE_ODH_KF_NOTEBOOK_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -529,7 +529,7 @@ imageOverrides:
       digest: "sha256:eb943a32e5afa91a5ffcfd2ce910ed8fd631a8a54463897c6dd1fb65efe66944"
     rhoai:
       base: "quay.io/rhoai/odh-kf-notebook-controller-rhel9"
-      digest: "sha256:b64be2a4702d5d5f17c99bebc8ec6a1e32e0549503e2e89165e7282dd459cde1"
+      digest: "sha256:241ed9dcef8b31dfff95edb4e9f9f11ddca4ad41b1d8599b4064932f85b16930"
   RELATED_IMAGE_ODH_KSERVE_AGENT_IMAGE:
     source: "csv"
     odh:
@@ -537,7 +537,7 @@ imageOverrides:
       digest: "sha256:cdf33b9e5aac7fd4de05c098f7805b8114d9a4af18afd759251db867778889ec"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-agent-rhel9"
-      digest: "sha256:b19ea77128f75043963bdc52b273972be02fc410c3a765405e9f56d4d4f3d9ed"
+      digest: "sha256:77c199c64fcafc457dfb753fc88beb33e13a856457a1b2326f4a60c72bc5b6ed"
   RELATED_IMAGE_ODH_KSERVE_AUTOGLUON_SERVER_IMAGE:
     source: "csv"
     odh:
@@ -545,7 +545,7 @@ imageOverrides:
       digest: "sha256:18431e967943b90c16b4e334c8769c04c77e4ef47bb8857acdf8a123820a3b8a"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-autogluon-server-rhel9"
-      digest: "sha256:646202dc4ae61ed31fe8bb1c429f52346fb6eaca59ddc5ae30dabb923bb1f9f5"
+      digest: "sha256:d875d6dbbc83ffe8aea6f112956c9b62a2119b6a7811b2ad43db9789964fc1d4"
   RELATED_IMAGE_ODH_KSERVE_LOCALMODELNODE_AGENT_IMAGE:
     source: "csv"
     odh:
@@ -553,7 +553,7 @@ imageOverrides:
       digest: "sha256:34ef14eb23a220a1d3af4aabfa3c3d2a8f60f533806ac3bfa82949c62c103046"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-localmodelnode-agent-rhel9"
-      digest: "sha256:f779dab3319b13c92c769754391a63240647d115e85ea4d02ac4eec406c80af4"
+      digest: "sha256:baf7c6dae23abada66f5a14b1c04301ecf05f1e2f55eee5b1ba618189cd2e021"
   RELATED_IMAGE_ODH_KSERVE_ROUTER_IMAGE:
     source: "csv"
     odh:
@@ -561,7 +561,7 @@ imageOverrides:
       digest: "sha256:c5bc546c234255e61ccb6a2755cf5e843b990b3c3cb7b930bf6b2ddcff9089ba"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-router-rhel9"
-      digest: "sha256:be7e528421f9555a16cfebcd6344b370d5fed86fc680984dcd308c1b2ccc2e7d"
+      digest: "sha256:3119977bf4e4ded3f660f780c03ab59fe5154034de16d97c74e835fdf8a398c7"
   RELATED_IMAGE_ODH_KSERVE_STORAGE_INITIALIZER_IMAGE:
     source: "csv"
     odh:
@@ -569,7 +569,7 @@ imageOverrides:
       digest: "sha256:ba83d57bdf20ea7268cddd3d14e5c9099b5cd9cb323488b653a252fa36d8e5e9"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-storage-initializer-rhel9"
-      digest: "sha256:987ea58a49ce0cade2b84da633a34995ca35fe4e4db1b3960002b1121cc78e02"
+      digest: "sha256:2eb5aa3eb2c140dc1daaaf95e5b79a7d5098b2e576c61ae2df64646a527815f7"
   RELATED_IMAGE_ODH_KUBE_AUTH_PROXY_IMAGE:
     source: "csv"
     odh:
@@ -577,7 +577,7 @@ imageOverrides:
       digest: "sha256:cceef48808b1a22f34aa07186c1c4a7adb9a0eb0632332e2c67fbb364f1a1f6b"
     rhoai:
       base: "quay.io/rhoai/odh-kube-auth-proxy-rhel9"
-      digest: "sha256:f6104d9af5473348f411ebe3c099efaaef0325bfcfb62e8e0db784708ad8816f"
+      digest: "sha256:b26947dc03c8ba0728163aec9e7831e2a37f671785aae11df5fbdca11ea4ef1b"
   RELATED_IMAGE_ODH_KUBE_RBAC_PROXY_IMAGE:
     source: "csv"
     odh:
@@ -585,7 +585,7 @@ imageOverrides:
       digest: "sha256:e9d4e6ef958a5039cf8495508de19f35d48cf2a6a070f694e7dd5186fbcbb80e"
     rhoai:
       base: "quay.io/rhoai/odh-kube-rbac-proxy-rhel9"
-      digest: "sha256:ce08bd76f50b785a225095af7700957cd1aa28aa122aa970ef0e289900300091"
+      digest: "sha256:bd753a2ec790f0fcd19df099989fa96f1cdff3665a287d09eee8802719cd7d8e"
   RELATED_IMAGE_ODH_LLM_D_ASYNC_IMAGE:
     source: "csv"
     odh:
@@ -593,7 +593,7 @@ imageOverrides:
       digest: "sha256:12d8bb2ee23b4cace10fdf46a4751152694c27fbbfbd76ff747b4938b67a25c0"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-async-rhel9"
-      digest: "sha256:8754c686b506dd02d62faf8095ddc9f7b1b3fe7c2b8710b7b5fdf67f00ded9e2"
+      digest: "sha256:12d5456e302fad84ccad900f0631d81d678a4607021109b6df9371e6d8910789"
   RELATED_IMAGE_ODH_LLM_D_BATCH_GATEWAY_APISERVER_IMAGE:
     source: "csv"
     odh:
@@ -601,7 +601,7 @@ imageOverrides:
       digest: "sha256:c7f48f909a1f5765952bd67a572549593ef8ab9060151fdea3f31b35658cb417"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-batch-gateway-apiserver-rhel9"
-      digest: "sha256:6a31cdc5164f54e503c262c5bb9b4c64ee20d173ebedbd3114dae392ffc3a929"
+      digest: "sha256:1fe28352537a2f4d227f75cd84eb2501a99ec99f288755f437abab2f54ed3621"
   RELATED_IMAGE_ODH_LLM_D_BATCH_GATEWAY_GC_IMAGE:
     source: "csv"
     odh:
@@ -609,7 +609,7 @@ imageOverrides:
       digest: "sha256:70b81f48d54675a652fba9a50bb4d8660f3e5495778ca3249b6f2015daef10c4"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-batch-gateway-gc-rhel9"
-      digest: "sha256:2a3f6830ae9a754777d73700e0615df6a5796f1fe68a070f9917bb311267d589"
+      digest: "sha256:0a8760faf948b6e0ee9345dbc9690b2191d1f8f03d373803f9fd4010f41699b4"
   RELATED_IMAGE_ODH_LLM_D_BATCH_GATEWAY_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -617,7 +617,7 @@ imageOverrides:
       digest: "sha256:b8c694158ba41c88332aede08c9ea7111dba9b28737cd732f40d480f5d32bb84"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-batch-gateway-operator-rhel9"
-      digest: "sha256:fb58b9ddbd02269419521b7d83462d3d82a97de6333230b3a4e1fa2711113575"
+      digest: "sha256:fd8c586f0e98a699d07c55f500a86429377a104d322c472bd607eb74b6bf4d51"
   RELATED_IMAGE_ODH_LLM_D_BATCH_GATEWAY_PROCESSOR_IMAGE:
     source: "csv"
     odh:
@@ -625,7 +625,7 @@ imageOverrides:
       digest: "sha256:4068a1daceff2b70de9fd5b04040d1de2ed9f7f3a056fdffc6790b99bb2a7824"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-batch-gateway-processor-rhel9"
-      digest: "sha256:613cb75b1205c63b52a856146122893410b580eda117cfbf5faf078295d464d7"
+      digest: "sha256:a6842419d089ea190bb6b5ede8a53bdf4bf064f6f8e82677be62758a01a5d45d"
   RELATED_IMAGE_ODH_LLM_D_ROUTER_DISAGG_SIDECAR_IMAGE:
     source: "csv"
     odh:
@@ -633,7 +633,7 @@ imageOverrides:
       digest: "sha256:f2000c630b557ef7df00746896795d22fc626d7bb1e864f6d8a69ebf5f45cb7e"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-router-disagg-sidecar-rhel9"
-      digest: "sha256:6fa0ea42f83ea0528d89579edcffc9fb73c98d75f67f9eb7ef39757a3d8059b2"
+      digest: "sha256:cd35bf114414b5ce11b363d50d1582bc1be8da12733dcc4335f44f44dc00cd64"
   RELATED_IMAGE_ODH_LLM_D_ROUTER_ENDPOINT_PICKER_IMAGE:
     source: "csv"
     odh:
@@ -641,7 +641,7 @@ imageOverrides:
       digest: "sha256:15c19595d6cd9038e4ad79ecd57fb33bfe49bf3e8873272b86618234e9705056"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-router-endpoint-picker-rhel9"
-      digest: "sha256:e00ff6708364b24d34f9a3e2ff84d22a3610007cb23b6213c67e9527c0d4b2c8"
+      digest: "sha256:ac990dd2b687cc07479928c552de6cc67501838cc2136a163e0ab57ce483caec"
   RELATED_IMAGE_ODH_MAAS_API_IMAGE:
     source: "csv"
     odh:
@@ -649,7 +649,7 @@ imageOverrides:
       digest: "sha256:8c79e19e7556a9e449fbce54ce302dc98b48a5914c20ec8dc2365a4d29bbc9ce"
     rhoai:
       base: "quay.io/rhoai/odh-maas-api-rhel9"
-      digest: "sha256:6cb3d252614d2f6d3d0deccd98f519dc314ca2effb95abb5a92a61f0cd6e0361"
+      digest: "sha256:29b0554e51cf14c26ee948090ebecf46877aed689000eed096a2ac0c446a6594"
   RELATED_IMAGE_ODH_MAAS_DISCOVERY_IMAGE:
     source: "csv"
     odh:
@@ -657,7 +657,7 @@ imageOverrides:
       digest: "sha256:44c62ad5fde1fbc383b3c08c56e0f7952a17c8c4e1976c47484dbefb951b8fbd"
     rhoai:
       base: "quay.io/rhoai/odh-maas-discovery-rhel9"
-      digest: "sha256:6ce5f653aa46e48af31a2e22955bbf1b788fd566ed28d6df8c7fbeb6a4fca6d9"
+      digest: "sha256:39bd5d4a2cb7abc621a32659bf637ba6beaa3b9d6c4be55d15ecca315b08e9a9"
   RELATED_IMAGE_ODH_MAAS_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -665,7 +665,7 @@ imageOverrides:
       digest: "sha256:1134a2379c2fed8e99a05cd49672180bab172266364e7e128ddab1bea8328653"
     rhoai:
       base: "quay.io/rhoai/odh-maas-controller-rhel9"
-      digest: "sha256:48039d3c98ad5313d16e38adb0fc0e64ae477953fc803935eb8c2537bebc4faf"
+      digest: "sha256:413ba47e1341496511f05e764d90d77d44c3975f426c7d52e3c9f13cda1b6baf"
   RELATED_IMAGE_ODH_MCP_LIFECYCLE_OPERATOR_E2E_IMAGE:
     source: "csv"
     odh:
@@ -678,7 +678,7 @@ imageOverrides:
       digest: "sha256:6468f38bf541531d8011523ba5ef093843917ed448e70d3b24050d2badf65b46"
     rhoai:
       base: "quay.io/rhoai/odh-mlflow-rhel9"
-      digest: "sha256:f49eee28049aaf4148640d982277a93e60d04a24e22324a35066fc63ed369bfb"
+      digest: "sha256:2dd1e088f803005b48b40befbd85080157fcdb4193886260a401a10082d12814"
   RELATED_IMAGE_ODH_MLMD_GRPC_SERVER_IMAGE:
     source: "csv"
     odh:
@@ -686,7 +686,7 @@ imageOverrides:
       digest: "sha256:7a98ba63b03a1b26e331478c3ed8a8b00d55941a0728f592ec1e8f9d200679a0"
     rhoai:
       base: "quay.io/rhoai/odh-mlmd-grpc-server-rhel9"
-      digest: "sha256:da6905e1db759f0be7b1396789fcabbad29f9fe58c4ceb2bfd3acd0fc7721937"
+      digest: "sha256:5a77286eb92ce7e266d6ab8968358a2be5c994bc039d413b93c27b9cdfec2e7c"
   RELATED_IMAGE_ODH_MLSERVER_CUDA_IMAGE:
     source: "csv"
     odh:
@@ -694,7 +694,7 @@ imageOverrides:
       digest: "sha256:401ac28bcc593b82f03cac2d1d95d79931a888e5ec9916ca2492890b10030823"
     rhoai:
       base: "quay.io/rhoai/odh-mlserver-cuda-rhel9"
-      digest: "sha256:94ac896d1b7d9477472c365fa456ea8bd4756afb9be8146016c6fd16ade74970"
+      digest: "sha256:04849e821c3cc15a570df377547d3187a01532cb0bf369fc090e7f5896bbb009"
   RELATED_IMAGE_ODH_MLSERVER_IMAGE:
     source: "csv"
     odh:
@@ -702,7 +702,7 @@ imageOverrides:
       digest: "sha256:c96a347526906adae3f1e919eaafaa4b48ba4db52242881bce95b53b4902a2ad"
     rhoai:
       base: "quay.io/rhoai/odh-mlserver-rhel9"
-      digest: "sha256:5b98fc96bcd5ca80dbd98a49594cb95253585ff265ec07a25c086ceeecffbf6a"
+      digest: "sha256:a12e57a177da53a3429250f502ed9edd85b2206ee27ba54443a31e8f2b0e452b"
   RELATED_IMAGE_ODH_ML_PIPELINES_API_SERVER_V2_IMAGE:
     source: "csv"
     odh:
@@ -710,7 +710,7 @@ imageOverrides:
       digest: "sha256:8e2e12576211b5b521485ab367b9a4d32d49d45ccafc6fb8f4f879e41a684c70"
     rhoai:
       base: "quay.io/rhoai/odh-ml-pipelines-api-server-v2-rhel9"
-      digest: "sha256:b7c2c9721dea095aa1b2d7b71883465db5b754a48e23575a64f7e3e2e4e34c53"
+      digest: "sha256:84f79061afcd4524bdcc44383173ba78485aa1dc365c1037cea5bafaba8ed8c1"
   RELATED_IMAGE_ODH_ML_PIPELINES_DRIVER_IMAGE:
     source: "csv"
     odh:
@@ -718,7 +718,7 @@ imageOverrides:
       digest: "sha256:64b721f6558f8e74ce5e40128d2f967d0a3938cb85fcbf7d10ddbceb119fae23"
     rhoai:
       base: "quay.io/rhoai/odh-ml-pipelines-driver-rhel9"
-      digest: "sha256:9df3c13057f959fe74789f30af8e14b1fb69cf90a6542d56cfcfe7ba74538386"
+      digest: "sha256:74633f04416a07044a2bcf6e2bdb65589383fa1d561ddd495feab3d34968741c"
   RELATED_IMAGE_ODH_ML_PIPELINES_LAUNCHER_IMAGE:
     source: "csv"
     odh:
@@ -726,7 +726,7 @@ imageOverrides:
       digest: "sha256:2e366bc9d7209b1498b9e971220b96cb8930db1906bd82903e603818af3e29b3"
     rhoai:
       base: "quay.io/rhoai/odh-ml-pipelines-launcher-rhel9"
-      digest: "sha256:4b0ad51c86996a0c694a65ffacd4d3a4a0719a68911f4f5a4c45de5fd4c31c13"
+      digest: "sha256:ca76b61e3936c785e3c33b5c05fbee6a263434b25e4c3cc321fb603a6bfc6888"
   RELATED_IMAGE_ODH_ML_PIPELINES_PERSISTENCEAGENT_V2_IMAGE:
     source: "csv"
     odh:
@@ -734,7 +734,7 @@ imageOverrides:
       digest: "sha256:78639ffbdbfc64a8d0b6322e2eb75be6828d625ffc66b9e42e924e4340892907"
     rhoai:
       base: "quay.io/rhoai/odh-ml-pipelines-persistenceagent-v2-rhel9"
-      digest: "sha256:07021933156c377295fe0bc746b1708519dfb591fa0d42ce83b700ec4aea06f7"
+      digest: "sha256:1ce611f67757f2208159e6296fafa8f1f85a94e680841e6fd68843fe8e16f244"
   RELATED_IMAGE_ODH_ML_PIPELINES_SCHEDULEDWORKFLOW_V2_IMAGE:
     source: "csv"
     odh:
@@ -742,7 +742,7 @@ imageOverrides:
       digest: "sha256:84ab16ddf20cfcfc5dd92cfb538c959640992a62f91b12f729a7c72249781376"
     rhoai:
       base: "quay.io/rhoai/odh-ml-pipelines-scheduledworkflow-v2-rhel9"
-      digest: "sha256:84267733b44ff97418007e644e66ad5d3b18386665d76887e7c4ebe76349d8d9"
+      digest: "sha256:321738f313bc28e8c3819428c96873d86e11d3f34e657d3cc21dc2098bc61ce8"
   RELATED_IMAGE_RHAI_AI_HUB_CATALOG_IMAGE:
     component: "aihub"
     source: "csv"
@@ -756,7 +756,7 @@ imageOverrides:
       digest: "sha256:42939ae62c6f37b95b2a9fc157c93ad727909153fdc3e5fe696d6388aa6ebcc6"
     rhoai:
       base: "quay.io/rhoai/odh-model-metadata-collection-rhel9"
-      digest: "sha256:2309e092f4c0f6077894ad472a3645ce595969b1efe75d18298d92e48fc580b7"
+      digest: "sha256:fad95e5257208b75c1a24fc7ba0249839c0b867471dc5609db592184aaa22c53"
   RELATED_IMAGE_ODH_MODEL_PERFORMANCE_DATA_IMAGE:
     source: "csv"
     odh:
@@ -764,7 +764,7 @@ imageOverrides:
       digest: "sha256:42939ae62c6f37b95b2a9fc157c93ad727909153fdc3e5fe696d6388aa6ebcc6"
     rhoai:
       base: "quay.io/rhoai/odh-model-performance-data-rhel9"
-      digest: "sha256:d96ae4d34953013f4bb49a9f8b81386bf87f6c220479117e574927388974e83e"
+      digest: "sha256:7e50db031d313560ca6ebd3cd95ab3c5bd5da3b4d317e961a270fc8af1c93735"
   RELATED_IMAGE_ODH_MODEL_REGISTRY_IMAGE:
     source: "csv"
     odh:
@@ -772,7 +772,7 @@ imageOverrides:
       digest: "sha256:077380dd59ba0c967f025240e9eacadf526ca7221c758cb1b068825ad70705ac"
     rhoai:
       base: "quay.io/rhoai/odh-model-registry-rhel9"
-      digest: "sha256:3329e8a32b60313757b7b036379f9413d8249854697bb0474cb24d37b072b11c"
+      digest: "sha256:b819a3b74695349111fb936f69333c3d832009d8021530c76b9e35894f89b0f6"
   RELATED_IMAGE_ODH_MODEL_REGISTRY_JOB_ASYNC_UPLOAD_IMAGE:
     source: "csv"
     odh:
@@ -780,7 +780,7 @@ imageOverrides:
       digest: "sha256:bcf583ce56c9929384d5118167263b899a50c5195c042fcba0609be9846d8fdd"
     rhoai:
       base: "quay.io/rhoai/odh-model-registry-job-async-upload-rhel9"
-      digest: "sha256:cb18732a2e03fe0f1fb04d64953f9f627e1986f58c24c7157549dfef38f9806f"
+      digest: "sha256:4d88e7795d1fb39de80088b3fb1ea8b1a25fb2b541d791050ff53b6e7b2bcf46"
   RELATED_IMAGE_ODH_MODEL_SERVING_API_IMAGE:
     source: "csv"
     odh:
@@ -788,7 +788,7 @@ imageOverrides:
       digest: "sha256:771951033e70c6b9b13081fc5a50a1d29a6bd02a31cb5627d4920fed6bc4b4ee"
     rhoai:
       base: "quay.io/rhoai/odh-model-serving-api-rhel9"
-      digest: "sha256:c97f4a841ad5b599f058ceb9e5e52b39d5a7884230fa33b6f20b4ea643d12ea2"
+      digest: "sha256:feeae1d765813b5a07e3fbc01d43ec270bfc76f8c9aafdf517929e44b6609196"
   RELATED_IMAGE_ODH_MOD_ARCH_AGENT_OPS_IMAGE:
     source: "csv"
     odh:
@@ -796,7 +796,7 @@ imageOverrides:
       digest: "sha256:d608645216ebf00ebbabf981e709a3ce089b4b9e735832508d01b412e0b59dc8"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-agent-ops-rhel9"
-      digest: "sha256:c773dc118dfa26652b95d9855d0f5a3eab60300ab3eb281776fc225b8d3c4d26"
+      digest: "sha256:6d86a89aea84b0600c3fd308e615f90238ea5b11ea70ad5cc4f9ad064153aea7"
   RELATED_IMAGE_ODH_MOD_ARCH_AUTOML_IMAGE:
     source: "csv"
     odh:
@@ -804,7 +804,7 @@ imageOverrides:
       digest: "sha256:cc99939bb00c8f74591a70ea9b9aac67ad604d8291f1faca678baac36447d5b4"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-automl-rhel9"
-      digest: "sha256:bfe942209547057ee2c7c0a5e8f958d82ed20903296e88c315214da384306e28"
+      digest: "sha256:1004bff5fd24c7fc13381d701fd2a6f77e6c1190ff4167897418e3103d0daa12"
   RELATED_IMAGE_ODH_MOD_ARCH_AUTORAG_IMAGE:
     source: "csv"
     odh:
@@ -812,7 +812,7 @@ imageOverrides:
       digest: "sha256:38857720d5c8a9666dc834053208c257f89c52f2bd746d9626b3c64aff6533f3"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-autorag-rhel9"
-      digest: "sha256:8b9e9d7ddf385b591fb8ccaae637854117a9a8b7c34e8e186697f499663cf85d"
+      digest: "sha256:782abeed7f596e96aeb5a29357131ec647d86f791d3e408ddb9f8e7b3d645b4b"
   RELATED_IMAGE_ODH_MOD_ARCH_EVAL_HUB_IMAGE:
     source: "csv"
     odh:
@@ -820,7 +820,7 @@ imageOverrides:
       digest: "sha256:a6a1a38a5e5631ec809857733de66ef89fe6322d414a5868157ac47be0854fa8"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-eval-hub-rhel9"
-      digest: "sha256:c46732a4dafb8193d0ee5f01aabd78497a94d8806f94b2d41824785b2ff1d68d"
+      digest: "sha256:eafe65965f92b3fc34d7a944da6f2bfb2eed65698d356e97055275a6b520f24d"
   RELATED_IMAGE_ODH_MOD_ARCH_GEN_AI_IMAGE:
     source: "csv"
     odh:
@@ -828,7 +828,7 @@ imageOverrides:
       digest: "sha256:2eb87b5ba808e1ab9a6db75d3266836ac18bd48fa8f9f30e4051e2e8b0ee2331"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-gen-ai-rhel9"
-      digest: "sha256:d06e5d793c712914539b78e62528a21546f2e077cf0497d943a828d92a2b6507"
+      digest: "sha256:df2c66a8c684712bc3fd7389809331464579e8b9917c063dc66360f1e314c670"
   RELATED_IMAGE_ODH_MOD_ARCH_MAAS_IMAGE:
     source: "csv"
     odh:
@@ -836,7 +836,7 @@ imageOverrides:
       digest: "sha256:d6fee64b7ca4ef8af2057e39ee55bd3a1b006a34b79d1c850f30a6c8539a48df"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-maas-rhel9"
-      digest: "sha256:50320e8bc2614c89146472a1d2bf1803f2c1da44fd2b542f3f7f643d53752fdd"
+      digest: "sha256:a8ceb8bdaf0df570e3a9745af3ea433b6aa42be91ce10e1c43ba59bd2b13c8dc"
   RELATED_IMAGE_ODH_MOD_ARCH_MLFLOW_IMAGE:
     source: "csv"
     odh:
@@ -844,7 +844,7 @@ imageOverrides:
       digest: "sha256:2c09ff43afa47293468c7cdfac999f5c071abd271b55907851b37a5930faade6"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-mlflow-rhel9"
-      digest: "sha256:56845fd188e8560ed6bacbdc1c030e6d072ff0f806c30db863b5283fe0b8ceaa"
+      digest: "sha256:203b806a0555712fd2a090efe64b1519600f27e72bd28c46bfafb0848f1e31b6"
   RELATED_IMAGE_ODH_MOD_ARCH_MODEL_REGISTRY_IMAGE:
     source: "csv"
     odh:
@@ -852,7 +852,7 @@ imageOverrides:
       digest: "sha256:dee3b11031256bc781b063d88d413e0ea9f99081b721a271e8b641e6a74e7784"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-model-registry-rhel9"
-      digest: "sha256:491d8e6f520918d1118a57e9e4ea4b883df275c111a9a84fd854939acc0c31b5"
+      digest: "sha256:38d0ed35c14dbb93b9d7c3d10ca864c3b52bd090919fa57d00b7afa977ca3101"
   RELATED_IMAGE_ODH_NOTEBOOK_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -860,7 +860,7 @@ imageOverrides:
       digest: "sha256:277f534d115cc5dfd6f8390f7e62c3e7e24e38c4f657057dbec52f13a531108d"
     rhoai:
       base: "quay.io/rhoai/odh-notebook-controller-rhel9"
-      digest: "sha256:fefecdc637bb2ba445ddbd49dc936cec70553cabef6ff87c302c1d3c1449a764"
+      digest: "sha256:12c9f7f87f54dbb51caa4ed8bd740f04e9ae86b48db54e6a6bae177cbb7e30e8"
   RELATED_IMAGE_ODH_OBSERVABILITY_IMAGE:
     source: "csv"
     odh:
@@ -868,7 +868,7 @@ imageOverrides:
       digest: "sha256:b8c50c3e0c81d0534e4f96ab3dbe600b1f592f0076663457d0f4e2d592f42859"
     rhoai:
       base: "quay.io/rhoai/odh-observability-rhel9"
-      digest: "sha256:5600ed24a3f22884c81cfac419676315578b10a90a74a30ecfcd01a1fbbc9d5f"
+      digest: "sha256:00f86be1bab8b9e2c78f518478e26e09737614c3297b8dd2ea3a0359471de55b"
   RELATED_IMAGE_ODH_OGX_CORE_IMAGE:
     source: "csv"
     odh:
@@ -876,7 +876,7 @@ imageOverrides:
       digest: "sha256:efd9744389869a6d84254637c74445e45a54f60dfbc9f68f9911ac6d19fd8930"
     rhoai:
       base: "quay.io/rhoai/odh-ogx-core-rhel9"
-      digest: "sha256:2af75948cfc2705576fb42750270e4fcd426bd0d363de616af38c76893b1da9c"
+      digest: "sha256:1b678c4404589d257377c09993c1f9419799f4cf7537888ed019607dacb226a1"
   RELATED_IMAGE_ODH_OGX_MODULE_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -884,7 +884,7 @@ imageOverrides:
       digest: "sha256:b2449cf5240050735689db7259ac85d3e9d0a15928944601e40c61d134b568ba"
     rhoai:
       base: "quay.io/rhoai/odh-ogx-module-operator-rhel9"
-      digest: "sha256:0b0b0dc57b9c0fafbf8dfffb5a18453a59e8438d4b619b861d73d1ab1556e57f"
+      digest: "sha256:da12ac3878b13cdb84d84494b1e254ce2bff39342f4170889f405fa7d970a326"
   RELATED_IMAGE_ODH_OPENVINO_MODEL_SERVER_IMAGE:
     source: "csv"
     odh:
@@ -892,7 +892,7 @@ imageOverrides:
       digest: "sha256:aea6779e5fa366a33e02cf5f8c1937cb4ad5feeb18dae12b0619b2e775168da2"
     rhoai:
       base: "quay.io/rhoai/odh-openvino-model-server-rhel9"
-      digest: "sha256:629d8af98060816e959cd7af091fb62c21707febd7d6c1f50ad7fa51790e5cde"
+      digest: "sha256:b98d661181663c04ec617b43c1b6f16386ba0f441f80890b13fa3d94dfb38be0"
   RELATED_IMAGE_ODH_PIPELINES_COMPONENTS_IMAGE:
     source: "csv"
     odh:
@@ -900,7 +900,7 @@ imageOverrides:
       digest: "sha256:c8286045523a457010ecdcc1076a22f1b63310ccd0fa7da53ea22d1dde2a9ee3"
     rhoai:
       base: "quay.io/rhoai/odh-pipelines-components-rhel9"
-      digest: "sha256:0095bab7759c67d80b108ac8646dea7a3f31db633dc30a7355c267820a4e6c64"
+      digest: "sha256:1a2eae56e1482e40db6a35a5e44ddfcb310580153e0ccabeb4a0ae2edf4dd078"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_DATASCIENCE_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -908,7 +908,7 @@ imageOverrides:
       digest: "sha256:011fb42cd90ced502fa2597070dce5e04e3a5ae86e98b1548df7c88fb5686b08"
     rhoai:
       base: "quay.io/rhoai/odh-pipeline-runtime-datascience-cpu-py312-rhel9"
-      digest: "sha256:55e6ddd8e86566ad08e56013e412c16c9134af6d28f3dcc15ef60bab30ee8bee"
+      digest: "sha256:e47af6de5d8f2833b28bcaa11ebd83dcbc2a3a6c62f0307a53dd22d085ee8236"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_MINIMAL_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -916,7 +916,7 @@ imageOverrides:
       digest: "sha256:0ef5b992ecaaa5d3b97f50827fe242de88996c6172bcb2033948987b2189d2da"
     rhoai:
       base: "quay.io/rhoai/odh-pipeline-runtime-minimal-cpu-py312-rhel9"
-      digest: "sha256:d6bc07b585256ca7757d227ea2111bb6989ee1ce9ed8f3a5dc435ffe3461edbf"
+      digest: "sha256:ca8da771653d2a08a81ed5ceddda967de459d985dc6fa64187243871a68eff0e"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_PYTORCH_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -924,7 +924,7 @@ imageOverrides:
       digest: "sha256:d22aab6d2491167d4274fdaab6257bfa74d15fa5f90f6db54a598a126e8ece17"
     rhoai:
       base: "quay.io/rhoai/odh-pipeline-runtime-pytorch-cuda-py312-rhel9"
-      digest: "sha256:1c27f7e19026f988624a31b0d3a0b5ad73f5c992b2d4a6af85c1c1d8aedef76e"
+      digest: "sha256:6ad9a825cf88fed6fbf3f4e1aa20e73559d8fcf16927d96e237b1c0c7c873a09"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_PYTORCH_LLMCOMPRESSOR_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -932,7 +932,7 @@ imageOverrides:
       digest: "sha256:32856fb2397758a49ca27819588f9f5ea0eadc64d978e5d33837d97fa2f16cdb"
     rhoai:
       base: "quay.io/rhoai/odh-pipeline-runtime-pytorch-llmcompressor-cuda-py312-rhel9"
-      digest: "sha256:0e2e3259719ccf918fadda226556a6991bfb698437176fd19383497e494b2244"
+      digest: "sha256:2671d814511d9c364300ab022b90a3e783ca0967bae02bf57f2bddfc40506dde"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_TENSORFLOW_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -940,7 +940,7 @@ imageOverrides:
       digest: "sha256:94e5633e000742d8383fd33c15a750995165e15d9264bcd69b03c2af0a778f6f"
     rhoai:
       base: "quay.io/rhoai/odh-pipeline-runtime-tensorflow-cuda-py312-rhel9"
-      digest: "sha256:dfdf2a8ee92a8acb6bd91a8bd6dd8483a09f68abeb57240a1eae1a31028090bd"
+      digest: "sha256:99d9e1842594913afb8d93e531a1a58a81d5e89eff902d06671a31fa82c6e87d"
   RELATED_IMAGE_ODH_RAY_MODULE_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -948,7 +948,7 @@ imageOverrides:
       digest: "sha256:ba6a916390906951c84b9de0a934f9898fb1d972c145f166ee160871446e47a9"
     rhoai:
       base: "quay.io/rhoai/odh-ray-module-operator-rhel9"
-      digest: "sha256:fde18d818df512f3481c1e79ef2e7611f8d49b83f809a0b54530f017c8bd2e8c"
+      digest: "sha256:f2327a6cf7bfa1f8c18823bb4ea10d105af00e3ad825bf8b563cb81f20b9bfdb"
   RELATED_IMAGE_ODH_RHAII_CLUSTER_VALIDATOR_IMAGE:
     source: "csv"
     odh:
@@ -956,7 +956,7 @@ imageOverrides:
       digest: "sha256:30f64c9b13364d7ce5113fb8d5b809f2316f04c63c0b11f8a020910c327132f3"
     rhoai:
       base: "quay.io/rhoai/odh-rhaii-cluster-validator-rhel9"
-      digest: "sha256:2caa38cab907f6ef98ae03a033698ee13ec0496dd407751a4a0d1637e0569428"
+      digest: "sha256:05e96706ceab9c3c7218382d3d9316ccb510d564a8541e3e0ab0ee262b8bcfc0"
   RELATED_IMAGE_ODH_RHAII_VALIDATOR_TOOLS_IMAGE:
     source: "csv"
     odh:
@@ -964,7 +964,7 @@ imageOverrides:
       digest: "sha256:6dff5af7336a40dcf45cd4d9de265c11158c5adfcecc878544567a41b056c3b0"
     rhoai:
       base: "quay.io/rhoai/odh-rhaii-validator-tools-rhel9"
-      digest: "sha256:afea1e18a959e85890eeb5ff4dc802d58e4f7909a62dc354a07088733de93c6f"
+      digest: "sha256:da9edb34ed35cb6f19df64aabf617438c1af5775537af4266d374a603c46170e"
   RELATED_IMAGE_ODH_RHOAI_MCP_IMAGE:
     source: "csv"
     odh:
@@ -972,7 +972,7 @@ imageOverrides:
       digest: "sha256:4b72c60cfa399861f61c1e2619ffa55eff1003e1b6bde2b0e1c90d557ff147e0"
     rhoai:
       base: "quay.io/rhoai/odh-rhoai-mcp-rhel9"
-      digest: "sha256:85c586174f62ff0bb8f14e8765c56092617444629700899210ae72a3100b66c4"
+      digest: "sha256:8dffaf3d0c2ab9b09a10c7938f5797659ce501a5da5434d7c756bcdf5756f502"
   RELATED_IMAGE_ODH_SPARK_OPERATOR_MODULE_IMAGE:
     source: "csv"
     odh:
@@ -980,7 +980,7 @@ imageOverrides:
       digest: "sha256:52aedac86bf15f81478c86568f91072e0b202d1b1ee88bedacb12878de2a7909"
     rhoai:
       base: "quay.io/rhoai/odh-spark-operator-module-rhel9"
-      digest: "sha256:a6f0a63cc5aa3f6424f0710944f377341d99e176d42f2a0c739e0297e93b8128"
+      digest: "sha256:c8d4f42e6ab04af80c6e6577cec6497147e3d45c6c7095143f13b12a7c3d4d2e"
   RELATED_IMAGE_ODH_TA_LMES_DRIVER_IMAGE:
     source: "csv"
     odh:
@@ -988,7 +988,7 @@ imageOverrides:
       digest: "sha256:4ade3708c258388bf848911f01e9789226d968a552861cbabcbda1e30d96a17c"
     rhoai:
       base: "quay.io/rhoai/odh-ta-lmes-driver-rhel9"
-      digest: "sha256:c4aef1cb2ced0989a77a24198a9607baaf6194331c7995d5ff9a979ac2016aa4"
+      digest: "sha256:32ffc00e90cd0f05f4cc269d22bc03c325c9add27441107f787b571691ca866a"
   RELATED_IMAGE_ODH_TA_LMES_JOB_IMAGE:
     source: "csv"
     odh:
@@ -996,7 +996,7 @@ imageOverrides:
       digest: "sha256:050a2e258cad5e1b0b5dfd061b75c69397eb593f6059ef564b492a65cbcc819a"
     rhoai:
       base: "quay.io/rhoai/odh-ta-lmes-job-rhel9"
-      digest: "sha256:ebc311c0194c639520cf5bc90275fa0ccdb7e7117bd4479a1761f17b3c43e081"
+      digest: "sha256:a74d82a1ed642b4de161001ef0c48bdbc3b07f2b34c68495fd3a539e3bde88f2"
   RELATED_IMAGE_ODH_TH_TORCH_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1004,7 +1004,7 @@ imageOverrides:
       digest: "sha256:93dd3a3d67e09b16e368fe24fe0968594f26021e3f582eb6b74361d38b46fa1e"
     rhoai:
       base: "quay.io/rhoai/odh-th-torch-cpu-py312-rhel9"
-      digest: "sha256:bec190128da825849120b4cc7a4b6373742d52fa9e94628163fbe6313935a83d"
+      digest: "sha256:3dd6ea902bab42258240aad7963d5729262a79398c300e0a390740d12cc91982"
   RELATED_IMAGE_ODH_TH_TORCH_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1012,7 +1012,7 @@ imageOverrides:
       digest: "sha256:814f76a61afa84c9e77339e27e1f207d63989ad0bd9ceb560ad9adcb60e66289"
     rhoai:
       base: "quay.io/rhoai/odh-th-torch-cuda-py312-rhel9"
-      digest: "sha256:baaa9b7facd484000e0fc9e3777ef134b167f91afb0d6d893e06004cf18e4245"
+      digest: "sha256:5ba21cb625a7ab8780f511a25a320308f7a2aef5326fc9b80154d02c69816fea"
   RELATED_IMAGE_ODH_TH_TORCH_ROCM_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1020,7 +1020,7 @@ imageOverrides:
       digest: "sha256:7c8d300f3d49b286f9b051288746700e1ffb715c5eaf60c80877fca08025d810"
     rhoai:
       base: "quay.io/rhoai/odh-th-torch-rocm-py312-rhel9"
-      digest: "sha256:5ce54a7fb06ae26c6c863530e5df35cf0b06cb0c66320eb2bd3b928c77e826cc"
+      digest: "sha256:68dfa669ffc30b545ed82b8913ebe49eb9be5e5f395ea0f61a9cfcb4a9123c24"
   RELATED_IMAGE_ODH_TRAINER_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -1028,7 +1028,7 @@ imageOverrides:
       digest: "sha256:61109039963bad8dc97e9026b835f76af8fd78e62de13a1df74bb2ab12271961"
     rhoai:
       base: "quay.io/rhoai/odh-trainer-operator-rhel9"
-      digest: "sha256:41723c2f6092138452297ffbc1233dbae2befe8c8a9e0500e50d35c38c77cd90"
+      digest: "sha256:2be24fccbe2b9b4a50f20891635fb57d7c1208e7eb372014436f0be580af1914"
   RELATED_IMAGE_ODH_TRAINING_CUDA121_TORCH24_PY311_IMAGE:
     source: "csv"
     odh:
@@ -1076,7 +1076,7 @@ imageOverrides:
       digest: "sha256:8ac79e67826c7e4611fa3b3bc7b6955478430aeff1631d3d92d3e1f9a9c77b0a"
     rhoai:
       base: "quay.io/rhoai/odh-trustyai-garak-lls-provider-dsp-rhel9"
-      digest: "sha256:c9a2f0eac7fa3b76d835b9c5e82cad763544ce88614a43a3e5d5565538c12b4e"
+      digest: "sha256:3451cd19887404fdbc3834b2c496c6a681598426c756b60cb17a2ceaad6c1471"
   RELATED_IMAGE_ODH_TRUSTYAI_NEMO_GUARDRAILS_SERVER_IMAGE:
     source: "csv"
     odh:
@@ -1084,7 +1084,7 @@ imageOverrides:
       digest: "sha256:2e6b7204bc62ccedf501cacd3ec8dacdfa6f593dd5af1d94b07972389dd3943e"
     rhoai:
       base: "quay.io/rhoai/odh-trustyai-nemo-guardrails-server-rhel9"
-      digest: "sha256:c8f79fa33b75406f06cab4173db31b579c79d2a2895dbb822049211d0d16a945"
+      digest: "sha256:ee53b95c5767340684dfdd21d1ca3aed4de9730889ff9caf27d7e29bbd0ec4f0"
   RELATED_IMAGE_ODH_TRUSTYAI_RAGAS_LLS_PROVIDER_DSP_IMAGE:
     source: "csv"
     odh:
@@ -1102,7 +1102,7 @@ imageOverrides:
       digest: "sha256:643d97ee5e97bb14bc5a1f16dff666ec9018ca8fbc6e1eca0cf7a41330c4c305"
     rhoai:
       base: "quay.io/rhoai/odh-trustyai-service-py-rhel9"
-      digest: "sha256:dd44cd376a7f4b507db14a1473f0a5cafcf2c77a0ab8af4f28731ded1a227d6b"
+      digest: "sha256:fba289b999c4c15ba656adcb7020503a7429835b955146ccd619129e44f7a101"
   RELATED_IMAGE_ODH_WORKBENCHES_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -1110,7 +1110,7 @@ imageOverrides:
       digest: "sha256:e4639b4ffee36ac2f69f9e59c3ae3e2711fd8ae7b8a9b53112f469630435a924"
     rhoai:
       base: "quay.io/rhoai/odh-workbenches-controller-rhel9"
-      digest: "sha256:45b588d772e0fdfc8aac2f9198574644d46a1f5bbd80c6da7ec87d275ef21a75"
+      digest: "sha256:1a9afce7c6cf646cbaa95d7ec56dc9732b484d0147328fb52c6ed38b9edab32a"
   RELATED_IMAGE_ODH_WORKBENCH_CODESERVER_DATASCIENCE_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1118,7 +1118,7 @@ imageOverrides:
       digest: "sha256:795059598dcd7ecffcf8bf59f1e229d7c14e444e3175046cb1df59a4a02e90c4"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-codeserver-datascience-cpu-py312-rhel9"
-      digest: "sha256:75a08d93f257b7ed6d45706886f42fcb17ef0be3e80dd26edb8e15bdd0a6e0e9"
+      digest: "sha256:183c5762f841f6d4db91aa77fb97ff41cdef595ef45283518b780683aad266f0"
   RELATED_IMAGE_ODH_WORKBENCH_CODESERVER_BASELINE_CPU_PY312_C9S_IMAGE:
     source: "csv"
     odh:
@@ -1136,7 +1136,7 @@ imageOverrides:
       digest: "sha256:bb2a76f9c819b09a720165b57c8aa032d70e430bdac12921c088ff223d84eda2"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-datascience-cpu-py312-rhel9"
-      digest: "sha256:cfa6b0295b8ba803720739810b3661183fbc1c2b96a19f3ca9a4a5791ac8e89c"
+      digest: "sha256:d172c4756162be14cb4feec4a6d075b289f787de56c1448fdd6660ef35592a6c"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_MINIMAL_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1144,7 +1144,7 @@ imageOverrides:
       digest: "sha256:c8d743d5288446060918f4d0b17eab3454c61b46f802d97e2a31a2e7a73d34f2"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-minimal-cpu-py312-rhel9"
-      digest: "sha256:2844139d7af20eac47a4f4e9b8b385dc5fceb4b572f5dadb4801e4868f150166"
+      digest: "sha256:6d457420b822fcfa4c4099481673900d6b512dc6a8f9a2901deb3571cc2920eb"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_MINIMAL_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1152,7 +1152,7 @@ imageOverrides:
       digest: "sha256:55ca4282ddec9c7bc2bfad5a4ab2a3c29f5a6e441c1dcf24d041150bf9f61ae9"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-minimal-cuda-py312-rhel9"
-      digest: "sha256:926dd555e98990ceafd4ab2e70a5683d2692afb6328e7d20621040ad30e8f93b"
+      digest: "sha256:fd2a7f87dfa8abc99c6bf4a24aa7924abfd9c370c462e6102c9082ea6c75f051"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_MINIMAL_ROCM_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1160,7 +1160,7 @@ imageOverrides:
       digest: "sha256:691ef064eeb3859bca29d458e8aec7c9f5a912e456ee2289b6052f9143f36917"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-minimal-rocm-py312-rhel9"
-      digest: "sha256:1e6207082f631903953940ab08dbe5c5d6b932e797f92fbbffd0fd848a8f6d9a"
+      digest: "sha256:b853b9c62a0f62f9fc0f2016ace23367e047095cebe0124387f84803e9f1cf04"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_PYTORCH_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1168,7 +1168,7 @@ imageOverrides:
       digest: "sha256:306f552ebe893de07722928b348732c5f3e26192b871c9ab222be59d836aa329"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-pytorch-cuda-py312-rhel9"
-      digest: "sha256:06cbdabe1f87d0afc88c86ce358d76f5e2f1a2c1d4e84f07fceb318a3eb28688"
+      digest: "sha256:fe009ae67508a704d96da6d18832805bae5614a2ef198816da20f834941a0835"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_PYTORCH_LLMCOMPRESSOR_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1176,7 +1176,7 @@ imageOverrides:
       digest: "sha256:b8aeb31f7d202bc2d6eb16934738397c0e701dd0266206cdd6d01c5637bc460b"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-pytorch-llmcompressor-cuda-py312-rhel9"
-      digest: "sha256:823ac65b50c264f2c8e8fd8726c9921456329b3d4e935e6b3fedd5a218f5f59f"
+      digest: "sha256:d19c7ab70810f27cc893386d8895708464f2d459100a6da769469ee0c31ef9f2"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_TENSORFLOW_CUDA_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1184,7 +1184,7 @@ imageOverrides:
       digest: "sha256:bca60c69948d87a79fe15a6f6af1b29878525313414f25c4165634d020361dc6"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-tensorflow-cuda-py312-rhel9"
-      digest: "sha256:5f85eb6eee17bef5afbdf1519c43a857d0943b79a0b438b604e669bcb73bc2a6"
+      digest: "sha256:d75ab51fa45bf38f9895bfa3fc1a8f18710371d1cbf73f05235a7a7da678aec1"
   RELATED_IMAGE_OSE_KUBE_RBAC_PROXY_IMAGE:
     source: "csv"
     odh:
@@ -1192,7 +1192,7 @@ imageOverrides:
       digest: "sha256:cceef48808b1a22f34aa07186c1c4a7adb9a0eb0632332e2c67fbb364f1a1f6b"
     rhoai:
       base: "quay.io/rhoai/odh-kube-auth-proxy-rhel9"
-      digest: "sha256:f6104d9af5473348f411ebe3c099efaaef0325bfcfb62e8e0db784708ad8816f"
+      digest: "sha256:b26947dc03c8ba0728163aec9e7831e2a37f671785aae11df5fbdca11ea4ef1b"
   RELATED_IMAGE_ODH_DATA_CONNECT_HUB_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -1200,7 +1200,7 @@ imageOverrides:
       digest: "sha256:c3b19c373988579d9138d395558723d44203145149533af58a25e4e295638f65"
     rhoai:
       base: "quay.io/rhoai/odh-data-connect-hub-controller-rhel9"
-      digest: "sha256:0cc233177276fb7e9213c4a0dcc26b47951a41e0271ba56629f4c923cbe044fb"
+      digest: "sha256:4a72de14a81ae8d8bcdb7933f18c8e880ce14681b57b9c81e65edde43041d4c3"
   RELATED_IMAGE_ODH_OPENSHELL_CLI_IMAGE:
     source: "csv"
     odh:
@@ -1208,7 +1208,7 @@ imageOverrides:
       digest: "sha256:514dc735fa157d1e0d94231ecbb6bc49598d2e79d25a4c36ae3aab6298c1c6fa"
     rhoai:
       base: "quay.io/rhoai/odh-openshell-cli-rhel9"
-      digest: "sha256:2d2ff873ca0c1f8265e7d0341d82c12fa7a417f59ee48e0b30172e7355bc2dfd"
+      digest: "sha256:e8014bebf085e52c6b6776176849806a144402b35ee31f7a2b8ca108d6745dd7"
   RELATED_IMAGE_ODH_MOD_ARCH_NOTEBOOKS_IMAGE:
     source: "csv"
     odh:
@@ -1216,7 +1216,7 @@ imageOverrides:
       digest: "sha256:518af5e41b3cc1b9d01c1fb053129813dab37bb64a9f872f944e0602f8b511e5"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-notebooks-rhel9"
-      digest: "sha256:69ba1b42b532467dc7b293a783ee0ee5352b406c525920b7bdeda73d9d9ff726"
+      digest: "sha256:e12f753ae3eed434cdccc75ed319f1f2953fcaa084b6cb83c459e71fe55f10e0"
   RELATED_IMAGE_ODH_PIPELINE_RUNTIME_BASELINE_CPU_PY312_C9S_IMAGE:
     source: "csv"
     odh:
@@ -1229,7 +1229,7 @@ imageOverrides:
       digest: "sha256:c0c0ecbfc95f5bad21cdb028900b321d77fafa791209b042d53c805bd71fc21c"
     rhoai:
       base: "quay.io/rhoai/odh-praxis-extproc-rhel9"
-      digest: "sha256:b8423a795d459545ed4127c3236476f477db0d80a131ece671849c534bb6929d"
+      digest: "sha256:53b6553eee039c2626db78538bf33c57ce858029991e6b749b8841a965f6a4a1"
   RELATED_IMAGE_ODH_TRAINING_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -1242,7 +1242,7 @@ imageOverrides:
       digest: "sha256:f76ebcdb3d1479afb984cb10f79096ce931e16b8d7790d7b0e92a062829b2367"
     rhoai:
       base: "quay.io/rhoai/odh-trustyai-module-operator-rhel9"
-      digest: "sha256:f682f518114c11798c814f5fef4bf36d6c2f9c04cb76d7872da0747974a84ef1"
+      digest: "sha256:be4dbf5078502919744519b074f5a1616bc374fcbe20557ad895cc31089f8627"
   RELATED_IMAGE_ODH_MODELEXPRESS_IMAGE:
     component: kserve-module-operator
     source: "csv"
@@ -1251,7 +1251,7 @@ imageOverrides:
       digest: "sha256:7900859d7e38e6ef98e93ddef6841f159326c06a3054c89124eafb7cae02d040"
     rhoai:
       base: "quay.io/rhoai/odh-modelexpress-rhel9"
-      digest: "sha256:58bf6eefa543960e9ee0d9d304af8a470300629356d3573280b89d8d1d5c0439"
+      digest: "sha256:8264ecde8504cd2d8948f712103dc5f36f37442e38d414081fa6511aabfd1dab"
   RELATED_IMAGE_ODH_MODELEXPRESS_OPERATOR_IMAGE:
     component: kserve-module-operator
     source: "csv"
@@ -1260,7 +1260,7 @@ imageOverrides:
       digest: "sha256:af1cac48e7651a5ac1626889b7b2a27b2c8f053750864ab958d149d115a1b70e"
     rhoai:
       base: "quay.io/rhoai/odh-modelexpress-operator-rhel9"
-      digest: "sha256:9b9b5af44054ab9adaac280875dde96cf53c54a5e7d267ce6b7db58a1fd51fa0"
+      digest: "sha256:b3d1cb74c783736180890ff965038e281467d7289366e7b81a7f9a5eed1bdd6e"
   RELATED_IMAGE_ODH_AI_GATEWAY_CONTROLLER_IMAGE:
     source: "csv"
     odh:
@@ -1268,7 +1268,7 @@ imageOverrides:
       digest: "sha256:a266c25b5e32b7caee07c8a4b2422b1f598dfd66dc3622cf6133f3ae88961bbc"
     rhoai:
       base: "quay.io/rhoai/odh-ai-gateway-controller-rhel9"
-      digest: "sha256:d897f252617fe19253354a58e4e25ab1545965523e97e03548d3e835e308edd7"
+      digest: "sha256:8f59b2a47e2a98b1f6763e8853b6fed650793ecfbb24e6c6bda4f82861a4b22c"
   RELATED_IMAGE_ODH_EVAL_HUB_INSPECTAI_IMAGE:
     source: "csv"
     odh:
@@ -1276,7 +1276,7 @@ imageOverrides:
       digest: "sha256:90656487ee4ec37924f1e7d4803ac5a7cdfbf5be36a815b785a7192c2275719d"
     rhoai:
       base: "quay.io/rhoai/odh-eval-hub-inspectai-rhel9"
-      digest: "sha256:90856899c3fe65c7c872c8ddded4fb2e4de164a641e25272f0a111cef13c7275"
+      digest: "sha256:5c540e945670f9e8baae2710d47aa0b06508897b101cd89e7967ac4011bae7f7"
   RELATED_IMAGE_ODH_MOD_ARCH_DATA_REGISTRY_IMAGE:
     source: "csv"
     odh:
@@ -1284,7 +1284,7 @@ imageOverrides:
       digest: "sha256:ce77fdfd2bd920b4eeeb238c5785e6957f59ee5130bb8f5082d501b750e55018"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-data-registry-rhel9"
-      digest: "sha256:cf7edc54f7c1d7179ca988eef076f2358d9ff34de484eee192256921f1d6c6f3"
+      digest: "sha256:fa35835a1e3dff18376eda1688b0009630dab98bbfc049e8c4c017c5527628fd"
   RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE:
     source: "csv"
     odh:
@@ -1292,7 +1292,7 @@ imageOverrides:
       digest: "sha256:295dcca3626d0746185ccd0e9971b73cce6a878a39f8f716b46869a99c4b9ce9"
     rhoai:
       base: "quay.io/rhoai/odh-autorag-inference-rhel9"
-      digest: "sha256:52af3c4febd32837121c2c52a758c41285776f08fc24d1d5d74f0caae8d43e1e"
+      digest: "sha256:f8ab4505546a95d6840a4a506be7a9c00299474d4a2efc0eb453781391499b31"
   RELATED_IMAGE_ODH_EVAL_HUB_LIGHTEVAL_IMAGE:
     source: "csv"
     odh:
@@ -1300,7 +1300,7 @@ imageOverrides:
       digest: "sha256:7e2e1aafc314342c212725ef93c6a63d0941f0dce6bf49c98d023f041b875f43"
     rhoai:
       base: "quay.io/rhoai/odh-eval-hub-lighteval-rhel9"
-      digest: "sha256:3a9e8d9e5f5255ee846f4b8f87ec68b651e0d5e60b5d27d13c039c8a8128469d"
+      digest: "sha256:2783a4f8fd4f248708b922b5da969cd626955fe3be1c2bb04809c0f1efcb08a7"
   RELATED_IMAGE_ODH_LLM_D_COORDINATOR_IMAGE:
     source: "csv"
     odh:
@@ -1313,7 +1313,7 @@ imageOverrides:
       digest: "sha256:6b89f2569444a092ae383b28c1b4b75e130e79d55d5073b8757ae6991360e839"
     rhoai:
       base: "quay.io/rhoai/odh-openshell-sandbox-rhel9"
-      digest: "sha256:e32ed77a90623fcbb53f626b1e1491b75d96af058f5cdfcfa10004eed2d2c921"
+      digest: "sha256:72770932859dac2cfd8a786834929de2dc6aa9de4f25ee84678e0a19075329de"
   RELATED_IMAGE_ODH_PRAXIS_AI_GRID_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -1323,12 +1323,12 @@ imageOverrides:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-cli-rhel9"
-      digest: "sha256:03e1deeef0c32ac42d6cd0735e95f6dcd3bf5dfda294d9e5802efe35831ef46c"
+      digest: "sha256:5892359d8d5fef9d2c652f8b0f77e0ed78a4ab15666a970789704cfe0cc4e8f2"
   RELATED_IMAGE_ODH_MUST_GATHER_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-must-gather-rhel9"
-      digest: "sha256:07e4bacef769e0fe8520423374a0e53758ea757dbc007653cdefec830d45d3fc"
+      digest: "sha256:6eda27c16c577679417663fe6712fedfa2c0d0023e96e788081484b7c5d46068"
   RELATED_IMAGE_ODH_MOD_ARCH_DATA_CONNECT_HUB_IMAGE:
     source: "csv"
     odh:
@@ -1336,17 +1336,17 @@ imageOverrides:
       digest: "sha256:5f5d5f96fd8ba55c38e6bcffdd475fc4e959c4a4dd4f6dc6cd44d383b864daf4"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-data-connect-hub-rhel9"
-      digest: "sha256:df3fbf8605ac60ab5c415d6fbcb46e88965b216db59592c63791910932996a52"
+      digest: "sha256:11e64528895dab59bc8ef936c33d59a594d18b290fae849f4655a6512c6655a1"
   RELATED_IMAGE_ODH_OPENSHELL_GATEWAY_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-openshell-gateway-rhel9"
-      digest: "sha256:459f9e4368d8a68d2e848ccca98886de0b8ea282735fd984e5a250ed49d5e764"
+      digest: "sha256:9bde766d6a49ff598923a13059e53b6e11d77fff50478a24fd17e913c88e34de"
   RELATED_IMAGE_ODH_OPENSHELL_SUPERVISOR_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-openshell-supervisor-rhel9"
-      digest: "sha256:20b5d51d4627307089a49b3070e697446ca3649f97efdff91938c226e499f726"
+      digest: "sha256:d316c28509b3826f38733b2f19f7c38c06b0f2305de80f78772f3d7a8c741366"
   RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_UNIVERSAL_CPU_PY312_C9S_IMAGE:
     source: "csv"
     odh:
@@ -1356,7 +1356,7 @@ imageOverrides:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-jupyter-universal-cpu-py312-rhel9"
-      digest: "sha256:1ced193a142ec61bc02041835a100b03dcd3e680f0988e303d8e38e4a753c91f"
+      digest: "sha256:fe188d8777df2715fc29fe02aa543b49c4d155e64420d8d03c80e63298957fdc"
   RELATED_IMAGE_ODH_LLM_D_KV_PVC_EVICTOR_IMAGE:
     source: "csv"
     odh:
@@ -1364,7 +1364,7 @@ imageOverrides:
       digest: "sha256:957e87db313fc58e8426bb664c6674e5bd0558efcc467af2839f1a0624d0d815"
     rhoai:
       base: "quay.io/rhoai/odh-llm-d-kv-pvc-evictor-rhel9"
-      digest: "sha256:f3cc2153bbb728e3b91a62579837fc2b29d80326da84f7ad88e613e69ce1199e"
+      digest: "sha256:324ef987f47dfa67064ce72d3822be36506c3bbfcff4ac045157e3c06f069eb8"
   RELATED_IMAGE_ODH_DB_OPERATOR_IMAGE:
     source: "csv"
     odh:
@@ -1372,27 +1372,27 @@ imageOverrides:
       digest: "sha256:2026caf84109671986dc2f426a686b96812a599f0d340dda5fb348e51c586d2d"
     rhoai:
       base: "quay.io/rhoai/odh-db-operator-rhel9"
-      digest: "sha256:0c1216b89eecb0ecda9c0e14f56a75c68479e20c0fb9e3c7817778a46a64515c"
+      digest: "sha256:8c8b46813fa54563f82f6ab673d6ab2612c712e9bf62510c24ff812cd470fa9d"
   RELATED_IMAGE_ODH_FEAST_MCP_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-feast-mcp-rhel9"
-      digest: "sha256:af52e5fac9ed0588094f12176d0df0b6d09ca33627ee2fa487d800702df69d09"
+      digest: "sha256:d1c39a46d9dd71a52ca9baad6cf66173965d281c483b1a4ac8c355b311213d9a"
   RELATED_IMAGE_ODH_OPENSHELL_DASHBOARD_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-openshell-dashboard-rhel9"
-      digest: "sha256:41fdd1ea06a3a88f70b2116e65136601eeceb0e00e743fdd907d5d4baa9d86d9"
+      digest: "sha256:f49988f60b85abcd1bbf76fba7382be66f9c15bfd3f869cf3a0a48012d2adc91"
   RELATED_IMAGE_ODH_PRAXIS_AI_GRID_ENROLLMENT_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-praxis-ai-grid-enrollment-rhel9"
-      digest: "sha256:a85b092adbced0f8ad908889636e82e5ca2b1d294130a1455f0f663925803697"
+      digest: "sha256:a68a67456d87b641b4b4cc46188509a5ac51a7652e26d84bdb7775e1f0d26e74"
   RELATED_IMAGE_ODH_PRAXIS_AI_GRID_GATEWAY_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-praxis-ai-grid-gateway-rhel9"
-      digest: "sha256:94db347a954b5f168c27597567bf1d3ec56ca0ed7e9c1f96b2fe01656ee6a5f4"
+      digest: "sha256:7ab9a78d7fd8c76f022fbe909927cef8fbec359857f76276b7e7a0f66cc61594"
   RELATED_IMAGE_ODH_WORKBENCH_CODESERVER_MINIMAL_CPU_PY312_IMAGE:
     source: "csv"
     odh:
@@ -1400,7 +1400,7 @@ imageOverrides:
       digest: "sha256:b3db32bb89b499cb51a745363330ab78b08c4f9bbc1e8471bc482526c10a73b7"
     rhoai:
       base: "quay.io/rhoai/odh-workbench-codeserver-minimal-cpu-py312-rhel9"
-      digest: "sha256:9c8477441b42daf94c5dcd08949cb8fe96cf1802eadc2c62b9b158a41e22256c"
+      digest: "sha256:edaa30eede7234fedcb33532900f55499c7dd8cd7277013590243eaebb002fad"
   RELATED_IMAGE_OSC_STORAGE_HELPER_IMAGE:
     source: "csv"
     odh:
@@ -1412,20 +1412,30 @@ imageOverrides:
   RELATED_IMAGE_RHAII_VLLM_CPU_PZ_FAST_1_IMAGE:
     source: "csv"
     rhoai:
-      base: "quay.io/rhoai/odh-vllm-cpu-rhel9"
-      digest: "sha256:d5a0acf592967aded878428f9c0c91e67a402a3a68c4baeb14b69305e4d7e71c"
+      base: "registry.redhat.io/rhaii/vllm-cpu-pz-rhel9"
+      digest: "sha256:dcc17684159a5c79415a47324ac1c402f156daa8c6d6b259951019035bc5309b"
   RELATED_IMAGE_RHAII_VLLM_CPU_PZ_FAST_2_IMAGE:
     source: "csv"
     rhoai:
-      base: "quay.io/rhoai/odh-vllm-cpu-rhel9"
-      digest: "sha256:d5a0acf592967aded878428f9c0c91e67a402a3a68c4baeb14b69305e4d7e71c"
+      base: "registry.redhat.io/rhaii/vllm-cpu-pz-rhel9"
+      digest: "sha256:dcc17684159a5c79415a47324ac1c402f156daa8c6d6b259951019035bc5309b"
   RELATED_IMAGE_RHAII_VLLM_CPU_PZ_IMAGE:
     source: "csv"
     rhoai:
-      base: "quay.io/rhoai/odh-vllm-cpu-rhel9"
-      digest: "sha256:d5a0acf592967aded878428f9c0c91e67a402a3a68c4baeb14b69305e4d7e71c"
+      base: "registry.redhat.io/rhaii/vllm-cpu-pz-rhel9"
+      digest: "sha256:dcc17684159a5c79415a47324ac1c402f156daa8c6d6b259951019035bc5309b"
   RELATED_IMAGE_ODH_MOD_ARCH_AI_SAFETY_IMAGE:
     source: "csv"
     rhoai:
       base: "quay.io/rhoai/odh-mod-arch-ai-safety-rhel9"
-      digest: "sha256:a011f9556f69397d70115b561b235da79a87d7718181f9fc052c98d66c3f2c4b"
+      digest: "sha256:da2c0912eb1de22902fe750b256f1689462187795120b8805ac383361b0f7079"
+  RELATED_IMAGE_ODH_EVAL_HUB_PROMPTFOO_IMAGE:
+    source: "csv"
+    rhoai:
+      base: "quay.io/rhoai/odh-eval-hub-promptfoo-rhel9"
+      digest: "sha256:9eb7480d178ba204c22aaaa829024f009d070798a7b12a9adaf783cdd544cce3"
+  RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_PYTORCH_SPYRE_PY312_IMAGE:
+    source: "csv"
+    rhoai:
+      base: "quay.io/rhoai/odh-workbench-jupyter-pytorch-spyre-py312-rhel9"
+      digest: "sha256:a5c761757f142cb817d97973ce5cc37da200924ea47dd3ad2d5da25502cd7505"
