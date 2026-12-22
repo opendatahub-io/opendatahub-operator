@@ -175,10 +175,15 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 		OwnsGVK(gvk.CertManagerCertificate, reconciler.Dynamic(reconciler.CrdExists(gvk.CertManagerCertificate))).
 		// Only the default provider Service is read to detect an unset ingress mode.
 		// Additional provider Services do not affect reconciliation or readiness.
+		// Backend Services in the allowed namespaces are watched for port-set
+		// changes, so a renamed port re-renders its section-pinned BackendTLSPolicy.
 		Watches(
 			&corev1.Service{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
-			reconciler.WithPredicates(resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace())),
+			reconciler.WithPredicates(predicate.Or(
+				resources.GatewayProviderService(GetDefaultGatewayName(), GetGatewayNamespace()),
+				backendServicePortsChanged(),
+			)),
 		).
 		Watches(
 			&operatorv1.IngressController{},
@@ -209,7 +214,9 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				handlers.ToNamed(serviceApi.GatewayConfigName)),
 			reconciler.WithPredicates(gatewayCRDWatchPredicate()),
 		).
-		// Watch Gateway certificates, referenced secrets, and XKS cert-manager TLS Secrets.
+		// Watch Gateway certificates, referenced secrets, XKS cert-manager TLS
+		// Secrets, and the platform issuer's CA Secret (so a rotated issuer CA
+		// refreshes the backend TLS trust bundle without an unrelated reconcile).
 		Watches(
 			&corev1.Secret{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
@@ -220,12 +227,15 @@ func (h *ServiceHandler) NewReconciler(ctx context.Context, mgr ctrl.Manager) er
 				resources.GatewayCertificateSecret(func(obj client.Object) bool {
 					return IsXKSCertManagerSecret(ctx, mgr.GetClient(), obj, GetGatewayNamespace())
 				}),
+				resources.GatewayCertificateSecret(func(obj client.Object) bool {
+					return isPlatformIssuerCASecret(ctx, mgr.GetClient(), obj)
+				}),
 			)),
 		).
 		Watches(
 			&gwapiv1.HTTPRoute{},
 			reconciler.WithEventHandler(handlers.ToNamed(serviceApi.GatewayConfigName)),
-			reconciler.WithPredicates(resources.HTTPRouteReferencesGateway(GetDefaultGatewayName(), GetGatewayNamespace())),
+			reconciler.WithPredicates(resources.HTTPRouteReferencesConfiguredGateway(ctx, mgr.GetClient(), GetDefaultGatewayName(), GetGatewayNamespace())),
 		).
 		// Reconcile when the gateway-namespace service CA bundle rotates, so
 		// the backend TLS trust bundle is refreshed.

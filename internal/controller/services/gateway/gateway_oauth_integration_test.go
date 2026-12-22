@@ -361,6 +361,24 @@ func TestOAuthBackendTLSPolicy(t *testing.T) {
 	RunBackendTLSPolicyTest(t, GetOAuthTestSetup())
 }
 
+// TestOAuthAdditionalIngressBackendTLSPolicy validates that a route created on an
+// additional ingress gateway renders and collects its BackendTLSPolicy.
+func TestOAuthAdditionalIngressBackendTLSPolicy(t *testing.T) {
+	RunAdditionalIngressBackendTLSPolicyTest(t, GetOAuthTestSetup())
+}
+
+// TestOAuthBackendTLSPortRename validates that renaming a backend Service port
+// rebuilds the section-pinned BackendTLSPolicy.
+func TestOAuthBackendTLSPortRename(t *testing.T) {
+	RunBackendTLSPortRenameTest(t, GetOAuthTestSetup())
+}
+
+// TestOAuthPlatformIssuerCARotation validates that rotating the platform issuer
+// CA Secret refreshes the backend TLS trust bundle.
+func TestOAuthPlatformIssuerCARotation(t *testing.T) {
+	RunPlatformIssuerCARotationTest(t, GetOAuthTestSetup())
+}
+
 // TestOAuthOCPRouteCreation validates OCP Route creation in OAuth mode (delegates to RunOCPRouteCreationTest).
 func TestOAuthOCPRouteCreation(t *testing.T) {
 	RunOCPRouteCreationTest(t, GetOAuthTestSetup(), DefaultGatewayHost(OAuthClusterDomain))

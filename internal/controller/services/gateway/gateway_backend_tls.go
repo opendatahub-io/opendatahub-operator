@@ -29,12 +29,16 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	infrav1 "github.com/opendatahub-io/opendatahub-operator/v2/api/infrastructure/v1"
+	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
@@ -244,9 +248,12 @@ func fetchServiceCA(ctx context.Context, cli client.Client) (string, error) {
 	return cm.Data[ServiceCAConfigMapKey], nil
 }
 
-// Absent PKI returns "" without error; an unreadable existing Secret errors
-// (no silent reduced bundle).
-func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
+// resolvePlatformIssuerCASecretRef resolves the name and namespace of the CA
+// Secret backing certSpec's platform issuer, without reading the Secret
+// itself. Shared by fetchPlatformIssuerCA (render path) and the Secret watch
+// predicate (isPlatformIssuerCASecret), so the two cannot resolve different
+// secrets.
+func resolvePlatformIssuerCASecretRef(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, string, error) {
 	issuerName, issuerKind := resolveIssuerRef(certSpec)
 
 	issuer := &unstructured.Unstructured{}
@@ -260,7 +267,7 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		secretNamespace = certmanager.DefaultBootstrapConfig().CertManagerNamespace
 	default:
 		// A typo must fail the reconcile, not silently resolve the wrong issuer.
-		return "", fmt.Errorf("unsupported platform issuer kind %q", issuerKind)
+		return "", "", fmt.Errorf("unsupported platform issuer kind %q", issuerKind)
 	}
 	issuer.SetName(issuerName)
 
@@ -269,16 +276,30 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 		Namespace: issuer.GetNamespace(),
 	}, issuer); err != nil {
 		if k8serr.IsNotFound(err) || meta.IsNoMatchError(err) {
-			return "", nil
+			return "", "", nil
 		}
-		return "", fmt.Errorf("failed to read %s %s: %w", issuerKind, issuerName, err)
+		return "", "", fmt.Errorf("failed to read %s %s: %w", issuerKind, issuerName, err)
 	}
 
 	secretName, found, err := unstructured.NestedString(issuer.Object, "spec", "ca", "secretName")
 	if err != nil {
-		return "", fmt.Errorf("failed to read CA secret reference from %s %s: %w", issuerKind, issuerName, err)
+		return "", "", fmt.Errorf("failed to read CA secret reference from %s %s: %w", issuerKind, issuerName, err)
 	}
 	if !found || secretName == "" {
+		return "", "", nil
+	}
+
+	return secretName, secretNamespace, nil
+}
+
+// Absent PKI returns "" without error; an unreadable existing Secret errors
+// (no silent reduced bundle).
+func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *infrav1.CertificateSpec) (string, error) {
+	secretName, secretNamespace, err := resolvePlatformIssuerCASecretRef(ctx, cli, certSpec)
+	if err != nil {
+		return "", err
+	}
+	if secretName == "" {
 		return "", nil
 	}
 
@@ -305,6 +326,24 @@ func fetchPlatformIssuerCA(ctx context.Context, cli client.Client, certSpec *inf
 	return "", nil
 }
 
+// isPlatformIssuerCASecret reports whether obj is the CA Secret currently
+// resolved for the GatewayConfig singleton's configured platform issuer.
+// Used as a watch predicate so that creating, updating, or rotating that
+// Secret triggers a reconcile instead of waiting for an unrelated event.
+func isPlatformIssuerCASecret(ctx context.Context, cli client.Client, obj client.Object) bool {
+	gatewayConfig := &serviceApi.GatewayConfig{}
+	if err := cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, gatewayConfig); err != nil {
+		return false
+	}
+
+	secretName, secretNamespace, err := resolvePlatformIssuerCASecretRef(ctx, cli, gatewayConfig.Spec.Certificate)
+	if err != nil || secretName == "" {
+		return false
+	}
+
+	return obj.GetName() == secretName && obj.GetNamespace() == secretNamespace
+}
+
 // BackendTLSNamespaces returns the namespaces backend TLS verification
 // reads HTTPRoutes from: the gateway and applications namespaces, matching
 // the listener's allowedRoutes. The HTTPRoute informer scope in cmd/main.go
@@ -319,6 +358,77 @@ func backendTLSAllowedNamespaces() map[string]bool {
 		allowed[namespace] = true
 	}
 	return allowed
+}
+
+// backendServicePortsChanged matches Service events in the namespaces backend
+// TLS verification reads, whenever the port set a rendered policy could pin
+// changes: creation and deletion of a Service in scope, and updates that add,
+// remove, or rename TCP ports. Other Service edits do not affect any rendered
+// BackendTLSPolicy and must not reconcile.
+func backendServicePortsChanged() predicate.Predicate {
+	// The allowed namespaces are fixed once the cluster is initialized; the
+	// Service informer is cluster-wide, so this runs on every Service event.
+	allowedNamespaces := backendTLSAllowedNamespaces()
+
+	inScope := func(obj client.Object) bool {
+		return obj != nil && allowedNamespaces[obj.GetNamespace()]
+	}
+
+	// buildBackendTLSPolicies pins sectionName to the name of each TCP port,
+	// keyed by port number — but switches to a whole-Service policy when the
+	// Service has at most one port of ANY protocol. Both facts must be
+	// compared: the TCP map, and the all-protocol one-port boundary.
+	servicePorts := func(obj client.Object) ([]string, int, bool) {
+		svc, ok := obj.(*corev1.Service)
+		if !ok {
+			unstr, isUnstructured := obj.(*unstructured.Unstructured)
+			if !isUnstructured {
+				return nil, 0, false
+			}
+			svc = &corev1.Service{}
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(unstr.Object, svc); err != nil {
+				return nil, 0, false
+			}
+		}
+
+		ports := make([]string, 0, len(svc.Spec.Ports))
+		for _, port := range svc.Spec.Ports {
+			if port.Protocol == "" || port.Protocol == corev1.ProtocolTCP {
+				ports = append(ports, fmt.Sprintf("%d:%s", port.Port, port.Name))
+			}
+		}
+		return ports, len(svc.Spec.Ports), true
+	}
+
+	portsEqual := func(oldObj, newObj client.Object) bool {
+		oldPorts, oldTotal, oldOK := servicePorts(oldObj)
+		newPorts, newTotal, newOK := servicePorts(newObj)
+		if !oldOK || !newOK {
+			// Unreadable forms fail open: an extra reconcile is harmless, a
+			// missed port rename leaves a stale sectionName.
+			return false
+		}
+		slices.Sort(oldPorts)
+		slices.Sort(newPorts)
+
+		return slices.Equal(oldPorts, newPorts) &&
+			(oldTotal <= 1) == (newTotal <= 1)
+	}
+
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return inScope(e.Object)
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return inScope(e.ObjectNew) && !portsEqual(e.ObjectOld, e.ObjectNew)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return inScope(e.Object)
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return inScope(e.Object)
+		},
+	}
 }
 
 // Operator-owned means the part-of label plus allowed namespaces; foreign
@@ -486,7 +596,7 @@ func buildBackendTLSPolicies(
 		portName, ok := portNames[referencedPort]
 		if !ok {
 			// The backend keeps the wildcard rule until the Service exposes
-			// the port again (watch gap tracked in RHAI-60405).
+			// the port again.
 			logf.FromContext(ctx).V(1).Info("route references a port the Service does not expose; keeping the wildcard rule",
 				"service", backend.Name, "namespace", backend.Namespace, "port", referencedPort)
 			continue
