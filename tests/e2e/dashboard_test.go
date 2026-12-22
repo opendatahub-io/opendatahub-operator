@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -683,6 +684,21 @@ func (tc *DashboardTestCtx) validateConfigMapDeletionRecovery(t *testing.T) {
 
 			tc.EnsureResourceDeletedThenRecreated(
 				WithMinimalObject(gvk.ConfigMap, resources.NamespacedNameFromObject(&resource)),
+				WithRecreationAbort(t, func() (bool, string) {
+					if moduleSlug == "" {
+						return false, ""
+					}
+
+					phase := tc.modulePhase(moduleSlug)
+					if phase == "" || phase == "Deployed" {
+						return false, ""
+					}
+
+					return true, fmt.Sprintf(
+						"module %q became phase %q during deletion recovery, so its manifests are no longer re-applied by the dashboard-operator",
+						moduleSlug, phase,
+					)
+				}),
 			)
 		})
 	}
