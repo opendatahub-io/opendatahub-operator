@@ -5,6 +5,7 @@ import (
 	"context"
 	"testing"
 
+	operatorv1 "github.com/openshift/api/operator/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -13,7 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
-	dscv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v2"
+	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/upgrade"
@@ -26,9 +27,9 @@ func TestMarkUninstallInProgress(t *testing.T) {
 	g := NewWithT(t)
 	ctx := t.Context()
 
-	dsc := &dscv2.DataScienceCluster{
+	dsc := &dscApi.DataScienceCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-dsc"},
-		Status: dscv2.DataScienceClusterStatus{
+		Status: dscApi.DataScienceClusterStatus{
 			Status: common.Status{
 				Phase: status.PhaseReady,
 				Conditions: []common.Condition{{
@@ -40,6 +41,8 @@ func TestMarkUninstallInProgress(t *testing.T) {
 			},
 		},
 	}
+	dsc.Spec.Components.Data.DataConnectHub.ManagementState = operatorv1.Managed
+	dsc.Spec.Components.Data.DataConnectHub.Namespace = "dch-test"
 	dsci := &dsciv2.DSCInitialization{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-dsci"},
 		Status: dsciv2.DSCInitializationStatus{
@@ -74,9 +77,11 @@ func TestMarkUninstallInProgress(t *testing.T) {
 	r := &SetupControllerReconciler{Client: cli}
 	g.Expect(r.markUninstallInProgress(ctx)).To(Succeed())
 
-	updatedDSC := &dscv2.DataScienceCluster{}
+	updatedDSC := &dscApi.DataScienceCluster{}
 	g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(dsc), updatedDSC)).To(Succeed())
 	g.Expect(updatedDSC.Status.Phase).To(Equal(status.PhaseNotReady))
+	g.Expect(updatedDSC.Spec.Components.Data.DataConnectHub.ManagementState).To(Equal(operatorv1.Managed))
+	g.Expect(updatedDSC.Spec.Components.Data.DataConnectHub.Namespace).To(Equal("dch-test"))
 	assertUninstallCondition(g, updatedDSC.Status.Conditions, status.ConditionTypeReady, metav1.ConditionFalse)
 
 	updatedDSCI := &dsciv2.DSCInitialization{}

@@ -18,7 +18,6 @@ import (
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
-	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/deploy"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
@@ -105,9 +104,11 @@ func (r *DSCInitializationReconciler) createAppNamespace(ctx context.Context, ns
 		labels.SecurityEnforce: "baseline",
 	}
 
-	// label for RHOAI platforms so OpenShift cluster monitoring can discover
-	// ServiceMonitors deployed in the applications namespace.
-	if platform == cluster.ManagedRhoai || platform == cluster.SelfManagedRhoai {
+	// Label the applications namespace for SelfManagedRhoai so OpenShift cluster
+	// monitoring can discover ServiceMonitors deployed in it. This is only a
+	// namespace label: it does not change the Monitoring CR or its management
+	// state, and OpenDataHub does not receive it from this condition.
+	if platform == cluster.SelfManagedRhoai {
 		labelList[labels.ClusterMonitoring] = labels.True
 	}
 
@@ -165,24 +166,13 @@ func ReconcileDefaultNetworkPolicy(
 			Namespace: dscInit.Spec.ApplicationsNamespace,
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			// The dashboard-redirect proxy carries its own narrow ingress policy
-			// reconciled by the gateway controller. NetworkPolicies are additive,
-			// so the broad baseline must not select those pods, or it would grant
-			// what the narrow policy denies. NotIn also matches pods without the
-			// label, preserving the baseline for every other workload.
-			PodSelector: metav1.LabelSelector{
-				MatchExpressions: []metav1.LabelSelectorRequirement{{
-					Key:      "app",
-					Operator: metav1.LabelSelectorOpNotIn,
-					Values:   []string{gateway.DashboardRedirectName},
-				}},
-			},
 			Ingress: []networkingv1.NetworkPolicyIngressRule{{
 				From: createNetworkPolicyPeer(labels.ODH.OwnedNamespace, labels.True)}, {
 				From: createNetworkPolicyPeer(labels.CustomizedAppNamespace, labels.True)}, {
 				From: createNetworkPolicyPeer("network.openshift.io/policy-group", "ingress")}, {
 				From: createNetworkPolicyPeer("kubernetes.io/metadata.name", "openshift-host-network")}, {
 				From: createNetworkPolicyPeer("kubernetes.io/metadata.name", "openshift-monitoring")}, {
+				From: createNetworkPolicyPeer("network.openshift.io/policy-group", "monitoring")}, {
 				From: createNetworkPolicyPeer("kubernetes.io/metadata.name", "openshift-cluster-observability-operator")},
 			},
 			PolicyTypes: []networkingv1.PolicyType{

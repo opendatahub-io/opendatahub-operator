@@ -276,7 +276,7 @@ func TestSymlinkPlatformManifests(t *testing.T) {
 	}
 
 	testManifests := map[string]string{
-		"osd-configs":      "config/osd-configs",
+		"example-configs":  "config/example-configs",
 		"hardwareprofiles": "config/hardwareprofiles",
 	}
 

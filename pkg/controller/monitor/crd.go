@@ -41,6 +41,8 @@ func CheckRequiredAPIs(ctx context.Context, cli client.Client, apis []RequiredAP
 
 	var unusable []string
 	var indeterminate []string
+	var failureKinds []FailureKind
+	var unknownKinds []FailureKind
 	var readErrors *multierror.Error
 
 	for _, api := range apis {
@@ -57,8 +59,10 @@ func CheckRequiredAPIs(ctx context.Context, cli client.Client, apis []RequiredAP
 		switch result.ConditionStatus() {
 		case metav1.ConditionFalse:
 			unusable = append(unusable, result.Message)
+			failureKinds = append(failureKinds, result.Kind)
 		case metav1.ConditionUnknown:
 			indeterminate = append(indeterminate, result.Message)
+			unknownKinds = append(unknownKinds, result.Kind)
 		case metav1.ConditionTrue:
 		}
 	}
@@ -70,14 +74,20 @@ func CheckRequiredAPIs(ctx context.Context, cli client.Client, apis []RequiredAP
 			}
 		}
 
-		return Failed("%s", strings.Join(append(unusable, indeterminate...), "; ")), nil
+		result := Failed("%s", strings.Join(append(unusable, indeterminate...), "; "))
+		result.Kind = dominantFailureKind(failureKinds)
+		return result, nil
 	}
 	if readErrors != nil {
 		return CheckResult{}, readErrors.ErrorOrNil()
 	}
 
 	if len(indeterminate) > 0 {
-		return Indeterminate("%s", strings.Join(indeterminate, "; ")), nil
+		result := Indeterminate("%s", strings.Join(indeterminate, "; "))
+		if kind, ok := singleFailureKind(unknownKinds); ok {
+			result.Kind = kind
+		}
+		return result, nil
 	}
 
 	return Passed(), nil
@@ -87,24 +97,68 @@ func checkRequiredAPI(ctx context.Context, cli client.Client, api RequiredAPI) (
 	crd, err := cluster.GetCRD(ctx, cli, api.CRDName)
 	switch {
 	case k8serr.IsNotFound(err):
-		return Failed("%s: CRD not found", api.CRDName), nil
+		return failedKind(FailureKindCRDNotFound, "%s: CRD not found", api.CRDName), nil
 	case err != nil:
 		return CheckResult{}, fmt.Errorf("%s: failed to check CRD presence: %w", api.CRDName, err)
 	}
 
 	if apihelpers.IsCRDConditionTrue(&crd, apiextensionsv1.Terminating) {
-		return Failed("%s: CRD is terminating", api.CRDName), nil
+		return failedKind(FailureKindCRDTerminating, "%s: CRD is terminating", api.CRDName), nil
 	}
 
 	if version := api.GVK.Version; version != "" && !servesVersion(&crd, version) {
-		return Failed("%s: CRD does not serve version %s", api.CRDName, version), nil
+		return failedKind(FailureKindCRDUnservedVersion, "%s: CRD does not serve version %s", api.CRDName, version), nil
 	}
 
 	if !apihelpers.IsCRDConditionTrue(&crd, apiextensionsv1.Established) {
-		return Indeterminate("%s: CRD is not established", api.CRDName), nil
+		return indeterminateKind(FailureKindCRDNotEstablished, "%s: CRD is not established", api.CRDName), nil
 	}
 
 	return Passed(), nil
+}
+
+func failedKind(kind FailureKind, format string, args ...any) CheckResult {
+	result := Failed(format, args...)
+	result.Kind = kind
+	return result
+}
+
+func indeterminateKind(kind FailureKind, format string, args ...any) CheckResult {
+	result := Indeterminate(format, args...)
+	result.Kind = kind
+	return result
+}
+
+// dominantFailureKind picks the remediation class when several CRDs fail.
+// Absence outranks an unserved version, which outranks a terminating CRD.
+// That matches the order callers use to choose an install or upgrade message.
+func dominantFailureKind(kinds []FailureKind) FailureKind {
+	rank := map[FailureKind]int{
+		FailureKindCRDTerminating:     1,
+		FailureKindCRDUnservedVersion: 2,
+		FailureKindCRDNotFound:        3,
+	}
+	var best FailureKind
+	bestRank := 0
+	for _, kind := range kinds {
+		if rank[kind] > bestRank {
+			best = kind
+			bestRank = rank[kind]
+		}
+	}
+	return best
+}
+
+func singleFailureKind(kinds []FailureKind) (FailureKind, bool) {
+	if len(kinds) == 0 || kinds[0] == "" {
+		return "", false
+	}
+	for _, kind := range kinds[1:] {
+		if kind != kinds[0] {
+			return "", false
+		}
+	}
+	return kinds[0], true
 }
 
 func servesVersion(crd *apiextensionsv1.CustomResourceDefinition, version string) bool {

@@ -88,6 +88,7 @@ import (
 	dscictrl "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/dscinitialization"
 	mr "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	modulebuiltin "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/builtin"
+	pmctrl "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/platformmodules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/auth"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/certconfigmapgenerator"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/services/gateway"
@@ -97,8 +98,8 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/bootstrap"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
-	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/logger"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
@@ -124,13 +125,7 @@ var (
 		componentApi.KueueComponentName: kueue.NewHandler(),
 	}
 
-	// Component runlevel assignments.
-	//
-	// 20 — core AI/ML, all independent; gateway deps are on GatewayConfig
-	//      service (separate lifecycle), not on other components.
-	// 31 — serving stack co-deployed together (kserve, modelcontroller, kueue).
-	// 32 — independent extensions, no KServe dependency.
-	// 33 — components that require KServe to be Ready.
+	// In-tree component runlevels in the unified provisioning DAG.
 	componentRunlevels = map[string]dag.Runlevel{
 		componentApi.KueueComponentName: dag.RL(31),
 	}
@@ -192,24 +187,24 @@ func initServices(_ context.Context, p common.Platform) error {
 }
 
 func registerComponents() {
-	for name, handler := range existingComponents {
+	for _, name := range slices.Sorted(maps.Keys(existingComponents)) {
+		handler := existingComponents[name]
 		rl := dag.RL(99)
 		if r, ok := componentRunlevels[name]; ok {
 			rl = r
 		}
 
 		cr.Add(handler, cr.WithRunlevel(rl))
-		provision.Add(name, provision.KindComponent, rl)
 
 		if !flags.IsComponentEnabled(name) {
 			cr.Disable(name)
-			provision.Disable(name)
 		}
 	}
 }
 
 func registerServices() {
-	for name, handler := range existingServices {
+	for _, name := range slices.Sorted(maps.Keys(existingServices)) {
+		handler := existingServices[name]
 		sr.Add(handler)
 		if !flags.IsServiceEnabled(name) {
 			sr.Disable(name)
@@ -225,11 +220,9 @@ func registerModules() {
 			mr.WithConfigSource(registration.ConfigSource),
 		}
 		mr.Add(registration.Handler, opts...)
-		provision.Add(name, provision.KindModule, registration.Runlevel)
 
 		if !flags.IsModuleEnabled(name) {
 			mr.Disable(name)
-			provision.Disable(name)
 		}
 	}
 }
@@ -241,11 +234,11 @@ func main() { //nolint:funlen,maintidx,gocyclo
 	viper.AutomaticEnv()
 
 	// Register component/service suppression flags (before pflag.Parse)
-	if err := flags.RegisterComponentSuppressionFlags(slices.Collect(maps.Keys(existingComponents))); err != nil {
+	if err := flags.RegisterComponentSuppressionFlags(slices.Sorted(maps.Keys(existingComponents))); err != nil {
 		fmt.Printf("Error registering component suppression flags: %s", err.Error())
 		os.Exit(1)
 	}
-	if err := flags.RegisterServiceSuppressionFlags(slices.Collect(maps.Keys(existingServices))); err != nil {
+	if err := flags.RegisterServiceSuppressionFlags(slices.Sorted(maps.Keys(existingServices))); err != nil {
 		fmt.Printf("Error registering service suppression flags: %s", err.Error())
 		os.Exit(1)
 	}
@@ -291,7 +284,7 @@ func main() { //nolint:funlen,maintidx,gocyclo
 
 	if oconfig.MonitoringNamespace == "" {
 		switch cluster.GetRelease().Name {
-		case cluster.ManagedRhoai, cluster.SelfManagedRhoai:
+		case cluster.SelfManagedRhoai:
 			oconfig.MonitoringNamespace = cluster.DefaultMonitoringNamespaceRHOAI
 		default:
 			oconfig.MonitoringNamespace = cluster.DefaultMonitoringNamespaceODH
@@ -345,72 +338,27 @@ func main() { //nolint:funlen,maintidx,gocyclo
 		os.Exit(1)
 	}
 
-	secretCache, err := createSecretCacheConfig(platform)
+	secretCache, err := createSecretCacheConfig()
 	if err != nil {
 		setupLog.Error(err, "unable to get application namespace into cache")
 		os.Exit(1)
 	}
 
-	oDHCache, err := createODHGeneralCacheConfig(platform)
+	oDHCache, err := createODHGeneralCacheConfig()
 	if err != nil {
 		setupLog.Error(err, "unable to get application namespace into cache")
 		os.Exit(1)
 	}
 
-	cacheOptions := cache.Options{
-		Scheme: scheme,
-		ByObject: map[client.Object]cache.ByObject{
-			// Cannot find a label on various secrets, so we need to watch all secrets
-			// this includes, monitoring, dashboard, trustcabundle default cert etc for these NS
-			&corev1.Secret{}: {
-				Namespaces: secretCache,
-			},
-			// it is hard to find a label can be used for both trustCAbundle configmap and inferenceservice-config and deletionCM
-			&corev1.ConfigMap{}: {
-				Namespaces: oDHCache,
-			},
-			// for prometheus and black-box deployment and ones we owns
-			&appsv1.Deployment{}: {
-				Namespaces: oDHCache,
-			},
-			&networkingv1.NetworkPolicy{}: {
-				Namespaces: oDHCache,
-			},
-			&rbacv1.Role{}: {
-				Namespaces: oDHCache,
-			},
-			&rbacv1.RoleBinding{}: {
-				Namespaces: oDHCache,
-			},
-		},
-		DefaultTransform: func(in any) (any, error) {
-			// Nilcheck managed fields to avoid hitting https://github.com/kubernetes/kubernetes/issues/124337
-			if obj, err := meta.Accessor(in); err == nil && obj.GetManagedFields() != nil {
-				obj.SetManagedFields(nil)
-			}
-
-			return in, nil
-		},
-	}
-
-	// OpenShift-specific cache filters: only register when running on OpenShift
-	if cluster.GetClusterInfo().Type == cluster.ClusterTypeOpenShift {
-		cacheOptions.ByObject[&operatorv1.IngressController{}] = cache.ByObject{
-			Namespaces: map[string]cache.Config{
-				cluster.IngressControllerName.Namespace: {},
-			},
-		}
-		cacheOptions.ByObject[&configv1.Authentication{}] = cache.ByObject{
-			Field: fields.Set{"metadata.name": cluster.ClusterAuthenticationObj}.AsSelector(),
-		}
-		cacheOptions.ByObject[&routev1.Route{}] = cache.ByObject{
-			Namespaces: oDHCache,
-		}
-	}
+	cacheOptions := createCacheOptions(scheme, secretCache, oDHCache)
 
 	// Prometheus operator cache filters: only register when the API is available
 	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &promv1.PrometheusRule{}, gvk.PrometheusRule, cache.ByObject{Namespaces: oDHCache})
 	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &promv1.ServiceMonitor{}, gvk.ServiceMonitor, cache.ByObject{Namespaces: oDHCache})
+
+	// The Gateway API CRDs are absent on vanilla Kubernetes; an eager
+	// HTTPRoute informer would fail manager startup there.
+	addCacheIfAvailable(setupClient, cacheOptions.ByObject, &gwapiv1.HTTPRoute{}, gvk.HTTPRoute, httpRouteCacheOptions())
 
 	// Fetch the cluster TLS security profile for webhook and metrics servers
 	// Bound the read: a deadline is transient-classified, so a nonresponding
@@ -523,6 +471,11 @@ func main() { //nolint:funlen,maintidx,gocyclo
 		os.Exit(1)
 	}
 
+	if err = pmctrl.NewPlatformModuleReconciler(ctx, mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "platformmodule")
+		os.Exit(1)
+	}
+
 	// Initialize service reconcilers
 	if err := CreateServiceReconcilers(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create service controllers")
@@ -536,13 +489,12 @@ func main() { //nolint:funlen,maintidx,gocyclo
 	}
 
 	// Combined sequential initialization to avoid race conditions between
-	// cleanup and DSCI/DSC creation (RHOAIENG-48054).
+	// cleanup and DSCI creation (RHOAIENG-48054).
 	leaderInitCfg := bootstrap.LeaderElectionInitConfig{
 		Platform:                  platform,
 		ManifestsBasePath:         oconfig.ManifestsBasePath,
 		MonitoringNamespace:       oconfig.MonitoringNamespace,
 		DSCIEnabled:               flags.IsDSCIEnabled(),
-		DSCEnabled:                flags.IsDSCEnabled(),
 		CreateDefaultDSCIDisabled: oconfig.IsDSCICreationDisabled(),
 	}
 	leaderInitHooks := bootstrap.DefaultLeaderElectionInitHooks()
@@ -620,7 +572,7 @@ func (l *LeaderElectionRunnableWrapper) NeedLeaderElection() bool {
 	return true
 }
 
-func getCommonCache(platform common.Platform) (map[string]cache.Config, error) {
+func getCommonCache() (map[string]cache.Config, error) {
 	namespaceConfigs := map[string]cache.Config{}
 
 	// networkpolicy need operator namespace
@@ -636,27 +588,25 @@ func getCommonCache(platform common.Platform) (map[string]cache.Config, error) {
 	appNamespace := cluster.GetApplicationNamespace()
 	namespaceConfigs[appNamespace] = cache.Config{}
 
-	// Add console link namespace for managed RHOAI
-	if platform == cluster.ManagedRhoai {
-		namespaceConfigs[cluster.NamespaceConsoleLink] = cache.Config{}
-	}
-
 	return namespaceConfigs, nil
 }
 
-func createSecretCacheConfig(platform common.Platform) (map[string]cache.Config, error) {
-	namespaceConfigs, err := getCommonCache(platform)
+func createSecretCacheConfig() (map[string]cache.Config, error) {
+	namespaceConfigs, err := getCommonCache()
 	if err != nil {
 		return nil, err
 	}
 
 	namespaceConfigs[gateway.GetGatewayNamespace()] = cache.Config{} // gateway secrets (OCP: openshift-ingress, XKS: rh-ai-gateway)
+	// ClusterIssuer CA Secrets live in the cert-manager namespace; caching it
+	// keeps the platform issuer CA readable through the cached client.
+	namespaceConfigs[certmanager.DefaultBootstrapConfig().CertManagerNamespace] = cache.Config{}
 
 	return namespaceConfigs, nil
 }
 
-func createODHGeneralCacheConfig(platform common.Platform) (map[string]cache.Config, error) {
-	namespaceConfigs, err := getCommonCache(platform)
+func createODHGeneralCacheConfig() (map[string]cache.Config, error) {
+	namespaceConfigs, err := getCommonCache()
 	if err != nil {
 		return nil, err
 	}
@@ -667,6 +617,73 @@ func createODHGeneralCacheConfig(platform common.Platform) (map[string]cache.Con
 	namespaceConfigs["kuadrant-system"] = cache.Config{}             // for kuadrant admin rolebinding
 
 	return namespaceConfigs, nil
+}
+
+func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string]cache.Config) cache.Options {
+	cacheOptions := cache.Options{
+		Scheme: scheme,
+		ByObject: map[client.Object]cache.ByObject{
+			// Cannot find a label on various secrets, so we need to watch all secrets
+			// this includes, monitoring, dashboard, trustcabundle default cert etc for these NS
+			&corev1.Secret{}: {
+				Namespaces: secretCache,
+			},
+			// it is hard to find a label can be used for both trustCAbundle configmap and inferenceservice-config and deletionCM
+			&corev1.ConfigMap{}: {
+				Namespaces: oDHCache,
+			},
+			// for prometheus and black-box deployment and ones we owns
+			&appsv1.Deployment{}: {
+				Namespaces: oDHCache,
+			},
+			&networkingv1.NetworkPolicy{}: {
+				Namespaces: oDHCache,
+			},
+			&rbacv1.Role{}: {
+				Namespaces: oDHCache,
+			},
+			&rbacv1.RoleBinding{}: {
+				Namespaces: oDHCache,
+			},
+		},
+		DefaultTransform: func(in any) (any, error) {
+			// Nilcheck managed fields to avoid hitting https://github.com/kubernetes/kubernetes/issues/124337
+			if obj, err := meta.Accessor(in); err == nil && obj.GetManagedFields() != nil {
+				obj.SetManagedFields(nil)
+			}
+
+			return in, nil
+		},
+	}
+
+	// OpenShift-specific cache filters: only register when running on OpenShift
+	if cluster.GetClusterInfo().Type == cluster.ClusterTypeOpenShift {
+		cacheOptions.ByObject[&operatorv1.IngressController{}] = cache.ByObject{
+			Namespaces: map[string]cache.Config{
+				cluster.IngressControllerName.Namespace: {},
+			},
+		}
+		cacheOptions.ByObject[&configv1.Authentication{}] = cache.ByObject{
+			Field: fields.Set{"metadata.name": cluster.ClusterAuthenticationObj}.AsSelector(),
+		}
+		cacheOptions.ByObject[&routev1.Route{}] = cache.ByObject{
+			Namespaces: oDHCache,
+		}
+	}
+
+	return cacheOptions
+}
+
+// httpRouteCacheOptions scopes the HTTPRoute informer to the namespaces the
+// gateway service reads: only the gateway and application namespaces host
+// the operator-managed routes (the listener's allowedRoutes).
+func httpRouteCacheOptions() cache.ByObject {
+	backendTLSNamespaces := gateway.BackendTLSNamespaces()
+	namespaces := make(map[string]cache.Config, len(backendTLSNamespaces))
+	for _, namespace := range backendTLSNamespaces {
+		namespaces[namespace] = cache.Config{}
+	}
+	return cache.ByObject{Namespaces: namespaces}
 }
 
 // addCacheIfAvailable adds obj to the ByObject cache map only when its API is

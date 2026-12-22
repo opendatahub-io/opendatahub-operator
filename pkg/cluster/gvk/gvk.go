@@ -36,6 +36,12 @@ const (
 	SubscriptionCRDname            = "subscriptions.operators.coreos.com"
 	VariantAutoscalingCRDname      = "variantautoscalings.llmd.ai"
 
+	// Gateway API CRDs — gateway.networking.k8s.io. The name is explicit
+	// because it is used for direct CRD lookups in tests; production code
+	// resolves CRDs through the shared cluster.HasCRD helper, which derives
+	// resource names from the client's RESTMapper.
+	BackendTLSPolicyCRDName = "backendtlspolicies.gateway.networking.k8s.io"
+
 	// Platform configuration CRDs.
 	DataScienceClusterCRDName = "datascienceclusters.datasciencecluster.opendatahub.io"
 	DSCInitializationCRDName  = "dscinitializations.dscinitialization.opendatahub.io"
@@ -83,6 +89,9 @@ const (
 	// ServiceMonitorCRDName is the RHOBS ServiceMonitor CRD (monitoring.rhobs),
 	// not servicemonitors.monitoring.coreos.com used by cloudmanager charts.
 	ServiceMonitorCRDName = "servicemonitors.monitoring.rhobs"
+
+	// GPUOperatorClusterPolicyCRDName is the NVIDIA GPU Operator ClusterPolicy CRD.
+	GPUOperatorClusterPolicyCRDName = "clusterpolicies.nvidia.com"
 )
 
 var (
@@ -102,6 +111,12 @@ var (
 		Group:   operatorsv1alpha1.SchemeGroupVersion.Group,
 		Version: operatorsv1alpha1.SchemeGroupVersion.Version,
 		Kind:    operatorsv1alpha1.SubscriptionKind,
+	}
+
+	PackageManifest = schema.GroupVersionKind{
+		Group:   "packages.operators.coreos.com",
+		Version: "v1",
+		Kind:    "PackageManifest",
 	}
 
 	InstallPlan = schema.GroupVersionKind{
@@ -424,6 +439,12 @@ var (
 
 	Platform = PlatformV1alpha2
 
+	PlatformModule = schema.GroupVersionKind{
+		Group:   configApi.GroupVersion.Group,
+		Version: configApi.GroupVersion.Version,
+		Kind:    configApi.PlatformModuleKind,
+	}
+
 	FeastOperator = schema.GroupVersionKind{
 		Group:   componentApi.GroupVersion.Group,
 		Version: componentApi.GroupVersion.Version,
@@ -620,6 +641,12 @@ var (
 		Group:   gwapiv1.GroupVersion.Group,
 		Version: gwapiv1.GroupVersion.Version,
 		Kind:    "HTTPRoute",
+	}
+
+	BackendTLSPolicy = schema.GroupVersionKind{
+		Group:   gwapiv1.GroupVersion.Group,
+		Version: gwapiv1.GroupVersion.Version,
+		Kind:    "BackendTLSPolicy",
 	}
 
 	OAuthClient = schema.GroupVersionKind{
@@ -904,6 +931,12 @@ var (
 		Kind:    "PodMonitor",
 	}
 
+	CoreosPrometheusRule = schema.GroupVersionKind{
+		Group:   "monitoring.coreos.com",
+		Version: "v1",
+		Kind:    "PrometheusRule",
+	}
+
 	PrometheusRule = schema.GroupVersionKind{
 		Group:   "monitoring.rhobs",
 		Version: "v1",
@@ -1086,6 +1119,12 @@ var (
 		Kind:    "AWSKubernetesEngine",
 	}
 
+	GoogleKubernetesEngine = schema.GroupVersionKind{
+		Group:   "infrastructure.opendatahub.io",
+		Version: "v1alpha1",
+		Kind:    "GoogleKubernetesEngine",
+	}
+
 	SparkApplication = schema.GroupVersionKind{
 		Group:   "sparkoperator.k8s.io",
 		Version: "v1beta2",
@@ -1096,5 +1135,11 @@ var (
 		Group:   "sparkoperator.k8s.io",
 		Version: "v1beta2",
 		Kind:    "ScheduledSparkApplication",
+	}
+
+	GPUOperatorClusterPolicy = schema.GroupVersionKind{
+		Group:   "nvidia.com",
+		Version: "v1",
+		Kind:    "ClusterPolicy",
 	}
 )

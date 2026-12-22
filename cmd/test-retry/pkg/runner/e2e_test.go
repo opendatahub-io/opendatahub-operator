@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -917,4 +918,41 @@ func (m *mockGitHubClient) AddComment(ctx context.Context, owner, repo string, p
 	m.lastPRNumber = prNumber
 	m.lastComment = comment
 	return m.addCommentError
+}
+
+func TestPersistJUnit(t *testing.T) {
+	t.Run("no-op when path empty", func(t *testing.T) {
+		r := &E2ETestRunner{opts: types.E2ETestOptions{JUnitOutputPath: ""}}
+		r.persistJUnit(&types.TestResult{}, "after initial run") // must not panic
+	})
+	t.Run("no-op on nil result", func(t *testing.T) {
+		r := &E2ETestRunner{opts: types.E2ETestOptions{JUnitOutputPath: filepath.Join(t.TempDir(), "j.xml")}}
+		r.persistJUnit(nil, "after initial run")
+	})
+	t.Run("nil config must not panic", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "junit.xml")
+		r := &E2ETestRunner{opts: types.E2ETestOptions{JUnitOutputPath: out}}
+		r.persistJUnit(&types.TestResult{}, "after initial run")
+	})
+	t.Run("writes aggregate without synthetic entry", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "junit.xml")
+		r := &E2ETestRunner{opts: types.E2ETestOptions{
+			JUnitOutputPath: out,
+			Config:          &config.Config{Verbose: false},
+		}}
+		r.persistJUnit(&types.TestResult{FailedTest: []types.TestCase{{Name: "TestX"}}}, "after initial run")
+		suite := readJUnitFile(t, out)
+		require.Equal(t, 1, suite.Tests)
+		require.Equal(t, "TestX", suite.TestCases[0].Name)
+	})
+	t.Run("warns not fails on unwritable path", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Chmod(dir, 0555))
+		t.Cleanup(func() { _ = os.Chmod(dir, 0755) })
+		r := &E2ETestRunner{opts: types.E2ETestOptions{
+			JUnitOutputPath: filepath.Join(dir, "junit.xml"),
+			Config:          &config.Config{Verbose: false},
+		}}
+		r.persistJUnit(&types.TestResult{}, "after initial run") // must not panic
+	})
 }

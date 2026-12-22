@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	helm "github.com/k8s-manifest-kit/renderer-helm/pkg"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -16,6 +19,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 )
 
 const (
@@ -26,6 +30,7 @@ const (
 	metricsHelmKey               = "metrics"
 	serviceMonitorHelmKey        = "serviceMonitor"
 	enabledHelmKey               = "enabled"
+	operatorImageEnv             = "OPERATOR_IMAGE"
 )
 
 type handler struct {
@@ -50,9 +55,33 @@ func NewHandler() *handler {
 					"RELATED_IMAGE_PERSES_IMAGE",
 					"RELATED_IMAGE_KORREL8R_IMAGE",
 				},
+				// Manager resources shipped before the chart default was
+				// raised to requests.memory=2Gi / limits.memory=3Gi.
+				PreviousDefaultResources: []corev1.ResourceRequirements{{
+					Limits: corev1.ResourceList{
+						corev1.ResourceCPU:    resource.MustParse("500m"),
+						corev1.ResourceMemory: resource.MustParse("512Mi"),
+					},
+					Requests: corev1.ResourceList{
+						corev1.ResourceCPU:    resource.MustParse("100m"),
+						corev1.ResourceMemory: resource.MustParse("128Mi"),
+					},
+				}},
 			},
 		},
 	}
+}
+
+// GetExtraEnv sets OPERATOR_IMAGE to the same pinned image the platform writes
+// into the controller container. odh-observability runs that image as the
+// method-gate sidecar of its proxy workloads in the monitoring namespace, so
+// keeping the chart default would deploy an unpinned upstream tag there.
+func (h *handler) GetExtraEnv() map[string]string {
+	img := os.Getenv(h.Config.ControllerImage)
+	if img == "" {
+		return nil
+	}
+	return map[string]string{operatorImageEnv: img}
 }
 
 // GetOperatorManifests renders the odh-observability chart. On RHOAI the
@@ -107,6 +136,21 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 
 func (h *handler) IsEnabled(modules *configApi.PlatformModules) bool {
 	return modules != nil && modules.Monitoring.ManagementState == operatorv1.Managed
+}
+
+// GetRequiredAPIs declares cert-manager as a prerequisite for the monitoring
+// module. The odh-observability chart creates cert-manager Issuer and
+// Certificate resources (cert-manager.io/v1) for the operator webhook serving
+// certificate, and the operator Deployment mounts the Secret that cert-manager
+// issues. cert-manager is not installed by this operator, so these CRDs must be
+// present before the chart is deployed; otherwise the Issuer/Certificate applies
+// fail and the operator pod hangs in ContainerCreating waiting for a Secret that
+// is never issued. Implements [modules.ModulePrerequisite].
+func (h *handler) GetRequiredAPIs() []monitor.RequiredAPI {
+	return []monitor.RequiredAPI{
+		{CRDName: gvk.CertManagerIssuerCRDName, GVK: gvk.CertManagerIssuer},
+		{CRDName: gvk.CertManagerCertificateCRDName, GVK: gvk.CertManagerCertificate},
+	}
 }
 
 // BuildModuleCR constructs the Monitoring CR from DSCI spec with

@@ -120,15 +120,6 @@ func (r *UnifiedRegistry) LookupOrder(name string) (int, bool) {
 	return node.runlevel.Order, true
 }
 
-// InvalidateCache clears the resolved-batch cache. Per-type registries
-// call this on mutation so the unified resolution stays consistent.
-func (r *UnifiedRegistry) InvalidateCache() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.resolvedCache = nil
-}
-
 // ResolvedBatches returns nodes grouped by runlevel and topologically
 // sorted within each batch. Only enabled nodes are included.
 // Results are cached until the registry is mutated.
@@ -164,24 +155,6 @@ func (r *UnifiedRegistry) ResolvedBatches() ([][]UnifiedNode, error) {
 
 	r.resolvedCache = batches
 	return batches, nil
-}
-
-// ReverseBatches returns batches in reverse order for cleanup.
-// Only enabled nodes are included.
-func (r *UnifiedRegistry) ReverseBatches() ([][]UnifiedNode, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	g := dag.NewGraph[UnifiedNode]()
-	for _, name := range r.order {
-		n := r.nodes[name]
-		if !n.enabled {
-			continue
-		}
-		g.Add(n)
-	}
-
-	return g.ReverseBatches()
 }
 
 func (r *UnifiedRegistry) ReverseBatchesAll() ([][]UnifiedNode, error) {
@@ -234,8 +207,4 @@ func Disable(name string) {
 
 func ReverseBatchesAll() ([][]UnifiedNode, error) {
 	return defaultRegistry.ReverseBatchesAll()
-}
-
-func InvalidateCache() {
-	defaultRegistry.InvalidateCache()
 }

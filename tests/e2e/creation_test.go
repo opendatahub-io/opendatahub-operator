@@ -120,7 +120,8 @@ func (tc *DSCTestCtx) ValidateOperatorsInstallation(t *testing.T) {
 			useOLMv1:            true,
 			useOLMv1ByDefault:   false,
 		},
-		{nn: types.NamespacedName{Name: kuadrantOpName, Namespace: kuadrantNamespace}, skipOperatorGroup: false, globalOperatorGroup: true, channel: defaultOperatorChannel},
+		// rhcl-operator: channel autodetected; index v5.0 defaults to "stable-1.5" instead of "stable".
+		{nn: types.NamespacedName{Name: kuadrantOpName, Namespace: kuadrantNamespace}, skipOperatorGroup: false, globalOperatorGroup: true, channel: autoDetectOperatorChannel},
 		{
 			nn:                  types.NamespacedName{Name: kueueOpName, Namespace: kueueOcpOperatorNamespace},
 			skipOperatorGroup:   false,
@@ -221,9 +222,10 @@ func (tc *DSCTestCtx) ValidateDefaultNetworkPolicyExists(t *testing.T) {
 	dsci := tc.FetchDSCInitialization()
 
 	// Ensure namespaces with the owned namespace label exist.
-	tc.EnsureResourcesExist(
+	tc.EnsureResourceExists(
 		WithMinimalObject(gvk.NetworkPolicy, types.NamespacedName{Namespace: dsci.Spec.ApplicationsNamespace, Name: dsci.Spec.ApplicationsNamespace}),
-		WithCustomErrorMsg("Expected the default NetworkPolicy to be created."),
+		WithCondition(jq.Match(`any(.spec.ingress[].from[]?; .namespaceSelector.matchLabels["network.openshift.io/policy-group"] == "monitoring")`)),
+		WithCustomErrorMsg("Default NetworkPolicy should allow User Workload Monitoring."),
 	)
 }
 

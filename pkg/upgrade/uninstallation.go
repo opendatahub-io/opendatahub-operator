@@ -87,10 +87,8 @@ func OperatorUninstall(ctx context.Context, cli client.Client, platform common.P
 	if platform == cluster.SelfManagedRhoai {
 		subsName = "rhods-operator"
 	}
-	if platform != cluster.ManagedRhoai {
-		if err := cluster.DeleteExistingSubscription(ctx, cli, operatorNs, subsName); err != nil {
-			return err
-		}
+	if err := cluster.DeleteExistingSubscription(ctx, cli, operatorNs, subsName); err != nil {
+		return err
 	}
 
 	// CSV (OLMv0) and ClusterExtension (OLMv1) both tear down the operator
@@ -123,11 +121,10 @@ func removeDSC(ctx context.Context, cli client.Client) error {
 	log := logf.FromContext(ctx)
 	instance := &dscApi.DataScienceCluster{}
 
-	// Foreground waits for DSC-owned objects, including module CRs whose
-	// finalizers are processed by out-of-tree module operators. Those
-	// operators stay up because the Platform CR finalizer
-	// (waitForModuleCRDeletion) blocks Platform deletion — and therefore
-	// GC of module-operator Deployments — until every module CR is gone.
+	// Foreground waits for DSC-owned module CRs, whose finalizers need their
+	// module operators. Platform waits for owned trackers; tracker finalizers
+	// keep operators running until their module CRs are absent.
+
 	if err := cli.DeleteAllOf(ctx, instance, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil {
 		return fmt.Errorf("failure deleting DSC: %w", err)
 	}
@@ -222,10 +219,10 @@ func removeCSV(ctx context.Context, c client.Client) error {
 // that target installNamespace (spec.namespace). Matching mirrors
 // odh-platform-utilities cluster.ClusterExtensionInstallsPackage scoping so an
 // unrelated CE for the same package in another namespace is left alone.
-// Skipped when platform is empty (unknown package) or ManagedRhoai (addon-managed).
+// Skipped when platform is empty (unknown package).
 // Absent ClusterExtension CRD is treated as success.
 func removeClusterExtension(ctx context.Context, cli client.Client, platform common.Platform, installNamespace string) error {
-	if platform == "" || platform == cluster.ManagedRhoai {
+	if platform == "" {
 		return nil
 	}
 

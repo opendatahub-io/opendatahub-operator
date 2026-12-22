@@ -43,6 +43,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 		objects                []client.Object
 		apis                   []monitor.RequiredAPI
 		expectedStatus         metav1.ConditionStatus
+		expectedKind           monitor.FailureKind
 		expectedMsgContains    []string
 		expectedMsgNotContains []string
 	}{
@@ -50,6 +51,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			name:                "missing CRD fails",
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionFalse,
+			expectedKind:        monitor.FailureKindCRDNotFound,
 			expectedMsgContains: []string{testRequiredCRDName, "CRD not found"},
 		},
 		{
@@ -72,6 +74,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                   []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:         metav1.ConditionFalse,
+			expectedKind:           monitor.FailureKindCRDTerminating,
 			expectedMsgContains:    []string{testRequiredCRDName, "CRD is terminating"},
 			expectedMsgNotContains: []string{"not found"},
 		},
@@ -83,6 +86,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionUnknown,
+			expectedKind:        monitor.FailureKindCRDNotEstablished,
 			expectedMsgContains: []string{testRequiredCRDName, "CRD is not established"},
 		},
 		{
@@ -93,6 +97,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionUnknown,
+			expectedKind:        monitor.FailureKindCRDNotEstablished,
 			expectedMsgContains: []string{testRequiredCRDName, "CRD is not established"},
 		},
 		{
@@ -103,6 +108,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionFalse,
+			expectedKind:        monitor.FailureKindCRDUnservedVersion,
 			expectedMsgContains: []string{testRequiredCRDName, "does not serve version v1"},
 		},
 		{
@@ -113,6 +119,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionFalse,
+			expectedKind:        monitor.FailureKindCRDUnservedVersion,
 			expectedMsgContains: []string{testRequiredCRDName, "does not serve version v1"},
 		},
 		{
@@ -123,6 +130,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			)},
 			apis:                []monitor.RequiredAPI{{CRDName: testRequiredCRDName, GVK: testRequiredGVK}},
 			expectedStatus:      metav1.ConditionFalse,
+			expectedKind:        monitor.FailureKindCRDUnservedVersion,
 			expectedMsgContains: []string{testRequiredCRDName, "does not serve version v1"},
 		},
 		{
@@ -135,6 +143,23 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			expectedStatus: metav1.ConditionTrue,
 		},
 		{
+			name: "missing CRD outranks an unserved version",
+			objects: []client.Object{newTestCRD(testOtherRequiredCRDName,
+				[]apiextensionsv1.CustomResourceDefinitionCondition{crdCondition(apiextensionsv1.Established, apiextensionsv1.ConditionTrue)},
+				servedVersion("v1alpha1", true),
+			)},
+			apis: []monitor.RequiredAPI{
+				{CRDName: testOtherRequiredCRDName, GVK: testOtherRequiredGVK},
+				{CRDName: testRequiredCRDName, GVK: testRequiredGVK},
+			},
+			expectedStatus: metav1.ConditionFalse,
+			expectedKind:   monitor.FailureKindCRDNotFound,
+			expectedMsgContains: []string{
+				testOtherRequiredCRDName + ": CRD does not serve version v1",
+				testRequiredCRDName + ": CRD not found",
+			},
+		},
+		{
 			name: "failure and indeterminate together report False with both findings",
 			objects: []client.Object{newTestCRD(testOtherRequiredCRDName,
 				nil,
@@ -145,6 +170,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 				{CRDName: testOtherRequiredCRDName, GVK: testOtherRequiredGVK},
 			},
 			expectedStatus: metav1.ConditionFalse,
+			expectedKind:   monitor.FailureKindCRDNotFound,
 			expectedMsgContains: []string{
 				testRequiredCRDName + ": CRD not found",
 				testOtherRequiredCRDName + ": CRD is not established",
@@ -161,6 +187,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 				{CRDName: testOtherRequiredCRDName, GVK: testOtherRequiredGVK},
 			},
 			expectedStatus: metav1.ConditionUnknown,
+			expectedKind:   monitor.FailureKindCRDNotEstablished,
 			expectedMsgContains: []string{
 				testRequiredCRDName + ": CRD is not established",
 				testOtherRequiredCRDName + ": CRD is not established",
@@ -178,6 +205,7 @@ func TestCheckRequiredAPIs(t *testing.T) {
 			result, err := monitor.CheckRequiredAPIs(ctx, cli, tt.apis)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(result.ConditionStatus()).To(Equal(tt.expectedStatus))
+			g.Expect(result.Kind).To(Equal(tt.expectedKind))
 
 			for _, s := range tt.expectedMsgContains {
 				g.Expect(result.Message).To(ContainSubstring(s))
@@ -283,6 +311,7 @@ func TestCheckRequiredAPIs_MissingCRDOutranksReadError(t *testing.T) {
 	})
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(result.ConditionStatus()).To(Equal(metav1.ConditionFalse))
+	g.Expect(result.Kind).To(Equal(monitor.FailureKindCRDNotFound))
 	g.Expect(result.Message).To(ContainSubstring(testRequiredCRDName + ": CRD not found"))
 	g.Expect(result.Message).To(ContainSubstring("simulated API timeout"))
 }

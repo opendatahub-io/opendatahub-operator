@@ -20,6 +20,8 @@ import (
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/monitoring"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/monitor"
 
 	. "github.com/onsi/gomega"
 )
@@ -62,6 +64,21 @@ func newInfrastructure(topology configv1.TopologyMode) *configv1.Infrastructure 
 			ControlPlaneTopology: topology,
 		},
 	}
+}
+
+func TestGetPreviousDefaultResources_DeclaresLegacyManagerDefault(t *testing.T) {
+	g := NewWithT(t)
+	h := monitoring.NewHandler()
+	g.Expect(h.GetPreviousDefaultResources()).Should(ConsistOf(corev1.ResourceRequirements{
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("500m"),
+			corev1.ResourceMemory: resource.MustParse("512Mi"),
+		},
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("100m"),
+			corev1.ResourceMemory: resource.MustParse("128Mi"),
+		},
+	}))
 }
 
 func TestIsEnabled_Managed(t *testing.T) {
@@ -598,10 +615,41 @@ func TestGetRelatedImages(t *testing.T) {
 	))
 }
 
+func TestGetExtraEnv_PinsOperatorImageToControllerImage(t *testing.T) {
+	g := NewWithT(t)
+	t.Setenv("RELATED_IMAGE_ODH_OBSERVABILITY_IMAGE", "registry.example.com/odh-observability@sha256:abc123")
+
+	g.Expect(monitoring.NewHandler().GetExtraEnv()).Should(Equal(map[string]string{
+		"OPERATOR_IMAGE": "registry.example.com/odh-observability@sha256:abc123",
+	}))
+}
+
+func TestGetExtraEnv_KeepsChartDefaultWhenControllerImageUnset(t *testing.T) {
+	g := NewWithT(t)
+	t.Setenv("RELATED_IMAGE_ODH_OBSERVABILITY_IMAGE", "")
+
+	g.Expect(monitoring.NewHandler().GetExtraEnv()).Should(BeNil())
+}
+
 func TestGetName(t *testing.T) {
 	g := NewWithT(t)
 	h := monitoring.NewHandler()
 	g.Expect(h.GetName()).Should(Equal(serviceApi.MonitoringServiceName))
+}
+
+// TestGetRequiredAPIs asserts the monitoring module declares cert-manager as a
+// prerequisite (the odh-observability chart creates cert-manager Issuer and
+// Certificate resources). It must satisfy modules.ModulePrerequisite.
+func TestGetRequiredAPIs(t *testing.T) {
+	g := NewWithT(t)
+	h := monitoring.NewHandler()
+
+	var _ modules.ModulePrerequisite = h
+
+	g.Expect(h.GetRequiredAPIs()).Should(ConsistOf(
+		monitor.RequiredAPI{CRDName: gvk.CertManagerIssuerCRDName, GVK: gvk.CertManagerIssuer},
+		monitor.RequiredAPI{CRDName: gvk.CertManagerCertificateCRDName, GVK: gvk.CertManagerCertificate},
+	))
 }
 
 func TestGetOperatorManifests_InjectsMonitoringNamespace(t *testing.T) {

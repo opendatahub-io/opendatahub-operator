@@ -21,6 +21,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/predicates/resources"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
 	metadatalabels "github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	res "github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 
@@ -40,6 +41,8 @@ func TestGatewayConfigModuleInputsChanged(t *testing.T) {
 	}{
 		{"unchanged", func(*serviceApi.GatewayConfig) {}, false},
 		{"domain", func(c *serviceApi.GatewayConfig) { c.Status.Domain = "apps.example.com" }, true},
+		{"ingress mode", func(c *serviceApi.GatewayConfig) { c.Spec.IngressMode = serviceApi.IngressModeLoadBalancer }, true},
+		{"subdomain", func(c *serviceApi.GatewayConfig) { c.Spec.Subdomain = "custom" }, true},
 		{"add", func(c *serviceApi.GatewayConfig) {
 			c.Status.AdditionalIngresses = append(c.Status.AdditionalIngresses, serviceApi.AdditionalIngressStatus{Name: "beta"})
 		}, true},
@@ -48,6 +51,12 @@ func TestGatewayConfigModuleInputsChanged(t *testing.T) {
 		{"gateway namespace", func(c *serviceApi.GatewayConfig) { c.Status.AdditionalIngresses[0].GatewayRef.Namespace = "new-ns" }, true},
 		{"ingress name", func(c *serviceApi.GatewayConfig) { c.Status.AdditionalIngresses[0].Name = "renamed" }, true},
 		{"remove", func(c *serviceApi.GatewayConfig) { c.Status.AdditionalIngresses = nil }, true},
+		{"dashboard redirects annotation", func(c *serviceApi.GatewayConfig) {
+			c.Annotations = map[string]string{annotations.DashboardRedirects: "disabled"}
+		}, true},
+		{"unrelated annotation", func(c *serviceApi.GatewayConfig) {
+			c.Annotations = map[string]string{"example.com/unrelated": "changed"}
+		}, false},
 		{"spec only", func(c *serviceApi.GatewayConfig) {
 			c.Spec.AdditionalIngresses = serviceApi.AdditionalIngresses{{Name: "beta"}}
 		}, false},
@@ -1312,6 +1321,53 @@ func TestHTTPRouteReferencesGateway(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+// TestHTTPRouteReferencesGateway_UpdateTransitions covers update events where
+// the route's attachment changes: detaching from the gateway (or attaching to
+// it) must trigger the reconcile that refreshes or garbage-collects derived
+// resources such as backend TLS policies.
+func TestHTTPRouteReferencesGateway_UpdateTransitions(t *testing.T) {
+	t.Parallel()
+
+	predicate := resources.HTTPRouteReferencesGateway("my-gateway", "my-namespace")
+
+	gatewayNamespace := gwapiv1.Namespace("my-namespace")
+	matching := &gwapiv1.HTTPRoute{
+		Spec: gwapiv1.HTTPRouteSpec{
+			CommonRouteSpec: gwapiv1.CommonRouteSpec{
+				ParentRefs: []gwapiv1.ParentReference{{Name: "my-gateway", Namespace: &gatewayNamespace}},
+			},
+		},
+	}
+	detached := &gwapiv1.HTTPRoute{
+		Spec: gwapiv1.HTTPRouteSpec{
+			CommonRouteSpec: gwapiv1.CommonRouteSpec{
+				ParentRefs: []gwapiv1.ParentReference{{Name: "other-gateway", Namespace: &gatewayNamespace}},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		old, new client.Object
+		expected bool
+	}{
+		{"old references, new does not (detach)", matching, detached, true},
+		{"old does not, new references (attach)", detached, matching, true},
+		{"neither references", detached, detached, false},
+		{"nil old object", nil, matching, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := NewWithT(t)
+
+			g.Expect(predicate.Update(event.UpdateEvent{ObjectOld: tt.old, ObjectNew: tt.new})).To(Equal(tt.expected))
 		})
 	}
 }

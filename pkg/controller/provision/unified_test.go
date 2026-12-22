@@ -152,57 +152,6 @@ func TestCacheInvalidation(t *testing.T) {
 	assert.Len(t, b2[0], 2, "cache should be invalidated after Add")
 }
 
-func TestCacheInvalidation_ViaInvalidateCache(t *testing.T) {
-	t.Parallel()
-
-	r := newRegistry()
-	r.Add("alpha", provision.KindComponent, dag.RL(20))
-
-	_, err := r.ResolvedBatches()
-	require.NoError(t, err)
-
-	r.InvalidateCache()
-	r.Add("beta", provision.KindComponent, dag.RL(20))
-
-	b, err := r.ResolvedBatches()
-	require.NoError(t, err)
-	assert.Len(t, b[0], 2)
-}
-
-func TestReverseBatches(t *testing.T) {
-	t.Parallel()
-
-	r := newRegistry()
-	r.Add("infra", provision.KindComponent, dag.RL(0))
-	r.Add("core", provision.KindModule, dag.RL(20))
-	r.Add("ext", provision.KindComponent, dag.RL(30))
-
-	batches, err := r.ReverseBatches()
-	require.NoError(t, err)
-	require.Len(t, batches, 3)
-
-	assert.Equal(t, []string{"ext"}, batchNames(batches)[0])
-	assert.Equal(t, []string{"core"}, batchNames(batches)[1])
-	assert.Equal(t, []string{"infra"}, batchNames(batches)[2])
-}
-
-func TestReverseBatches_ExcludesDisabled(t *testing.T) {
-	t.Parallel()
-
-	r := newRegistry()
-	r.Add("infra", provision.KindComponent, dag.RL(0))
-	r.Add("core", provision.KindModule, dag.RL(20))
-	r.Add("ext", provision.KindComponent, dag.RL(30))
-	r.Disable("core")
-
-	batches, err := r.ReverseBatches()
-	require.NoError(t, err)
-	require.Len(t, batches, 2)
-
-	assert.Equal(t, []string{"ext"}, batchNames(batches)[0])
-	assert.Equal(t, []string{"infra"}, batchNames(batches)[1])
-}
-
 func TestReverseBatchesAll_IncludesDisabled(t *testing.T) {
 	t.Parallel()
 
@@ -254,6 +203,30 @@ func TestResolvedBatches_GranularRunlevelMixedTypes(t *testing.T) {
 	assert.Equal(t, []string{"comp-a"}, batchNames(batches)[0])
 	assert.Equal(t, []string{"mod-b"}, batchNames(batches)[1])
 	assert.Equal(t, []string{"comp-c"}, batchNames(batches)[2])
+}
+
+func TestEnableDisable(t *testing.T) {
+	t.Parallel()
+
+	r := newRegistry()
+	r.Add("m1", provision.KindModule, dag.RL(10))
+
+	r.Disable("m1")
+	batches, err := r.ResolvedBatches()
+	require.NoError(t, err)
+	assert.Nil(t, batches, "disabled node must be excluded from batches")
+
+	r.Enable("m1")
+	batches, err = r.ResolvedBatches()
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	assert.Equal(t, []string{"m1"}, batchNames(batches)[0])
+
+	// Missing node: no-op, no panic, no node created.
+	r.Disable("nope")
+	r.Enable("nope")
+	_, found := r.LookupOrder("nope")
+	assert.False(t, found, "Enable/Disable on missing node must not create it")
 }
 
 func TestResolvedBatches_SameRunlevelAlphabetical(t *testing.T) {

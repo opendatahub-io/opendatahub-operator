@@ -1,0 +1,282 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.3
+  name: googlekubernetesengines.infrastructure.opendatahub.io
+spec:
+  group: infrastructure.opendatahub.io
+  names:
+    kind: GoogleKubernetesEngine
+    listKind: GoogleKubernetesEngineList
+    plural: googlekubernetesengines
+    singular: googlekubernetesengine
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - description: Ready
+      jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - description: Reason
+      jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - description: DependenciesAvailable
+      jsonPath: .status.conditions[?(@.type=="DependenciesAvailable")].status
+      name: Deps Available
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          GoogleKubernetesEngine is the Schema for the googlekubernetesengines API.
+          It represents the configuration for a Google Kubernetes Engine (GKE) cluster.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: GoogleKubernetesEngineSpec defines the desired state of GoogleKubernetesEngine.
+            properties:
+              dependencies:
+                description: Dependencies defines the dependency configurations for
+                  the Google Kubernetes Engine.
+                properties:
+                  certManager:
+                    description: |-
+                      Deprecated: cert-manager is no longer a Cloud Controller Manager dependency.
+                      The XKS chart owns its installation. This field has no runtime effect and
+                      is retained for backwards compatibility.
+                    properties:
+                      configuration:
+                        description: |-
+                          Deprecated: cert-manager configuration is no longer used by the Cloud
+                          Controller Manager. This field has no runtime effect.
+                        type: object
+                      managementPolicy:
+                        description: |-
+                          Deprecated: cert-manager installation is no longer managed by the Cloud
+                          Controller Manager. This field has no runtime effect.
+                        enum:
+                        - Managed
+                        - Unmanaged
+                        type: string
+                        x-kubernetes-validations:
+                        - message: cert-manager managementPolicy cannot be set to
+                            Managed
+                          rule: self != 'Managed' || self == oldSelf
+                    type: object
+                  gatewayAPI:
+                    description: GatewayAPI defines the Gateway API dependency.
+                    properties:
+                      configuration:
+                        description: Configuration for the Gateway API.
+                        type: object
+                      managementPolicy:
+                        default: Managed
+                        description: |-
+                          ManagementPolicy determines whether the operator manages this dependency.
+                          Managed: the operator installs and reconciles the dependency.
+                          Unmanaged: the operator does not manage the dependency; the user is responsible.
+                        enum:
+                        - Managed
+                        - Unmanaged
+                        type: string
+                    type: object
+                  lws:
+                    description: LWS defines the LeaderWorkerSet operator dependency.
+                    properties:
+                      configuration:
+                        default: {}
+                        description: Configuration for the LWS operator.
+                        properties:
+                          namespace:
+                            default: openshift-lws-operator
+                            description: Namespace is the namespace where the LWS
+                              operator is deployed.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: namespace is immutable
+                              rule: self == oldSelf
+                        type: object
+                      managementPolicy:
+                        default: Managed
+                        description: |-
+                          ManagementPolicy determines whether the operator manages this dependency.
+                          Managed: the operator installs and reconciles the dependency.
+                          Unmanaged: the operator does not manage the dependency; the user is responsible.
+                        enum:
+                        - Managed
+                        - Unmanaged
+                        type: string
+                    type: object
+                  rhcl:
+                    description: RHCL defines the RHCL (Red Hat Connectivity Link
+                      / Kuadrant) operator dependency.
+                    properties:
+                      configuration:
+                        default: {}
+                        description: Configuration for the RHCL operator.
+                        properties:
+                          operandNamespace:
+                            default: kuadrant-system
+                            description: |-
+                              OperandNamespace is the namespace where the Kuadrant custom resource
+                              (the RHCL operand) is created.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: namespace is immutable
+                              rule: self == oldSelf
+                          operatorNamespace:
+                            default: kuadrant-operators
+                            description: |-
+                              OperatorNamespace is the namespace where the RHCL/Kuadrant operator
+                              Deployments (kuadrant-operator, authorino-operator, limitador-operator,
+                              dns-operator) are deployed.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: namespace is immutable
+                              rule: self == oldSelf
+                        type: object
+                      managementPolicy:
+                        default: Unmanaged
+                        description: |-
+                          ManagementPolicy determines whether the operator manages this dependency.
+                          Managed: the operator installs and reconciles the dependency.
+                          Unmanaged: the operator does not manage the dependency; the user is responsible.
+                          Defaults to Unmanaged, unlike the other CCM dependencies: RHCL's chart is
+                          significantly heavier (~30 CRDs, several Deployments) and is an opt-in,
+                          specialized capability rather than something every xKS cluster needs.
+                        enum:
+                        - Managed
+                        - Unmanaged
+                        type: string
+                    type: object
+                  sailOperator:
+                    description: SailOperator defines the Sail operator (Istio) dependency.
+                    properties:
+                      configuration:
+                        default: {}
+                        description: Configuration for the Sail operator.
+                        properties:
+                          namespace:
+                            default: istio-system
+                            description: Namespace is the namespace where the Sail
+                              operator (Istio) is deployed.
+                            maxLength: 63
+                            pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: namespace is immutable
+                              rule: self == oldSelf
+                        type: object
+                      managementPolicy:
+                        default: Managed
+                        description: |-
+                          ManagementPolicy determines whether the operator manages this dependency.
+                          Managed: the operator installs and reconciles the dependency.
+                          Unmanaged: the operator does not manage the dependency; the user is responsible.
+                        enum:
+                        - Managed
+                        - Unmanaged
+                        type: string
+                    type: object
+                type: object
+            type: object
+          status:
+            description: GoogleKubernetesEngineStatus defines the observed state of
+              GoogleKubernetesEngine.
+            properties:
+              conditions:
+                items:
+                  properties:
+                    lastHeartbeatTime:
+                      description: |-
+                        The last time we got an update on a given condition, this should not be set and is
+                        present only for backward compatibility reasons
+                      format: date-time
+                      type: string
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.
+                        If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: message is a human-readable message indicating
+                        details about the transition.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration
+                        is 9, the condition is out of date with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        The value should be a CamelCase string.
+                      type: string
+                    severity:
+                      description: |-
+                        Severity with which to treat failures of this type of condition.
+                        When this is not specified, it defaults to Error.
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              observedGeneration:
+                description: The generation observed by the resource controller.
+                format: int64
+                type: integer
+              phase:
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: GoogleKubernetesEngine name must be default-googlekubernetesengine
+          rule: self.metadata.name == 'default-googlekubernetesengine'
+    served: true
+    storage: true
+    subresources:
+      status: {}
