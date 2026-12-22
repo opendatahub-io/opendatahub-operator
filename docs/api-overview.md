@@ -1142,7 +1142,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `url` _string_ | URL is the externally reachable dashboard URL. |  |  |
+| `url` _string_ | URL is the legacy dashboard hostname. It is no longer populated.<br />Deprecated: Use status.url on the Dashboard resource (components.platform.opendatahub.io/v1alpha1). |  |  |
 
 
 #### DashboardMaaSPortalSpec

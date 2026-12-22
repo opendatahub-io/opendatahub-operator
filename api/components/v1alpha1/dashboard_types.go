@@ -59,7 +59,9 @@ type MaaSConsumerPortalSpec struct {
 // Releases is filled from the Dashboard module CR so the Info dialog can
 // show the upstream component link and version.
 type DashboardCommonStatus struct {
-	// URL is the externally reachable dashboard URL.
+	// URL is the legacy dashboard hostname. It is no longer populated.
+	//
+	// Deprecated: Use status.url on the Dashboard resource (components.platform.opendatahub.io/v1alpha1).
 	URL                           string `json:"url,omitempty"`
 	common.ComponentReleaseStatus `json:",inline"`
 }
