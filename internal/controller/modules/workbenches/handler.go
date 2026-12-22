@@ -77,13 +77,13 @@ func NewHandler() *handler {
 				SubmoduleConditions: []modules.SubmoduleCondition{
 					{
 						SourceConditionType: "WorkbenchesV2Ready",
-						DSCConditionType:    "WorkbenchesV2Ready",
-						StatusFieldName:     "WorkbenchesV2",
+						DSCConditionType:    "WorkspacesReady",
+						StatusFieldName:     "Workspaces",
 						IsEnabled: func(dscCtx *modules.DSCContext) bool {
 							if dscCtx == nil || dscCtx.DSC == nil {
 								return false
 							}
-							return dscCtx.DSC.Spec.Components.Workbenches.WorkbenchesV2.ManagementState == operatorv1.Managed
+							return dscCtx.DSC.Spec.Components.Workspaces.ManagementState == operatorv1.Managed
 						},
 					},
 				},
@@ -105,6 +105,9 @@ func (h *handler) PopulatePlatformModule(pm *configApi.PlatformModules, dscCtx *
 	ms := dscCtx.DSC.Spec.Components.Workbenches.ManagementState
 	if ms == "" {
 		ms = operatorv1.Removed
+	}
+	if dscCtx.DSC.Spec.Components.Workspaces.ManagementState == operatorv1.Managed {
+		ms = operatorv1.Managed
 	}
 	pm.Workbenches.ManagementState = ms
 }
@@ -136,6 +139,12 @@ func (h *handler) BuildModuleCR(
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert WorkbenchesCommonSpec to unstructured: %w", err)
 	}
+	workspaces := dscCtx.DSC.Spec.Components.Workspaces.ManagementState
+	if workspaces == "" {
+		workspaces = operatorv1.Removed
+	}
+	// The operand API retains its own field name.
+	spec["workbenchesV2"] = map[string]any{"managementState": string(workspaces)}
 	spec["managementState"] = string(dscCtx.DSC.Spec.Components.Workbenches.ManagementState)
 	spec["mlflowEnabled"] = dscCtx.DSC.Spec.Components.MLflowOperator.ManagementState == operatorv1.Managed
 	ingresses := []any{}
@@ -187,6 +196,15 @@ func newIngress(name, gatewayName, gatewayNamespace, hostname string, isDefault 
 	return ingress
 }
 
+// WriteDSCComponentStatus keeps the legacy component state independent of shared operator demand.
+func (h *handler) WriteDSCComponentStatus(dsc *dscApi.DataScienceCluster, enabled bool, releases []common.ComponentRelease) {
+	if dsc == nil {
+		return
+	}
+	legacyEnabled := enabled && dsc.Spec.Components.Workbenches.ManagementState == operatorv1.Managed
+	h.BaseHandler.WriteDSCComponentStatus(dsc, legacyEnabled, releases)
+}
+
 // WriteLegacyStatusFields mirrors workbenchNamespace from the DSC spec into
 // dsc.status.components.workbenches so odh-dashboard getWorkbenchNamespace() can
 // resolve the legacy notebooks namespace without falling back to the applications
@@ -204,7 +222,7 @@ func (h *handler) WriteLegacyStatusFields(
 		return nil
 	}
 
-	if !enabled {
+	if !enabled || dsc.Spec.Components.Workbenches.ManagementState != operatorv1.Managed {
 		writeDSCWorkbenchNamespace(dsc, false, "")
 		return nil
 	}

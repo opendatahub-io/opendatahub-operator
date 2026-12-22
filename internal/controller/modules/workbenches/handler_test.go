@@ -48,9 +48,6 @@ func newDSCCtx(mgmtState operatorv1.ManagementState) *modules.DSCContext {
 						},
 						WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
 							WorkbenchNamespace: "my-workbenches",
-							WorkbenchesV2: componentApi.WorkbenchesV2Spec{
-								ManagementState: operatorv1.Removed,
-							},
 						},
 					},
 					MLflowOperator: componentApi.DSCMLflowOperator{
@@ -240,6 +237,22 @@ func TestBuildModuleCR_ProjectsWorkbenchesV2Submodule(t *testing.T) {
 	g.Expect(nbV2["managementState"]).Should(Equal("Removed"))
 }
 
+func TestIndependentWorkspacesDemand(t *testing.T) {
+	g := NewWithT(t)
+	h := NewHandler()
+	ctx := newDSCCtx(operatorv1.Removed)
+	ctx.DSC.Spec.Components.Workspaces.ManagementState = operatorv1.Managed
+	pm := newPlatformModules(operatorv1.Removed)
+	h.PopulatePlatformModule(pm, ctx)
+	g.Expect(h.IsEnabled(pm)).Should(BeTrue())
+	h.WriteDSCComponentStatus(ctx.DSC, true, nil)
+	g.Expect(ctx.DSC.Status.Components.Workbenches.ManagementState).Should(Equal(operatorv1.Removed))
+	cr, err := h.BuildModuleCR(context.Background(), nil, ctx, nil)
+	g.Expect(err).ShouldNot(HaveOccurred())
+	g.Expect(cr.Object["spec"]).Should(HaveKeyWithValue("managementState", "Removed"))
+	g.Expect(cr.Object["spec"]).Should(HaveKeyWithValue("workbenchesV2", HaveKeyWithValue("managementState", "Managed")))
+}
+
 func TestSubmoduleIsEnabled_WorkbenchesV2(t *testing.T) {
 	g := NewWithT(t)
 	h := NewHandler()
@@ -252,7 +265,7 @@ func TestSubmoduleIsEnabled_WorkbenchesV2(t *testing.T) {
 	g.Expect(v2Enabled(nil)).Should(BeFalse())
 
 	managedCtx := newDSCCtx(operatorv1.Managed)
-	managedCtx.DSC.Spec.Components.Workbenches.WorkbenchesV2.ManagementState = operatorv1.Managed
+	managedCtx.DSC.Spec.Components.Workspaces.ManagementState = operatorv1.Managed
 	g.Expect(v2Enabled(managedCtx)).Should(BeTrue())
 }
 
@@ -320,6 +333,7 @@ func TestWriteLegacyStatusFields_MirrorsFromDSCSpec(t *testing.T) {
 		Spec: dscApi.DataScienceClusterSpec{
 			Components: dscApi.Components{
 				Workbenches: componentApi.DSCWorkbenches{
+					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
 						WorkbenchNamespace: "rhods-notebooks",
 					},
@@ -340,6 +354,7 @@ func TestWriteLegacyStatusFields_ClearsWhenDisabled(t *testing.T) {
 		Spec: dscApi.DataScienceClusterSpec{
 			Components: dscApi.Components{
 				Workbenches: componentApi.DSCWorkbenches{
+					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
 						WorkbenchNamespace: "rhods-notebooks",
 					},
@@ -363,6 +378,7 @@ func TestWriteLegacyStatusFields_ClearsWhenSpecEmpty(t *testing.T) {
 		Spec: dscApi.DataScienceClusterSpec{
 			Components: dscApi.Components{
 				Workbenches: componentApi.DSCWorkbenches{
+					ManagementSpec: common.ManagementSpec{ManagementState: operatorv1.Managed},
 					WorkbenchesCommonSpec: componentApi.WorkbenchesCommonSpec{
 						WorkbenchNamespace: "rhods-notebooks",
 					},
