@@ -1034,7 +1034,10 @@ spec:
                         - name
                         x-kubernetes-list-type: map
                       url:
-                        description: URL is the externally reachable dashboard URL.
+                        description: |-
+                          URL is the legacy dashboard hostname. It is no longer populated.
+
+                          Deprecated: Use status.url on the Dashboard resource (components.platform.opendatahub.io/v1alpha1).
                         type: string
                     type: object
                   databaseservice:
@@ -2796,7 +2799,10 @@ spec:
                         - name
                         x-kubernetes-list-type: map
                       url:
-                        description: URL is the externally reachable dashboard URL.
+                        description: |-
+                          URL is the legacy dashboard hostname. It is no longer populated.
+
+                          Deprecated: Use status.url on the Dashboard resource (components.platform.opendatahub.io/v1alpha1).
                         type: string
                     type: object
                   data:
