@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -10,9 +11,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	gwapiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	serviceApi "github.com/opendatahub-io/opendatahub-operator/v2/api/services/v1alpha1"
@@ -48,6 +51,89 @@ func hasGVK(u *unstructured.Unstructured, expected schema.GroupVersionKind) bool
 // GatewayStatusChanged returns a predicate that watches for Gateway status changes.
 func GatewayStatusChanged() predicate.Predicate {
 	return fwres.StatusChanged()
+}
+
+// HTTPRouteReferencesConfiguredGateway matches HTTPRoutes whose parentRef
+// targets any Gateway the GatewayConfig singleton currently configures — the
+// default Gateway plus every additional ingress. The GatewayConfig is read
+// at event time so additional ingresses added or removed after operator
+// startup are covered without restart. Update events match the old object
+// too, so detaching a route from a configured gateway still triggers the
+// reconcile that garbage-collects its backend TLS policy.
+func HTTPRouteReferencesConfiguredGateway(ctx context.Context, cli client.Client, defaultGatewayName, gatewayNamespace string) predicate.Predicate {
+	getHTTPRoute := func(obj client.Object) (*gwapiv1.HTTPRoute, bool) {
+		httpRoute, ok := obj.(*gwapiv1.HTTPRoute)
+		if ok {
+			return httpRoute, true
+		}
+		unstr, isUnstructured := obj.(*unstructured.Unstructured)
+		if !isUnstructured {
+			return nil, false
+		}
+		httpRoute = &gwapiv1.HTTPRoute{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(unstr.Object, httpRoute); err != nil {
+			return nil, false
+		}
+		return httpRoute, true
+	}
+
+	referencesConfiguredGateway := func(obj client.Object) bool {
+		// Update events during test or shimmed setups may carry a nil old
+		// object; a nil reference never matches.
+		if obj == nil {
+			return false
+		}
+
+		gatewayConfig := &serviceApi.GatewayConfig{}
+		if err := cli.Get(ctx, types.NamespacedName{Name: serviceApi.GatewayConfigName}, gatewayConfig); err != nil {
+			return false
+		}
+
+		configuredGateways := map[string]bool{defaultGatewayName: true}
+		for _, ingress := range gatewayConfig.Spec.AdditionalIngresses {
+			configuredGateways[ingress.Name] = true
+		}
+
+		httpRoute, ok := getHTTPRoute(obj)
+		if !ok {
+			return false
+		}
+		for _, ref := range httpRoute.Spec.ParentRefs {
+			// Same kind/group filtering as the render path: a matching name on
+			// a non-Gateway ref never attaches and must not reconcile.
+			if ref.Kind != nil && string(*ref.Kind) != gvk.KubernetesGateway.Kind {
+				continue
+			}
+			if ref.Group != nil && string(*ref.Group) != gvk.KubernetesGateway.Group {
+				continue
+			}
+			// An omitted namespace resolves to the route's own, matching the
+			// render path and the Gateway API spec.
+			refNamespace := httpRoute.Namespace
+			if ref.Namespace != nil {
+				refNamespace = string(*ref.Namespace)
+			}
+			if configuredGateways[string(ref.Name)] && refNamespace == gatewayNamespace {
+				return true
+			}
+		}
+		return false
+	}
+
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			return referencesConfiguredGateway(e.ObjectOld) || referencesConfiguredGateway(e.ObjectNew)
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+		GenericFunc: func(e event.GenericEvent) bool {
+			return referencesConfiguredGateway(e.Object)
+		},
+	}
 }
 
 // FIXME: is this function correct? By default CreateFunc and UpdateFunc are true.

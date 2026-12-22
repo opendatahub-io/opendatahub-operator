@@ -636,10 +636,18 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 	var nonce [8]byte
 	_, err = rand.Read(nonce[:])
 	tc.g.Expect(err).NotTo(HaveOccurred())
-	rotationMarker := fmt.Sprintf("%s-%x", backendTLSRotationMarkerPrefix, nonce)
-	rotationCA := fmt.Sprintf("-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n", rotationMarker)
+	// A real parseable certificate: the platform issuer's CA Secret is
+	// cert-manager-owned and shared; an unparseable block would break every
+	// consumer of the trust bundle while the rotation is live.
+	rotationCertPEM, _, err := generateSelfSignedCertPEM(
+		fmt.Sprintf("%s-%x", backendTLSRotationMarkerPrefix, nonce))
+	tc.g.Expect(err).NotTo(HaveOccurred())
+	rotationBlock, _ := pem.Decode(rotationCertPEM)
+	tc.g.Expect(rotationBlock).NotTo(BeNil())
+	rotationCert, err := x509.ParseCertificate(rotationBlock.Bytes)
+	tc.g.Expect(err).NotTo(HaveOccurred())
 	caSecretUID := caSecret.UID
-	rotatedCA := append(append([]byte(nil), originalCA...), []byte(rotationCA)...)
+	rotatedCA := append(append([]byte(nil), originalCA...), rotationCertPEM...)
 
 	// Registered before mutation: an aborted assertion path still removes the
 	// test CA. cert-manager owns this Secret and may renew it concurrently;
@@ -701,10 +709,30 @@ func (tc *GatewayTestCtx) ValidateTrustBundleCARotation(t *testing.T) {
 			Namespace: gatewayNamespace,
 		}, bundle)).To(Succeed())
 		data := bundle.Data[gateway.BackendTLSCABundleConfigMapKey]
-		g.Expect(data).To(ContainSubstring(rotationMarker),
-			"the trust bundle must pick up the rotated issuer CA")
 		g.Expect(data).NotTo(Equal(bundleBefore),
 			"the trust bundle must change on rotation")
+
+		// Prove a usable CA became trusted: every block parses, and the
+		// bundle contains exactly the certificate this run rotated in.
+		var found bool
+		rest := []byte(data)
+		for {
+			var block *pem.Block
+			block, rest = pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			g.Expect(err).NotTo(HaveOccurred(),
+				"trust bundle must contain only parseable certificates")
+			if cert.Equal(rotationCert) {
+				found = true
+			}
+		}
+		g.Expect(bytes.TrimSpace(rest)).To(BeEmpty(),
+			"trust bundle must be entirely PEM certificate blocks")
+		g.Expect(found).To(BeTrue(),
+			"the trust bundle must pick up the rotated issuer CA")
 	}).Should(Succeed())
 }
 
@@ -763,7 +791,7 @@ func (tc *GatewayTestCtx) createBackendTLSStaticBackend(t *testing.T, image, nam
 			"service.beta.openshift.io/serving-cert-secret-name": name + "-tls",
 		}
 	} else {
-		certPEM, keyPEM, err := generateBackendTLSHostileCert(
+		certPEM, keyPEM, err := generateSelfSignedCertPEM(
 			fmt.Sprintf("%s.%s.svc.cluster.local", name, namespace))
 		tc.g.Expect(err).NotTo(HaveOccurred(), "failed to generate the hostile backend certificate")
 		tlsSecret := &corev1.Secret{
@@ -928,8 +956,10 @@ func (tc *GatewayTestCtx) createBackendTLSTestToken(t *testing.T, namespace stri
 	return tokenRequest.Status.Token
 }
 
-// Deliberately not signed by any CA in the operator trust bundle.
-func generateBackendTLSHostileCert(dnsName string) ([]byte, []byte, error) {
+// generateSelfSignedCertPEM generates a fresh self-signed certificate and
+// returns it PEM-encoded with its key. Not signed by any CA in the operator
+// trust bundle — callers decide whether that makes the cert trusted or hostile.
+func generateSelfSignedCertPEM(dnsName string) ([]byte, []byte, error) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to generate a private key: %w", err)
