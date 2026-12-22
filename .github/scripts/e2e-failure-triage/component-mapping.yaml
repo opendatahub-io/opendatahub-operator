@@ -19,6 +19,8 @@ components:
     jira_component: "AI Core Platform"
   datasciencepipelines:
     jira_component: "AI Pipelines"
+  aipipelines:
+    jira_component: "AI Pipelines"
   data:
     jira_component: "Feature Store"
   kserve:
