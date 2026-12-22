@@ -200,6 +200,14 @@ rules:
   - create
   - get
 - apiGroups:
+  - authorization.observability.openshift.io
+  resources:
+  - persesdashboards
+  verbs:
+  - create
+  - delete
+  - update
+- apiGroups:
   - autoscaling
   resources:
   - horizontalpodautoscalers

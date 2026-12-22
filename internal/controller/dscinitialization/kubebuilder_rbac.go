@@ -45,6 +45,7 @@ package dscinitialization
 //+kubebuilder:rbac:groups=perses.dev,resources=persesdatasources,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=perses.dev,resources=persesdatasources/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=perses.dev,resources=persesdatasources/finalizers,verbs=update
+//+kubebuilder:rbac:groups=authorization.observability.openshift.io,resources=persesdashboards,verbs=create;update;delete
 //+kubebuilder:rbac:groups=monitoring.rhobs,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=monitoring.rhobs,resources=servicemonitors/status,verbs=get;update;patch
 //+kubebuilder:rbac:groups=monitoring.rhobs,resources=servicemonitors/finalizers,verbs=update
