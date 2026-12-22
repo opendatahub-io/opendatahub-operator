@@ -2,14 +2,19 @@
 package platformmodules
 
 import (
+	"context"
 	"testing"
 
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	componentApi "github.com/opendatahub-io/opendatahub-operator/v2/api/components/v1alpha1"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
+	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
@@ -18,6 +23,50 @@ import (
 
 	. "github.com/onsi/gomega"
 )
+
+func TestAIPipelinesNamespaceRequests(t *testing.T) {
+	const monitoringNamespace = "custom-monitoring"
+	for _, tc := range []struct {
+		name                string
+		createdNamespace    string
+		configuredNamespace string
+		lookupErr           error
+		wantRequest         bool
+	}{
+		{name: "matching namespace", createdNamespace: monitoringNamespace, configuredNamespace: monitoringNamespace, wantRequest: true},
+		{name: "unrelated namespace", createdNamespace: "other", configuredNamespace: monitoringNamespace},
+		{name: "no monitoring namespace configured", createdNamespace: monitoringNamespace},
+		{
+			name: "transient lookup error", createdNamespace: monitoringNamespace, configuredNamespace: monitoringNamespace,
+			lookupErr: k8serr.NewServiceUnavailable("DSCInitialization temporarily unavailable"), wantRequest: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			dsci := &dsciv2.DSCInitialization{ObjectMeta: metav1.ObjectMeta{Name: "default-dsci"}}
+			dsci.Spec.Monitoring.Namespace = tc.configuredNamespace
+			cli, err := fakeclient.New(
+				fakeclient.WithObjects(dsci),
+				fakeclient.WithInterceptorFuncs(interceptor.Funcs{
+					List: func(ctx context.Context, cli client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						if tc.lookupErr != nil {
+							return tc.lookupErr
+						}
+						return cli.List(ctx, list, opts...)
+					},
+				}),
+			)
+			g.Expect(err).NotTo(HaveOccurred())
+
+			requests := aiPipelinesNamespaceRequests(t.Context(), cli, tc.createdNamespace)
+			if tc.wantRequest {
+				g.Expect(requests).To(ConsistOf(reconcile.Request{NamespacedName: client.ObjectKey{Name: componentApi.AIPipelinesComponentName}}))
+			} else {
+				g.Expect(requests).To(BeEmpty())
+			}
+		})
+	}
+}
 
 func TestPlatformDAGAdvanceRequestsTargetsOnlyNewlyEligibleRunlevel(t *testing.T) {
 	g := NewWithT(t)

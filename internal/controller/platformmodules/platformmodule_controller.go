@@ -97,15 +97,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 	b = b.
 		Watches(&corev1.Namespace{},
 			reconciler.WithEventMapper(func(ctx context.Context, obj client.Object) []reconcile.Request {
-				namespace, err := cluster.MonitoringNamespace(ctx, mgr.GetClient())
-				if err != nil {
-					logf.FromContext(ctx).Error(err, "resolving monitoring namespace for AI Pipelines")
-					return nil
-				}
-				if obj.GetName() != namespace {
-					return nil
-				}
-				return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: componentApi.AIPipelinesComponentName}}}
+				return aiPipelinesNamespaceRequests(ctx, mgr.GetClient(), obj.GetName())
 			}),
 			reconciler.WithPredicates(predicate.Funcs{
 				UpdateFunc:  func(event.UpdateEvent) bool { return false },
@@ -163,6 +155,17 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 	}
 
 	return nil
+}
+
+func aiPipelinesNamespaceRequests(ctx context.Context, cli client.Client, createdNamespace string) []reconcile.Request {
+	namespace, err := cluster.MonitoringNamespace(ctx, cli)
+	if err != nil {
+		// Reconcile retries the lookup; the create-only watch cannot replay this event.
+		logf.FromContext(ctx).Error(err, "resolving monitoring namespace for AI Pipelines")
+	} else if createdNamespace != namespace {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: componentApi.AIPipelinesComponentName}}}
 }
 
 func platformDAGAdvanceHandler(scheme *runtime.Scheme) handler.EventHandler {

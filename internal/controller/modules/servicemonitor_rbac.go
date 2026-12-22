@@ -6,6 +6,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 )
@@ -18,16 +19,16 @@ const COOAuthorizationGroup = "authorization.observability.openshift.io"
 func AppendCOOServiceMonitorRBAC(rr *types.ReconciliationRequest, name, namespace string, subject rbacv1.Subject, rules []rbacv1.PolicyRule) error {
 	metadata := metav1.ObjectMeta{Name: name, Namespace: namespace}
 	role := &rbacv1.Role{
-		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "Role"},
 		ObjectMeta: metadata,
 		Rules:      rules,
 	}
+	role.SetGroupVersionKind(gvk.Role)
 	binding := &rbacv1.RoleBinding{
-		TypeMeta:   metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "RoleBinding"},
 		ObjectMeta: metadata,
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
+		RoleRef:    rbacv1.RoleRef{APIGroup: gvk.Role.Group, Kind: gvk.Role.Kind, Name: name},
 		Subjects:   []rbacv1.Subject{subject},
 	}
+	binding.SetGroupVersionKind(gvk.RoleBinding)
 	roleObject, err := resources.ToUnstructured(role)
 	if err != nil {
 		return fmt.Errorf("converting COO Role %s: %w", name, err)
