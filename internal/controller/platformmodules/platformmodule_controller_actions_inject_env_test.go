@@ -10,6 +10,8 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/workbenches"
 	odhtype "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/types"
 
 	. "github.com/onsi/gomega"
@@ -247,6 +249,22 @@ func TestInjectModuleEnvRelatedImages(t *testing.T) {
 
 	cmObj := rr.Resources[1]
 	g.Expect(cmObj.GetKind()).Should(Equal("ConfigMap"))
+}
+
+func TestInjectWorkbenchesUniversalCUDAImage(t *testing.T) {
+	g := NewWithT(t)
+	const key = "RELATED_IMAGE_ODH_WORKBENCH_JUPYTER_UNIVERSAL_CUDA_PY312_IMAGE"
+	const image = "registry.example.com/universal-cuda@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	t.Setenv(key, image)
+
+	rr := &odhtype.ReconciliationRequest{
+		Resources: []unstructured.Unstructured{makeDeployment(workbenches.ControllerDeploymentName)},
+	}
+	images := moduleImagesFor(workbenches.NewHandler(), modules.OperatorManifests{})
+	odhtype.SetModuleEnvInjection(rr, &odhtype.ModuleEnvInjection{PerModuleImages: []odhtype.ModuleImages{images}})
+
+	g.Expect(injectModuleEnv(t.Context(), rr)).To(Succeed())
+	g.Expect(envValue(getContainerEnv(&rr.Resources[0]), key)).To(Equal(image))
 }
 
 func TestInjectModuleEnvOverridesExistingVars(t *testing.T) {
