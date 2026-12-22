@@ -199,6 +199,7 @@ func TestCanonicalModelsAsAService(t *testing.T) {
 						"modelsAsAService": tc.spec,
 						"batchGateway":     map[string]any{"managementState": "Managed"},
 						"aiGrid":           map[string]any{"managementState": "Managed"},
+						"metering":         map[string]any{},
 					}))
 					g.Expect(dsc).Should(Equal(before), "projection must not mutate the DSC")
 				})
@@ -214,6 +215,23 @@ func TestSubmoduleIsEnabled_NilDSC(t *testing.T) {
 		g.Expect(sub.IsEnabled(nil)).Should(BeFalse())
 		g.Expect(sub.IsEnabled(&modules.DSCContext{})).Should(BeFalse())
 	}
+}
+
+func TestBuildModuleCR_MeteringPropagated(t *testing.T) {
+	g := NewWithT(t)
+	h := aigateway.NewHandler()
+	dsc := newDSC(operatorv1.Managed)
+	dsc.Spec.Components.AIGateway.Metering.ManagementState = operatorv1.Managed
+
+	u, err := h.BuildModuleCR(t.Context(), nil, &modules.DSCContext{DSC: dsc}, nil)
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	spec, ok := u.Object["spec"].(map[string]any)
+	g.Expect(ok).Should(BeTrue(), "spec is not a map")
+
+	metering, ok := spec["metering"].(map[string]any)
+	g.Expect(ok).Should(BeTrue(), "metering is not projected into the AIGateway CR")
+	g.Expect(metering["managementState"]).Should(Equal("Managed"))
 }
 
 func TestBuildModuleCR_BasicProjection(t *testing.T) {
