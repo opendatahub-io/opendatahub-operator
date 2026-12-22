@@ -3,6 +3,7 @@ package platformmodules
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -762,4 +763,81 @@ func testPlatformModuleRemoval(
 			g.Expect(metav1.GetControllerOf(operator).UID).To(Equal(fresh.UID))
 		}).WithTimeout(20 * time.Second).Should(Succeed())
 	}
+}
+
+// stagingTestHandler fails its pre-deploy stage on demand, like a Secret grant
+// that the API server rejects or that reads back different from the chart.
+type stagingTestHandler struct {
+	*controllerTestHandler
+
+	fail   atomic.Bool
+	stages atomic.Int32
+}
+
+func (h *stagingTestHandler) StageOperatorResources(
+	_ context.Context, _ client.Reader, _ map[string]string, _ []unstructured.Unstructured, _ func([]unstructured.Unstructured) error,
+) error {
+	h.stages.Add(1)
+	if h.fail.Load() {
+		return errors.New("staged grant does not match the chart")
+	}
+	return nil
+}
+
+// TestPlatformModuleStagingFailureKeepsExistingOperatorResources pins the
+// ordering that staging exists for: while staging fails, the rest of the chart
+// (for the Dashboard, the narrowed ClusterRole) is never applied, so the
+// previous permissions stay in place.
+func TestPlatformModuleStagingFailureKeepsExistingOperatorResources(t *testing.T) {
+	g := NewWithT(t)
+	ctx := t.Context()
+	const namespace = "completion"
+	et := newPlatformModuleTestEnv(t, namespace, "2.0.0", true)
+	cli := et.Client()
+	handler := &stagingTestHandler{controllerTestHandler: &controllerTestHandler{stubModuleHandler: stubModuleHandler{
+		BaseHandler: modules.BaseHandler{Config: modules.ModuleConfig{
+			Name: "testmod", CRName: "default", GVK: testscheme.TestPlatformObjectGVK, ManifestDir: "completion",
+		}},
+	}}}
+	_, err := et.RegisterCRD(ctx, handler.GetGVK(),
+		"testplatformobjects", "testplatformobject", apiextensionsv1.ClusterScoped, envt.WithPermissiveSchema())
+	g.Expect(err).NotTo(HaveOccurred())
+	modules.Add(handler)
+	provision.DefaultRegistry().Add(handler.GetName(), provision.KindModule, dag.RL(20))
+	handler.fail.Store(true)
+
+	// The operator ConfigMap stands in for the broad ClusterRole of the previous release.
+	operatorKey := client.ObjectKey{Namespace: namespace, Name: "operator-config"}
+	previous := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: operatorKey.Name, Namespace: namespace},
+		Data:       map[string]string{"secrets": "cluster-wide"},
+	}
+	g.Expect(cli.Create(ctx, previous)).To(Succeed())
+	g.Expect(cli.Create(ctx, platformWithDAG(0))).To(Succeed())
+	pm := &configApi.PlatformModule{ObjectMeta: metav1.ObjectMeta{Name: handler.GetName()}}
+	g.Expect(cli.Create(ctx, pm)).To(Succeed())
+
+	var blockStatus, statusFailed atomic.Bool
+	manifestsRoot := filepath.Join(et.ProjectRoot(), "internal/controller/platformmodules/testdata")
+	startPlatformModuleController(t, et, manifestsRoot, &blockStatus, &statusFailed, false)
+
+	g.Eventually(func(g Gomega) {
+		g.Expect(handler.stages.Load()).To(BeNumerically(">", 1), "staging retries")
+		g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(pm), pm)).To(Succeed())
+		g.Expect(conditions.FindStatusCondition(pm, status.ConditionTypeProvisioningSucceeded)).To(HaveValue(And(
+			HaveField("Status", metav1.ConditionFalse),
+			HaveField("Message", ContainSubstring("staged grant does not match the chart")),
+		)))
+	}).WithTimeout(20 * time.Second).Should(Succeed())
+	operator := &corev1.ConfigMap{}
+	g.Expect(cli.Get(ctx, operatorKey, operator)).To(Succeed())
+	g.Expect(operator.Data).To(Equal(previous.Data), "a failed stage must not apply the rest of the chart")
+	g.Expect(k8serr.IsNotFound(cli.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "operator"}, &appsv1.Deployment{}))).
+		To(BeTrue(), "the operator Deployment waits for staging")
+
+	handler.fail.Store(false)
+	g.Eventually(func(g Gomega) {
+		g.Expect(cli.Get(ctx, operatorKey, operator)).To(Succeed())
+		g.Expect(operator.Data).To(HaveKeyWithValue("configured", "true"))
+	}).WithTimeout(20 * time.Second).Should(Succeed())
 }

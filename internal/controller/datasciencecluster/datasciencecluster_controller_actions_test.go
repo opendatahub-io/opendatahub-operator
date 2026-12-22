@@ -4,11 +4,13 @@ package datasciencecluster
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/go-logr/logr/funcr"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
@@ -31,6 +34,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/workbenches"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	conditionstest "github.com/opendatahub-io/opendatahub-operator/v2/internal/testutil/conditions"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
@@ -182,13 +186,15 @@ func (h *recordingModuleHandler) BuildModuleCR(ctx context.Context, cli client.C
 func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 	readErr := errors.New("gateway read failed")
 	for _, tc := range []struct {
-		name    string
-		present bool
-		readErr error
+		name             string
+		present          bool
+		readErr          error
+		missingNotebooks bool
 	}{
 		{name: "present", present: true},
 		{name: "missing"},
 		{name: "read failure", present: true, readErr: readErr},
+		{name: "notebooks namespace not created yet", present: true, missingNotebooks: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := NewWithT(t)
@@ -215,6 +221,9 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 			}
 			if tc.present {
 				objects = append(objects, gatewayConfig)
+			}
+			if !tc.missingNotebooks {
+				objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: cluster.DefaultNotebooksNamespaceODH}})
 			}
 			gatewayReads := 0
 			var gatewaySnapshot *serviceApi.GatewayConfig
@@ -248,8 +257,18 @@ func TestProvisionModuleCRsGatewayConfig(t *testing.T) {
 				}
 				return
 			}
+			// A missing notebooks namespace still applies the Dashboard CR, without
+			// the namespace; the namespace watch reconciles the DSC once it exists.
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(rr.Resources).To(HaveLen(2))
+			dashboardIdx := slices.IndexFunc(rr.Resources, func(obj unstructured.Unstructured) bool {
+				return obj.GroupVersionKind() == dashboard.NewHandler().GetGVK()
+			})
+			g.Expect(dashboardIdx).NotTo(Equal(-1))
+			dashboardCR := rr.Resources[dashboardIdx]
+			notebooks, found, err := unstructured.NestedString(dashboardCR.Object, "spec", "notebooksNamespace")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found).To(Equal(!tc.missingNotebooks), "notebooksNamespace %q", notebooks)
 			g.Expect(handlers[0].config).NotTo(BeNil())
 			g.Expect(handlers[0].config.GatewayConfig).To(BeIdenticalTo(gatewaySnapshot))
 			g.Expect(handlers[1].config).To(BeIdenticalTo(handlers[0].config))
@@ -561,4 +580,40 @@ func TestCheckGPUOperatorPrerequisite(t *testing.T) {
 			g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		})
 	}
+}
+
+func TestDSCsReferencingNamespace(t *testing.T) {
+	g := NewWithT(t)
+	custom := newDSC()
+	custom.Name = "custom-dsc"
+	custom.Spec.Components.Workbenches.WorkbenchNamespace = "team-notebooks"
+	custom.Spec.Components.AIHub.InstancesNamespace = "team-models"
+	cli, err := fakeclient.New(fakeclient.WithObjects(custom))
+	g.Expect(err).NotTo(HaveOccurred())
+
+	for namespace, want := range map[string]int{
+		"team-notebooks":                       1,
+		"team-models":                          1,
+		cluster.DefaultNotebooksNamespaceODH:   1,
+		cluster.DefaultNotebooksNamespaceRHOAI: 1,
+		"unrelated-project":                    0,
+	} {
+		g.Expect(dscsReferencingNamespace(t.Context(), cli, namespace)).To(HaveLen(want), namespace)
+	}
+}
+
+func TestNamespaceReadinessChanged(t *testing.T) {
+	g := NewWithT(t)
+	p := namespaceReadinessChanged()
+	active := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-notebooks"}}
+	terminating := active.DeepCopy()
+	terminating.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	relabeled := active.DeepCopy()
+	relabeled.Labels = map[string]string{"team": "a"}
+
+	g.Expect(p.Create(event.CreateEvent{Object: active})).To(BeTrue())
+	g.Expect(p.Delete(event.DeleteEvent{Object: active})).To(BeTrue())
+	g.Expect(p.Update(event.UpdateEvent{ObjectOld: active, ObjectNew: terminating})).To(BeTrue())
+	g.Expect(p.Update(event.UpdateEvent{ObjectOld: active, ObjectNew: relabeled})).To(BeFalse())
+	g.Expect(p.Generic(event.GenericEvent{Object: active})).To(BeFalse())
 }

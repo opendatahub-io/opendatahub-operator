@@ -54,8 +54,10 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/fields"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -101,6 +103,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/logger"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/resources"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/flags"
@@ -640,10 +643,10 @@ func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string
 				Namespaces: oDHCache,
 			},
 			&rbacv1.Role{}: {
-				Namespaces: oDHCache,
+				Namespaces: rbacCacheConfig(oDHCache),
 			},
 			&rbacv1.RoleBinding{}: {
-				Namespaces: oDHCache,
+				Namespaces: rbacCacheConfig(oDHCache),
 			},
 		},
 		DefaultTransform: func(in any) (any, error) {
@@ -672,6 +675,30 @@ func createCacheOptions(scheme *runtime.Scheme, secretCache, oDHCache map[string
 	}
 
 	return cacheOptions
+}
+
+// rbacCacheConfig caches every Role and RoleBinding in the operator's
+// namespaces, plus the Dashboard operator Secret grants in any other namespace.
+// Those grants follow the Workbenches and model registry namespaces chosen in
+// the DSC, so the label selector keeps them watched and readable through the
+// cache without caching all RBAC in the cluster.
+func rbacCacheConfig(oDHCache map[string]cache.Config) map[string]cache.Config {
+	namespaces := maps.Clone(oDHCache)
+	if namespaces == nil {
+		namespaces = map[string]cache.Config{}
+	}
+	namespaces[cache.AllNamespaces] = cache.Config{
+		LabelSelector: k8slabels.NewSelector().Add(dashboardSecretRBACScopeExists()),
+	}
+	return namespaces
+}
+
+func dashboardSecretRBACScopeExists() k8slabels.Requirement {
+	req, err := k8slabels.NewRequirement(labels.DashboardSecretRBACScope, selection.Exists, nil)
+	if err != nil {
+		panic(fmt.Sprintf("invalid Dashboard Secret RBAC label selector: %v", err))
+	}
+	return *req
 }
 
 // httpRouteCacheOptions scopes the HTTPRoute informer to the namespaces the

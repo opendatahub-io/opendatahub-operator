@@ -292,6 +292,16 @@ type DSCContext struct {
 // and passed to each module handler. It centralizes the platform contract
 // so handlers don't need to fetch shared resources individually.
 type PlatformContext struct {
+	// OperatorValues holds DSC-derived chart inputs for the current module.
+	// It is empty on platforms without a DSC, including XKS.
+	OperatorValues map[string]string
+
+	// PendingOperatorValues describes DSC-derived chart inputs that were left
+	// out of OperatorValues until the cluster catches up, for example a target
+	// namespace that does not exist yet. The chart renders without them; the
+	// watch that resolves them reconciles the module again.
+	PendingOperatorValues []string
+
 	// ApplicationsNamespace is the namespace where module operands deploy.
 	ApplicationsNamespace string
 
@@ -324,6 +334,29 @@ type PlatformContext struct {
 	// manifests. Handlers using ManifestDir resolve their overlay paths
 	// relative to this directory.
 	ManifestsBasePath string
+}
+
+// DSCOperatorValuesProvider projects DSC configuration into module chart inputs.
+// It returns the values to render and a description of each input it left out
+// until the cluster catches up. An error means the inputs cannot be resolved.
+type DSCOperatorValuesProvider interface {
+	OperatorValuesFromDSC(
+		ctx context.Context, reader client.Reader, dsc *DSCContext, release common.Release,
+	) (values map[string]string, pending []string, err error)
+}
+
+// OperatorResourceStager applies and verifies prerequisite resources before
+// the PlatformModule controller applies the rest of the rendered chart. The
+// reader reads the API server directly, so verification does not depend on
+// informer lag. An error stops the reconcile before the rest of the chart.
+type OperatorResourceStager interface {
+	StageOperatorResources(
+		ctx context.Context,
+		reader client.Reader,
+		operatorValues map[string]string,
+		rendered []unstructured.Unstructured,
+		apply func([]unstructured.Unstructured) error,
+	) error
 }
 
 // ConfigSource identifies where a module's user-facing configuration lives.

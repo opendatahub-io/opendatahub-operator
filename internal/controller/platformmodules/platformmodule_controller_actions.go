@@ -25,6 +25,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions"
 	odherrors "github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/errors"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/conditions"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/provision"
@@ -169,6 +170,9 @@ func provisionModuleOperator(ctx context.Context, rr *odhtype.ReconciliationRequ
 			"module", name, "reason", prereqReason)
 	}
 
+	if err := platformCtx.ResolveModuleOperatorValues(ctx, rr.Client, handler); err != nil {
+		return err
+	}
 	operatorManifests := handler.GetOperatorManifests(platformCtx)
 	if refreshWithoutPrerequisites {
 		if provider, ok := handler.(modules.ModulePrerequisite); ok {
@@ -206,10 +210,19 @@ func provisionModuleOperator(ctx context.Context, rr *odhtype.ReconciliationRequ
 // is *not* removed, and controller-runtime retries with its standard
 // backoff. That gives us "keep operator alive, check back later"
 // semantics while the module CR is still deleting.
-func handlePlatformModuleDeletion(ctx context.Context, rr *odhtype.ReconciliationRequest) (retErr error) {
+//
+// apiReader confirms cache misses on tracked resources before their references
+// are dropped (see deletePlatformModuleResources).
+func handlePlatformModuleDeletion(apiReader client.Reader) actions.Fn {
+	return func(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+		return finalizePlatformModule(ctx, rr, apiReader)
+	}
+}
+
+func finalizePlatformModule(ctx context.Context, rr *odhtype.ReconciliationRequest, apiReader client.Reader) (retErr error) {
 	pm, ok := rr.Instance.(*configApi.PlatformModule)
 	if !ok {
-		return fmt.Errorf("handlePlatformModuleDeletion requires PlatformModule instance, got %T", rr.Instance)
+		return fmt.Errorf("finalizing requires PlatformModule instance, got %T", rr.Instance)
 	}
 
 	before := pm.DeepCopy()
@@ -259,12 +272,14 @@ func handlePlatformModuleDeletion(ctx context.Context, rr *odhtype.Reconciliatio
 
 	log.Info("deleting tracked operator resources", "module", name, "resourceCount", len(pm.Status.Resources))
 
-	return deletePlatformModuleResources(ctx, rr.Client, pm, pm.Status.Resources)
+	return deletePlatformModuleResources(ctx, rr.Client, apiReader, pm, pm.Status.Resources)
 }
 
 // cleanupStalePlatformModuleResources compares the checkpoint with the newly
 // applied resources. The checkpoint includes interrupted deployment attempts.
-func cleanupStalePlatformModuleResources(ctx context.Context, cli client.Client, pm *configApi.PlatformModule, desired []configApi.ResourceRef) error {
+func cleanupStalePlatformModuleResources(
+	ctx context.Context, cli client.Client, apiReader client.Reader, pm *configApi.PlatformModule, desired []configApi.ResourceRef,
+) error {
 	desiredSet := make(map[platformModuleResourceKey]struct{}, len(desired))
 	for _, ref := range desired {
 		desiredSet[resourceKey(ref)] = struct{}{}
@@ -277,7 +292,7 @@ func cleanupStalePlatformModuleResources(ctx context.Context, cli client.Client,
 		}
 	}
 
-	return deletePlatformModuleResources(ctx, cli, pm, stale)
+	return deletePlatformModuleResources(ctx, cli, apiReader, pm, stale)
 }
 
 type platformModuleResourceKey struct {
@@ -338,7 +353,7 @@ func resourceRefs(objects []unstructured.Unstructured) []configApi.ResourceRef {
 // same object regardless of version, so the kind is re-resolved through the
 // REST mapper, which only knows served versions. A nil object without error
 // means the object (or its whole kind) is gone.
-func getPlatformModuleResource(ctx context.Context, cli client.Client, ref configApi.ResourceRef) (*unstructured.Unstructured, error) {
+func getPlatformModuleResource(ctx context.Context, cli client.Reader, mapper meta.RESTMapper, ref configApi.ResourceRef) (*unstructured.Unstructured, error) {
 	key := client.ObjectKey{Name: ref.Name, Namespace: ref.Namespace}
 	recordedGVK := ref.GroupVersionKind()
 	obj := &unstructured.Unstructured{}
@@ -352,7 +367,7 @@ func getPlatformModuleResource(ctx context.Context, cli client.Client, ref confi
 	}
 	// NoMatch means the whole kind is gone; any other mapping failure must
 	// surface instead of being mistaken for absence.
-	mappings, mapErr := cli.RESTMapper().RESTMappings(recordedGVK.GroupKind())
+	mappings, mapErr := mapper.RESTMappings(recordedGVK.GroupKind())
 	if meta.IsNoMatchError(mapErr) {
 		return nil, nil
 	}
@@ -380,16 +395,26 @@ func getPlatformModuleResource(ctx context.Context, cli client.Client, ref confi
 
 // deletePlatformModuleResources deletes the given tracker-owned resources,
 // retaining user-managed and protected ones.
+//
+// The cache can miss a tracked object that still exists: label-selected kinds
+// (the Dashboard Secret grants outside the operator namespaces) drop out of it
+// when their selector label is removed. A cache miss is therefore confirmed
+// through apiReader before the reference is treated as gone. apiReader may be
+// nil only when cli already reads the API server directly.
 func deletePlatformModuleResources(
 	ctx context.Context,
 	cli client.Client,
+	apiReader client.Reader,
 	pm *configApi.PlatformModule,
 	refs []configApi.ResourceRef,
 ) error {
 	var errs *multierror.Error
 	var pending []string
 	for _, ref := range slices.Backward(refs) {
-		obj, err := getPlatformModuleResource(ctx, cli, ref)
+		obj, err := getPlatformModuleResource(ctx, cli, cli.RESTMapper(), ref)
+		if err == nil && obj == nil && apiReader != nil {
+			obj, err = getPlatformModuleResource(ctx, apiReader, cli.RESTMapper(), ref)
+		}
 		switch {
 		case err != nil:
 			errs = multierror.Append(errs, fmt.Errorf("getting %s %s/%s before deletion: %w", ref.Kind, ref.Namespace, ref.Name, err))
@@ -462,10 +487,18 @@ func isUnremovablePlatformModuleResource(ref configApi.ResourceRef) bool {
 // updatePlatformModuleStatus is the last reconciliation action: finish stale
 // cleanup after a successful apply, then publish inventory and release.
 // Deployment availability and module CR readiness are reported separately from that commit.
-func updatePlatformModuleStatus(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+//
+// apiReader confirms cache misses on stale resources (see deletePlatformModuleResources).
+func updatePlatformModuleStatus(apiReader client.Reader) actions.Fn {
+	return func(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+		return completePlatformModule(ctx, rr, apiReader)
+	}
+}
+
+func completePlatformModule(ctx context.Context, rr *odhtype.ReconciliationRequest, apiReader client.Reader) error {
 	pm, ok := rr.Instance.(*configApi.PlatformModule)
 	if !ok {
-		return fmt.Errorf("updatePlatformModuleStatus requires PlatformModule instance, got %T", rr.Instance)
+		return fmt.Errorf("updating status requires PlatformModule instance, got %T", rr.Instance)
 	}
 	handler := modules.DefaultRegistry().Lookup(pm.GetName())
 	if handler == nil {
@@ -481,7 +514,7 @@ func updatePlatformModuleStatus(ctx context.Context, rr *odhtype.ReconciliationR
 	}
 
 	desired := resourceRefs(rr.Resources)
-	if err := cleanupStalePlatformModuleResources(ctx, rr.Client, pm, desired); err != nil {
+	if err := cleanupStalePlatformModuleResources(ctx, rr.Client, apiReader, pm, desired); err != nil {
 		if pending, ok := errors.AsType[odherrors.RequeueAfterError](err); ok {
 			// Convert only on apply: finalizers must retain the shared deletion error.
 			// Do not wrap the requeue marker; the framework would continue past it.

@@ -16,6 +16,10 @@ const (
 	True                    = "true"
 	CustomizedAppNamespace  = "opendatahub.io/application-namespace"
 	ODHLabelMonitoring      = "monitoring.opendatahub.io/scrape"
+	// DashboardSecretRBACScope marks the Dashboard operator's namespace-scoped
+	// Secret Roles and RoleBindings. The manager caches labeled grants in every
+	// namespace so the PlatformModule controller watches them wherever they live.
+	DashboardSecretRBACScope = "dashboard.opendatahub.io/secret-rbac-scope"
 )
 
 // K8SCommon keeps common kubernetes labels [1]

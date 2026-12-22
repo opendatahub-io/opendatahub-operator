@@ -67,7 +67,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 				resourcepredicates.CreatedOrUpdatedOrDeletedLabeled(gates.UpgradeGateLabel, "true"),
 			)),
 		).
-		WithFinalizer(handlePlatformModuleDeletion).
+		WithFinalizer(handlePlatformModuleDeletion(mgr.GetAPIReader())).
 		WithAction(checkPlatformModuleRunlevelGate).
 		WithAction(provisionModuleOperator).
 		WithAction(helmrender.NewAction()).
@@ -77,6 +77,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 		WithAction(injectModuleEnv).
 		WithAction(injectModulePlatformConfig).
 		WithAction(recordIntendedInventory).
+		WithAction(stageModuleOperatorResources(modules.DefaultRegistry(), mgr.GetAPIReader())).
 		WithAction(deploy.NewAction(
 			// Migrate SSA ownership from datasciencecluster on upgrades from 3.5
 			// and from platform on upgrades from 3.6.
@@ -87,7 +88,7 @@ func NewPlatformModuleReconciler(ctx context.Context, mgr ctrl.Manager) error {
 			deploy.WithContinueOnError(),
 			deploy.WithApplyCustomizer(gvk.Deployment, newModuleDeploymentCustomizer(modules.DefaultRegistry())),
 		)).
-		WithAction(updatePlatformModuleStatus)
+		WithAction(updatePlatformModuleStatus(mgr.GetAPIReader()))
 
 	// Re-render Monitoring when its Collector webhook or ServiceMonitor API changes.
 	b = b.

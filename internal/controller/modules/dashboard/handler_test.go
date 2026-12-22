@@ -8,6 +8,7 @@ import (
 
 	operatorv1 "github.com/openshift/api/operator/v1"
 	routev1 "github.com/openshift/api/route/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,6 +25,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/dashboard"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/annotations"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
 	. "github.com/onsi/gomega"
 )
@@ -648,7 +650,7 @@ func TestBuildModuleCR_ProjectsNotebooksNamespace_RHOAI(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "", operatorv1.Removed, "")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -661,7 +663,7 @@ func TestBuildModuleCR_ProjectsNotebooksNamespace_ODH(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "", operatorv1.Removed, "")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.OpenDataHub))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.OpenDataHub))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -673,7 +675,7 @@ func TestBuildModuleCR_ProjectsCustomNotebooksNamespace(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "custom-notebooks", operatorv1.Removed, "")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -685,7 +687,7 @@ func TestBuildModuleCR_OmitsNotebooksNamespaceWhenWorkbenchesNotManaged(t *testi
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Removed, "", operatorv1.Removed, "")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -697,7 +699,7 @@ func TestBuildModuleCR_ProjectsAIHubNamespace(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Removed, "", operatorv1.Managed, "rhoai-model-registries")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -710,7 +712,7 @@ func TestBuildModuleCR_OmitsAIHubNamespaceWhenNotManaged(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Removed, "", operatorv1.Removed, "rhoai-model-registries")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -722,7 +724,7 @@ func TestBuildModuleCR_ProjectsDefaultedAIHubNamespace(t *testing.T) {
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Removed, "", operatorv1.Managed, componentApi.DefaultModelRegistriesNamespace)
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -738,7 +740,7 @@ func TestBuildModuleCR_ProjectsBothNamespaces(t *testing.T) {
 		operatorv1.Managed, "rhoai-model-registries",
 	)
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, newModuleCRConfigWithRelease(cluster.SelfManagedRhoai))
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -751,7 +753,7 @@ func TestBuildModuleCR_NilCfgWithWorkbenchesManaged_DefaultsToODH(t *testing.T) 
 	h := dashboard.NewHandler()
 	dscCtx := newDSCCtxWithNamespaces(operatorv1.Managed, operatorv1.Managed, "", operatorv1.Removed, "")
 
-	u, err := h.BuildModuleCR(context.Background(), nil, dscCtx, nil)
+	u, err := h.BuildModuleCR(context.Background(), targetNamespaceClient(t), dscCtx, nil)
 	g.Expect(err).ShouldNot(HaveOccurred())
 
 	spec, _ := u.Object["spec"].(map[string]any)
@@ -952,4 +954,30 @@ func TestGetRelatedImages(t *testing.T) {
 		"RELATED_IMAGE_ODH_OGX_CORE_IMAGE",
 		"RELATED_IMAGE_NGINX_126_IMAGE",
 	))
+}
+
+// targetNamespaceClient returns a client where every target namespace used by
+// the projection tests exists.
+func targetNamespaceClient(t *testing.T) client.Client {
+	t.Helper()
+	// The RHOAI build's default model registries namespace is "rhoai-model-registries",
+	// so skip duplicates: the fake client rejects the same object twice.
+	names := []string{
+		cluster.DefaultNotebooksNamespaceRHOAI, cluster.DefaultNotebooksNamespaceODH, "custom-notebooks",
+		"rhoai-model-registries", componentApi.DefaultModelRegistriesNamespace,
+	}
+	seen := make(map[string]bool, len(names))
+	objects := make([]client.Object, 0, len(names))
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})
+	}
+	cli, err := fakeclient.New(fakeclient.WithObjects(objects...))
+	if err != nil {
+		t.Fatalf("creating fake client: %v", err)
+	}
+	return cli
 }
