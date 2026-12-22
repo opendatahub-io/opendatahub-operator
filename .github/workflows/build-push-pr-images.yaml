@@ -1,0 +1,379 @@
+# Callers MUST authorize before invoking (pull_request_target only) and grant
+# `pull-requests: read`. Build jobs run PR code with zero push credentials;
+# push jobs hold QUAY_* and never check out the PR — keep them separate VMs.
+name: Build and push PR images
+
+on:
+  workflow_call:
+    inputs:
+      mergedSha:
+        description: "Verified test merge commit to build"
+        required: true
+        type: string
+      deferToLabel:
+        description: "Skip publishing when a main-targeting PR carries this label (another workflow owns it)"
+        required: false
+        default: ''
+        type: string
+      requireLabel:
+        description: "Skip publishing when the PR no longer carries this label"
+        required: false
+        default: ''
+        type: string
+      requireBase:
+        description: "Skip publishing when the PR base ref is not this value"
+        required: false
+        default: ''
+        type: string
+      failOnStale:
+        description: "Fail the push jobs red when the PR is stale; 'false' skips the pushes and catalog jobs neutrally (optional convenience builds)"
+        required: false
+        default: true
+        type: boolean
+    secrets:
+      QUAY_ORG:
+        required: true
+      QUAY_ID:
+        required: true
+      QUAY_TOKEN:
+        required: true
+
+permissions: { }
+
+# Serializes mutable pr-<N> tag writes across ALL callers (ci-build-push-images-on-pr
+# and test-integration), which share this group per PR number. Static prefix on
+# purpose: github.workflow resolves to the caller's name inside workflow_call, so
+# never use it here, and callers must not define a matching workflow-level group.
+# cancel-in-progress: false avoids mid-push partial state and keeps a late-arriving
+# convenience run from canceling an integration run before it defers; a stale run
+# that acquires the lock after a newer one aborts at its own staleness guard,
+# so an older run can never overwrite a newer run's published images.
+# queue: max keeps every pending run queued instead of letting a later arrival
+# cancel the previous pending one (the default single pending slot): out-of-order
+# arrivals (variable get-merge-commit polling, cross-caller handoffs) must never
+# evict the current head's pending publication — or a pending integration run —
+# because the staleness guard cannot restore a canceled run. Every queued run
+# re-verifies live PR state under the lock, so ordering does not affect which
+# images end up published.
+concurrency:
+  group: pr-images-pr-${{ github.event.number }}
+  cancel-in-progress: false
+  queue: max
+
+cache-mode: none
+
+env:
+  PR_NUMBER: pr-${{ github.event.number }}
+
+jobs:
+  resolve-tags:
+    # Push jobs must take tags only from here (never build outputs) to prevent
+    # production-tag injection. Bare suffixes only: GitHub redacts secret-derived outputs.
+    name: Resolve image tags
+    runs-on: ubuntu-latest
+    # No scopes needed (callers only grant pull-requests: read, and reusable
+    # workflows may not request more): this repository is public, so the token
+    # merely authenticates the release lookup for better rate limits.
+    permissions: {}
+    outputs:
+      version_tag: ${{ steps.version.outputs.version_tag }}
+      operator_tag: ${{ steps.version.outputs.operator_tag }}
+      bundle_tag: ${{ steps.version.outputs.bundle_tag }}
+      catalog_tag: ${{ steps.version.outputs.catalog_tag }}
+    steps:
+      - name: Verify caller event
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MERGED_SHA: ${{ inputs.mergedSha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request_target" ]]; then
+            echo "::error::This pipeline only accepts 'pull_request_target' callers (got '$EVENT_NAME'). It relies on the pull_request event payload (head SHA, PR number) and must never be reused for other triggers."
+            exit 1
+          fi
+          if [[ -z "$MERGED_SHA" ]]; then
+            echo "::error::mergedSha input must not be empty."
+            exit 1
+          fi
+
+      - name: Get latest release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATOR_REPOSITORY_NAME: opendatahub-io/opendatahub-operator
+        run: |
+          # Use gh api with the workflow token: unauthenticated curl hits the
+          # 60 req/hr per-IP limit on shared runners and intermittently fails.
+          if ! raw_version_tag=$(gh api "repos/${OPERATOR_REPOSITORY_NAME}/releases/latest" --jq .tag_name); then
+            echo "Failed to retrieve a valid release tag from ${OPERATOR_REPOSITORY_NAME}, API call failed. Please re-run the action if possible."
+            exit 1
+          fi
+
+          if [ -z "$raw_version_tag" ] || [ "$raw_version_tag" == "null" ]; then
+            echo "Failed to retrieve a valid release tag from ${OPERATOR_REPOSITORY_NAME}, API call failed. Please re-run the action if possible."
+            exit 1
+          fi
+          echo "Latest ODH version '${raw_version_tag}' obtained successfully."
+
+          version_tag="${raw_version_tag}-${PR_NUMBER}"
+          stripped_version_tag="${version_tag:1}"
+          echo "Proceeding to use version tag '${version_tag}' in the operator and bundle image builds."
+
+          {
+            echo "version_tag=${stripped_version_tag}"
+            echo "operator_tag=v${stripped_version_tag}"
+            echo "bundle_tag=v${stripped_version_tag}"
+            echo "catalog_tag=${PR_NUMBER}"
+          } >> "$GITHUB_OUTPUT"
+
+  # No push creds; public QUAY_ORG (secret-backed by repo convention) is needed for bundle CSV / catalog pull.
+  build-operator-and-bundle:
+    name: Build operator and bundle images
+    runs-on: ubuntu-latest
+    needs: [ resolve-tags ]
+    permissions: {}
+    env:
+      IMAGE_BUILDER: podman
+      IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
+    steps:
+      - name: Checkout verified test merge commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ inputs.mergedSha }}
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build and save operator image
+        env:
+          IMG: ${{ env.IMAGE_TAG_BASE }}:${{ needs.resolve-tags.outputs.operator_tag }}
+          VERSION_TAG: ${{ needs.resolve-tags.outputs.version_tag }}
+        run: |
+          echo "version tag: ${VERSION_TAG}"
+          make image-build
+          mkdir -p "${RUNNER_TEMP}/images"
+          podman save --format oci-archive -o "${RUNNER_TEMP}/images/operator-image.tar" "${IMG}"
+
+      - name: Build and save bundle image
+        env:
+          BUNDLE_IMG: ${{ env.IMAGE_TAG_BASE }}-bundle:${{ needs.resolve-tags.outputs.bundle_tag }}
+          IMG_TAG: ${{ needs.resolve-tags.outputs.operator_tag }}
+          VERSION: ${{ needs.resolve-tags.outputs.version_tag }}
+        run: |
+          echo "version tag: ${VERSION}"
+          make bundle-build
+          mkdir -p "${RUNNER_TEMP}/images"
+          podman save --format oci-archive -o "${RUNNER_TEMP}/images/bundle-image.tar" "${BUNDLE_IMG}"
+
+      - name: Upload operator image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: operator-image
+          path: ${{ runner.temp }}/images/operator-image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload bundle image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bundle-image
+          path: ${{ runner.temp }}/images/bundle-image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  push-operator-and-bundle:
+    name: Push operator and bundle images
+    runs-on: ubuntu-latest
+    needs: [ resolve-tags, build-operator-and-bundle ]
+    permissions:
+      pull-requests: read
+    outputs:
+      current: ${{ steps.staleness.outputs.current }}
+    env:
+      IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
+    steps:
+      - name: Download operator image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: operator-image
+          path: ${{ runner.temp }}/images/operator
+
+      - name: Download bundle image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle-image
+          path: ${{ runner.temp }}/images/bundle
+
+      - name: Validate downloaded image artifacts
+        run: |
+          for f in \
+            "${RUNNER_TEMP}/images/operator/operator-image.tar" \
+            "${RUNNER_TEMP}/images/bundle/bundle-image.tar"; do
+            if [[ ! -f "$f" || -L "$f" ]]; then
+              echo "::error::Expected a regular file at '$f'; the downloaded artifact is missing or malformed."
+              exit 1
+            fi
+          done
+
+      - name: Verify PR head is still current
+        id: staleness
+        uses: $/.github/actions/pr-staleness-guard
+        with:
+          defer-to-label: ${{ inputs.deferToLabel }}
+          require-label: ${{ inputs.requireLabel }}
+          require-base: ${{ inputs.requireBase }}
+          fail-on-stale: ${{ inputs.failOnStale }}
+          on-stale: 'aborting stale push (downstream catalog jobs will be skipped)'
+
+      - name: Push operator and bundle images
+        if: steps.staleness.outputs.current == 'true'
+        env:
+          QUAY_ID: ${{ secrets.QUAY_ID }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+          IMG: ${{ env.IMAGE_TAG_BASE }}:${{ needs.resolve-tags.outputs.operator_tag }}
+          BUNDLE_IMG: ${{ env.IMAGE_TAG_BASE }}-bundle:${{ needs.resolve-tags.outputs.bundle_tag }}
+          # Runner skopeo/podman predate the CVE-2025-11395 oci-archive fix;
+          # digest-pinned container parses untrusted archives with read-only mounts.
+          SKOPEO_IMAGE: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
+        run: |
+          authdir=$(mktemp -d "${RUNNER_TEMP}/quay-auth.XXXXXX")
+          chmod 700 "${authdir}"
+          trap 'rm -rf "${authdir}"' EXIT
+
+          printf '%s' "${QUAY_TOKEN}" | podman run --rm -i --read-only \
+            --tmpfs /tmp:size=64m,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:rw" \
+            "${SKOPEO_IMAGE}" \
+            login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
+
+          # Skopeo stages oci-archive blobs in its big-files temp dir, hardcoded
+          # to /var/tmp on Linux (containers/image deliberately ignores the
+          # TMPDIR env var); only the --tmpdir flag overrides it. Pin staging to
+          # the size-capped /tmp tmpfs and disable the implicit uncapped
+          # read-only-tmpfs mounts so an archive can only consume the 2g budget.
+          podman run --rm --read-only --read-only-tmpfs=false \
+            --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:ro" \
+            -v "${RUNNER_TEMP}/images:/images:ro" \
+            "${SKOPEO_IMAGE}" \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
+            "oci-archive:/images/operator/operator-image.tar" "docker://${IMG}"
+
+          podman run --rm --read-only --read-only-tmpfs=false \
+            --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:ro" \
+            -v "${RUNNER_TEMP}/images:/images:ro" \
+            "${SKOPEO_IMAGE}" \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
+            "oci-archive:/images/bundle/bundle-image.tar" "docker://${BUNDLE_IMG}"
+
+  build-catalog:
+    # Must follow push-operator-and-bundle: opm render-template pulls BUNDLE_IMG from Quay.
+    # Also skips when the operator/bundle push was skipped as stale, so superseded
+    # runs do not spend a catalog build that could never be published.
+    name: Build catalog image
+    runs-on: ubuntu-latest
+    needs: [ resolve-tags, push-operator-and-bundle ]
+    if: needs.push-operator-and-bundle.outputs.current == 'true'
+    permissions: {}
+    env:
+      IMAGE_BUILDER: podman
+      IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
+    steps:
+      - name: Checkout verified test merge commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ inputs.mergedSha }}
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build and save catalog image
+        env:
+          CATALOG_IMG: ${{ env.IMAGE_TAG_BASE }}-catalog:${{ needs.resolve-tags.outputs.catalog_tag }}
+          BUNDLE_IMG: ${{ env.IMAGE_TAG_BASE }}-bundle:${{ needs.resolve-tags.outputs.bundle_tag }}
+          VERSION_TAG: ${{ needs.resolve-tags.outputs.version_tag }}
+        run: |
+          echo "version tag: ${VERSION_TAG}"
+          make catalog-build
+          mkdir -p "${RUNNER_TEMP}/images"
+          podman save --format oci-archive -o "${RUNNER_TEMP}/images/catalog-image.tar" "${CATALOG_IMG}"
+
+      - name: Upload catalog image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: catalog-image
+          path: ${{ runner.temp }}/images/catalog-image.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  push-catalog:
+    name: Push catalog image
+    runs-on: ubuntu-latest
+    needs: [ resolve-tags, build-catalog ]
+    permissions:
+      pull-requests: read
+    env:
+      IMAGE_TAG_BASE: quay.io/${{ secrets.QUAY_ORG }}/opendatahub-operator
+    steps:
+      - name: Download catalog image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog-image
+          path: ${{ runner.temp }}/images/catalog
+
+      - name: Validate downloaded image artifact
+        run: |
+          f="${RUNNER_TEMP}/images/catalog/catalog-image.tar"
+          if [[ ! -f "$f" || -L "$f" ]]; then
+            echo "::error::Expected a regular file at '$f'; the downloaded artifact is missing or malformed."
+            exit 1
+          fi
+
+      - name: Verify PR head is still current
+        id: staleness
+        uses: $/.github/actions/pr-staleness-guard
+        with:
+          defer-to-label: ${{ inputs.deferToLabel }}
+          require-label: ${{ inputs.requireLabel }}
+          require-base: ${{ inputs.requireBase }}
+          fail-on-stale: ${{ inputs.failOnStale }}
+          on-stale: 'aborting stale catalog push'
+
+      - name: Push catalog image
+        if: steps.staleness.outputs.current == 'true'
+        env:
+          QUAY_ID: ${{ secrets.QUAY_ID }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+          CATALOG_IMG: ${{ env.IMAGE_TAG_BASE }}-catalog:${{ needs.resolve-tags.outputs.catalog_tag }}
+          SKOPEO_IMAGE: quay.io/skopeo/stable:v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
+        run: |
+          authdir=$(mktemp -d "${RUNNER_TEMP}/quay-auth.XXXXXX")
+          chmod 700 "${authdir}"
+          trap 'rm -rf "${authdir}"' EXIT
+
+          printf '%s' "${QUAY_TOKEN}" | podman run --rm -i --read-only \
+            --tmpfs /tmp:size=64m,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:rw" \
+            "${SKOPEO_IMAGE}" \
+            login --authfile /auth/auth.json --username "${QUAY_ID}" --password-stdin quay.io
+
+          # Pin skopeo's blob staging to the size-capped /tmp tmpfs via --tmpdir
+          # (see the operator/bundle push job for why TMPDIR is not enough).
+          podman run --rm --read-only --read-only-tmpfs=false \
+            --tmpfs /tmp:size=2g,noexec,nosuid,nodev \
+            -v "${authdir}:/auth:ro" \
+            -v "${RUNNER_TEMP}/images:/images:ro" \
+            "${SKOPEO_IMAGE}" \
+            --tmpdir /tmp copy --retry-times 3 --dest-authfile /auth/auth.json \
+            "oci-archive:/images/catalog/catalog-image.tar" "docker://${CATALOG_IMG}"

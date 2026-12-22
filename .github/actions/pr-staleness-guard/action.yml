@@ -1,0 +1,109 @@
+# Invoke via `$/` (never `./`) so it resolves from the trusted base commit
+# without checkout (and never a PR copy); callers need `pull-requests: read`.
+name: PR staleness guard
+description: Abort superseded PR runs when the PR is closed, its head moved since the triggering event, or required label/base conditions no longer hold (fail-closed on API errors). Stale aborts exit non-zero unless fail-on-stale is 'false', in which case the run can continue neutrally by branching on the 'current' output.
+
+inputs:
+  expected-head-sha:
+    description: "Head SHA the run started for; defaults to the event's pull_request.head.sha"
+    required: false
+    default: ''
+  defer-to-label:
+    description: "Abort when a main-targeting PR now carries this label (another workflow owns publishing for it)"
+    required: false
+    default: ''
+  require-label:
+    description: "Abort when the PR no longer carries this label"
+    required: false
+    default: ''
+  require-base:
+    description: "Abort when the PR base ref is not this value"
+    required: false
+    default: ''
+  fail-on-stale:
+    description: "Exit non-zero when the PR is stale ('true', default); 'false' exits 0 and reports 'current=false' so callers can skip steps neutrally"
+    required: false
+    default: 'true'
+  severity:
+    description: "Annotation level for stale aborts: 'notice' (default) or 'error'"
+    required: false
+    default: 'notice'
+  on-stale:
+    description: "Phrase appended to abort messages describing the consequence, e.g. 'aborting stale push (downstream catalog jobs will be skipped)'"
+    required: false
+    default: ''
+
+outputs:
+  current:
+    description: "'true' when the PR is still current; 'false' when the guard aborted as stale"
+    value: ${{ steps.guard.outputs.current }}
+
+runs:
+  using: composite
+  steps:
+    - name: Verify PR head is still current
+      id: guard
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.number }}
+        EXPECTED_HEAD_SHA: ${{ inputs.expected-head-sha || github.event.pull_request.head.sha }}
+        DEFER_TO_LABEL: ${{ inputs.defer-to-label }}
+        REQUIRE_LABEL: ${{ inputs.require-label }}
+        REQUIRE_BASE: ${{ inputs.require-base }}
+        FAIL_ON_STALE: ${{ inputs.fail-on-stale }}
+        SEVERITY: ${{ inputs.severity }}
+        ON_STALE: ${{ inputs.on-stale }}
+      run: |
+        if [[ -z "$PR_NUMBER" || -z "$EXPECTED_HEAD_SHA" ]]; then
+          echo "::error::This action requires a pull_request event context (no PR number / expected head SHA available)."
+          exit 1
+        fi
+
+        if ! pr_json=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}"); then
+          echo "::error::Unable to read live PR state (fail closed). Please re-run the workflow."
+          exit 1
+        fi
+        live_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
+        live_base=$(jq -r '.base.ref // empty' <<< "$pr_json")
+        live_state=$(jq -r '.state // empty' <<< "$pr_json")
+        if [[ -z "$live_head" || -z "$live_base" || -z "$live_state" ]]; then
+          echo "::error::Unexpected PR API response (fail closed). Please re-run the workflow."
+          exit 1
+        fi
+
+        abort() {
+          local msg="$1"
+          if [[ -n "$ON_STALE" ]]; then
+            msg="${msg}; ${ON_STALE}"
+          fi
+          if [[ "$SEVERITY" == "error" ]]; then
+            echo "::error::${msg}"
+          else
+            echo "::notice::${msg}"
+          fi
+          echo "current=false" >> "$GITHUB_OUTPUT"
+          if [[ "$FAIL_ON_STALE" == "false" ]]; then
+            exit 0
+          fi
+          exit 1
+        }
+
+        if [[ "$live_state" != "open" ]]; then
+          abort "PR #${PR_NUMBER} is no longer open (${live_state})"
+        fi
+        if [[ "$live_head" != "$EXPECTED_HEAD_SHA" ]]; then
+          abort "PR head moved from ${EXPECTED_HEAD_SHA} to ${live_head}"
+        fi
+        if [[ -n "$REQUIRE_BASE" && "$live_base" != "$REQUIRE_BASE" ]]; then
+          abort "PR no longer targets ${REQUIRE_BASE} (base: ${live_base})"
+        fi
+        if [[ -n "$DEFER_TO_LABEL" && "$live_base" == "main" ]] && jq -e --arg lbl "$DEFER_TO_LABEL" '.labels[]? | select(.name == $lbl)' <<< "$pr_json" >/dev/null; then
+          abort "PR targets main and now carries '${DEFER_TO_LABEL}' (another workflow owns publishing)"
+        fi
+        if [[ -n "$REQUIRE_LABEL" ]] && ! jq -e --arg lbl "$REQUIRE_LABEL" '.labels[]? | select(.name == $lbl)' <<< "$pr_json" >/dev/null; then
+          abort "PR no longer carries the '${REQUIRE_LABEL}' label"
+        fi
+
+        echo "current=true" >> "$GITHUB_OUTPUT"
+        echo "PR #${PR_NUMBER} is still current (head ${live_head}, state ${live_state}, base ${live_base})."
