@@ -1753,8 +1753,19 @@ func (tc *TestContext) EnsureResourceDeletedThenRecreated(opts ...ResourceOpts) 
 	time.Sleep(controllerCacheRefreshDelay)
 
 	var recreatedResource *unstructured.Unstructured
+	var recreationAborted bool
+	var recreationAbortReason string
 
 	recreationCheck := tc.g.Eventually(func(g Gomega) {
+		// Stop polling normally when the caller reports that recreation is no longer
+		// expected. The test is skipped after the assertion returns so we do not call
+		// runtime.Goexit from inside the Gomega polling callback.
+		if stop, reason := ro.checkRecreationAbort(); stop {
+			recreationAborted = true
+			recreationAbortReason = reason
+			return
+		}
+
 		// Poll without nesting Eventually to avoid compounded timeouts
 		// Use direct client.Get() instead of fetchResource() to avoid nested Eventually calls
 		u, err := fetchResourceSync(ro)
@@ -1780,6 +1791,13 @@ func (tc *TestContext) EnsureResourceDeletedThenRecreated(opts ...ResourceOpts) 
 
 	ro.applyEventuallyTimeouts(recreationCheck).Should(Succeed(),
 		"Resource %s %s was not properly recreated with new identity", ro.GVK.Kind, ro.ResourceID)
+
+	if recreationAborted {
+		ro.RecreationAbortT.Skipf(
+			"Skipping deletion recovery for %s %s: %s",
+			ro.GVK.Kind, ro.ResourceID, recreationAbortReason,
+		)
+	}
 
 	return recreatedResource
 }

@@ -119,6 +119,12 @@ type ResourceOptions struct {
 	EventuallyPollingInterval   time.Duration
 	ConsistentlyDuration        time.Duration
 	ConsistentlyPollingInterval time.Duration
+
+	// RecreationAbort reports whether deletion recovery should stop early because the
+	// resource is no longer expected to be recreated. RecreationAbortT is used to skip
+	// the current test after the polling assertion has returned normally.
+	RecreationAbort  func() (bool, string)
+	RecreationAbortT *testing.T
 }
 
 // ResourceOpts is a function type used to configure options for the ResourceOptions object.
@@ -313,6 +319,56 @@ func WithEventuallyTimeout(value time.Duration) ResourceOpts {
 func WithEventuallyPollingInterval(value time.Duration) ResourceOpts {
 	return func(ro *ResourceOptions) {
 		ro.EventuallyPollingInterval = value
+	}
+}
+
+// WithRecreationAbort registers a callback that can stop deletion recovery early.
+// If the callback reports that recreation is no longer expected, the polling
+// assertion completes normally and the supplied test is skipped after it returns.
+// The callback must not call testing.T.FailNow, SkipNow, or Skip; it should only
+// return the abort decision and reason.
+func WithRecreationAbort(t *testing.T, check func() (bool, string)) ResourceOpts { //nolint:thelper // This is a resource option builder, not a test helper
+	return func(ro *ResourceOptions) {
+		ro.RecreationAbort = check
+		ro.RecreationAbortT = t
+	}
+}
+
+func (ro *ResourceOptions) checkRecreationAbort() (bool, string) {
+	if ro.RecreationAbort == nil {
+		return false, ""
+	}
+
+	return ro.RecreationAbort()
+}
+
+func TestWithRecreationAbort(t *testing.T) {
+	t.Parallel()
+
+	ro := &ResourceOptions{}
+	stop, reason := ro.checkRecreationAbort()
+	if stop || reason != "" {
+		t.Fatal("no abort callback should report no abort")
+	}
+
+	calls := 0
+	WithRecreationAbort(t, func() (bool, string) {
+		calls++
+		return true, "module is no longer deployed"
+	})(ro)
+
+	stop, reason = ro.checkRecreationAbort()
+	if !stop {
+		t.Fatal("expected the abort callback to stop deletion recovery")
+	}
+	if reason != "module is no longer deployed" {
+		t.Fatalf("unexpected abort reason: %q", reason)
+	}
+	if calls != 1 {
+		t.Fatalf("expected one callback call, got %d", calls)
+	}
+	if ro.RecreationAbortT != t {
+		t.Fatal("expected the abort test to be stored")
 	}
 }
 
