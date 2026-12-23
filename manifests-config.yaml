@@ -25,11 +25,11 @@ components:
   kserve-module-operator:
     odh:
       repo: opendatahub-io/kserve
-      ref: release-v0.17@580dc93ffac4eb67a407ac4fbe58a340250c0446
+      ref: release-v0.17@9ec164cc119d8950d12284ab4754920af5022246
       sourcePath: kserve-module/config
     rhoai:
       repo: red-hat-data-services/kserve
-      ref: rhoai-3.7-ea.1@765b40fffde43ae3dcb7dec26cf096e39c9510fa
+      ref: rhoai-3.7-ea.1@9f1db23438dabe78a100191e730805b5e0a3f074
       sourcePath: kserve-module/config
   ray:
     odh:
@@ -60,12 +60,12 @@ components:
       sourcePath: config
   datasciencepipelines:
     odh:
-      repo: opendatahub-io/data-science-pipelines-operator
-      ref: main@370fa261cf50b1e8401ba26c1a9175db8df08aca
+      repo: grdryn/data-science-pipelines-operator
+      ref: fix/rhai-156137-coo-rbac@6e29d0863d393c18aa341406689125777d170d93
       sourcePath: config
     rhoai:
-      repo: red-hat-data-services/data-science-pipelines-operator
-      ref: rhoai-3.7-ea.1@f67804f1e61a487db7d3f6d0776a9ad58320038d
+      repo: grdryn/data-science-pipelines-operator
+      ref: fix/rhai-156352-coo-rbac@e2c82b7fe4cd836a4d2ec4e821c34c596c4d2a35
       sourcePath: config
   ogx:
     odh:
@@ -106,7 +106,7 @@ components:
   aigateway:
     odh:
       repo: opendatahub-io/ai-gateway-operator
-      ref: main@7b211fcdf91ace9ddaebc8cd5eaaf9134eec6760
+      ref: main@ffc86f69d95b83c8de9ca956a3bffcb6c75429aa
       sourcePath: config
     rhoai:
       repo: red-hat-data-services/ai-gateway-operator
@@ -198,11 +198,11 @@ componentCharts:
   odh-observability:
     odh:
       repo: opendatahub-io/odh-observability
-      ref: main@de9d3e3f6d975c62369078146802d60763ece368
+      ref: main@2077ddb0eaf4ee81c807d19af02af78f5e1af66c
       sourcePath: charts/odh-observability
     rhoai:
       repo: red-hat-data-services/odh-observability
-      ref: rhoai-3.7-ea.1@5ab380de9347908d9877cfa939d3dc6264b8018c
+      ref: rhoai-3.7-ea.1@67c807ed7115f8d89f56cd19cee10ac552fc37d8
       sourcePath: charts/odh-observability
 # Image overrides — pinned operator image digests, keyed by RELATED_IMAGE_* env var name.
 # Local directories symlinked into opt/manifests/ during development.
@@ -256,10 +256,10 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/odh-kserve-module-operator"
-      digest: "sha256:20b756f34dcbdd6ec959b2a0f3b7729fd3575b7ba823fc305c7d529d2fa31703"
+      digest: "sha256:cbb28885852a1d6fb489b02055240315ece4a9bfbbad1bf60483b696de78e9c1"
     rhoai:
       base: "quay.io/rhoai/odh-kserve-module-operator-rhel9"
-      digest: "sha256:d8fa35203011e3becd57924ffb2b5e13b49695126a50b697b1e2c41c0d3e2838"
+      digest: "sha256:c41369c08998d2eebb10d2e34d873d5b51e57a273427dfb0a94efcb012e5ac41"
   RELATED_IMAGE_ODH_KUBERAY_OPERATOR_CONTROLLER_IMAGE:
     component: ray
     paramsEnvKey: odh-kuberay-operator-controller-image
@@ -300,7 +300,7 @@ imageOverrides:
       # Downstream Konflux tags use rhoai-3.6-ea.2-{SHA}, unlike the ODH tag template above.
       pinned: true
       base: "quay.io/rhoai/odh-data-science-pipelines-operator-controller-rhel9"
-      digest: "sha256:d44af0b928d3bbc4bac529e8b4e90c418ba930776cdc2a379d3064fc512e184c"
+      digest: "sha256:291a5c94ce890e71409731207b742b764e082352e804d64be2b7e90db34eabf5"
   RELATED_IMAGE_ODH_OGX_K8S_OPERATOR_IMAGE:
     component: ogx
     tagTemplate: "{SHA}"
@@ -342,7 +342,7 @@ imageOverrides:
     tagTemplate: "{SHA}"
     odh:
       base: "quay.io/opendatahub/odh-ai-gateway-operator"
-      digest: "sha256:26d5fdb2420e9474d98aa73266e746c016cc1fe87aaa411748bbb33ea41d78a9"
+      digest: "sha256:74f59285dd594a1b529a134e6c53ca66fb9492f02e50dfe75da76116fdb9f23a"
     rhoai:
       base: "quay.io/rhoai/odh-ai-gateway-operator-rhel9"
       digest: "sha256:b85bebcd019ac6491ad555d7a8a895a2fd514b2bcbea7b4150c7337f96479c70"
@@ -865,10 +865,10 @@ imageOverrides:
     source: "csv"
     odh:
       base: "quay.io/opendatahub/odh-observability"
-      digest: "sha256:b8c50c3e0c81d0534e4f96ab3dbe600b1f592f0076663457d0f4e2d592f42859"
+      digest: "sha256:cd522e7000d2edac564e7062bf43d20f110e7d6578abb1af48ecd00071334d09"
     rhoai:
       base: "quay.io/rhoai/odh-observability-rhel9"
-      digest: "sha256:5600ed24a3f22884c81cfac419676315578b10a90a74a30ecfcd01a1fbbc9d5f"
+      digest: "sha256:3aba7ad1e500610d338ecd5c803905906963ff2fd3d257df0a38370a9390fd20"
   RELATED_IMAGE_ODH_OGX_CORE_IMAGE:
     source: "csv"
     odh:

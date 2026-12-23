@@ -197,6 +197,23 @@ func provisionModuleOperator(ctx context.Context, rr *odhtype.ReconciliationRequ
 	return nil
 }
 
+func customizeModuleOperatorResources(ctx context.Context, rr *odhtype.ReconciliationRequest) error {
+	if rr.SkipDeploy {
+		return nil
+	}
+
+	name := rr.Instance.GetName()
+	customizer, ok := modules.DefaultRegistry().Lookup(name).(modules.OperatorResourcesCustomizer)
+	if !ok {
+		return nil
+	}
+	if err := customizer.CustomizeOperatorResources(ctx, rr); err != nil {
+		return fmt.Errorf("customizing rendered operator resources for module %s: %w", name, err)
+	}
+
+	return nil
+}
+
 // handlePlatformModuleDeletion implements two-phase cleanup as the
 // PlatformModule CR's finalizer action.
 //

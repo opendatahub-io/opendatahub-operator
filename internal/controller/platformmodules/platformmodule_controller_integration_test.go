@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/go-multierror"
 	frameworkreconciler "github.com/opendatahub-io/odh-platform-utilities/framework/controller/reconciler"
 	frameworkmanager "github.com/opendatahub-io/odh-platform-utilities/framework/manager"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/spf13/viper"
 	appsv1 "k8s.io/api/apps/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -39,6 +41,7 @@ import (
 	"github.com/opendatahub-io/opendatahub-operator/v2/api/common"
 	configApi "github.com/opendatahub-io/opendatahub-operator/v2/api/config/v1alpha2"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules"
+	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/monitoring"
 	"github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/status"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
@@ -456,6 +459,94 @@ func TestPlatformModuleRecoversInterruptedInventory(t *testing.T) {
 		g.Expect(cli.Get(ctx, client.ObjectKeyFromObject(pm), pm)).To(Succeed())
 		g.Expect(pm.Status.Release.Version.String()).To(Equal("2.0.0"))
 	}).WithTimeout(45 * time.Second).Should(Succeed())
+}
+
+type customizingTestHandler struct {
+	modules.ModuleHandler
+	modules.OperatorResourcesCustomizer
+}
+
+func TestPlatformModuleAppliesCustomizedRBACBeforeServiceMonitor(t *testing.T) {
+	const (
+		namespace   = "completion"
+		monitorName = "odh-observability-metrics"
+		rbacName    = "odh-platform-coo-metrics-writer"
+	)
+	g := NewWithT(t)
+	ctx := t.Context()
+	et := newPlatformModuleTestEnv(t, namespace, "2.0.0", true)
+	cli := et.Client()
+	handler := registerTestModule(t, et)
+	modules.Add(&customizingTestHandler{ModuleHandler: handler, OperatorResourcesCustomizer: monitoring.NewHandler()})
+	_, err := et.RegisterCRD(ctx, gvk.ServiceMonitor, "servicemonitors", "servicemonitor",
+		apiextensionsv1.NamespaceScoped, envt.WithPermissiveSchema())
+	g.Expect(err).NotTo(HaveOccurred())
+
+	manifestsRoot := t.TempDir()
+	overlay := filepath.Join(manifestsRoot, "completion")
+	g.Expect(os.Mkdir(overlay, 0o750)).To(Succeed())
+	root, err := os.OpenRoot(overlay)
+	g.Expect(err).NotTo(HaveOccurred())
+	t.Cleanup(func() { g.Expect(root.Close()).To(Succeed()) })
+	g.Expect(root.WriteFile("kustomization.yaml", []byte(`apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- monitor.yaml
+`), 0o600)).To(Succeed())
+	g.Expect(root.WriteFile("monitor.yaml", []byte(`apiVersion: monitoring.rhobs/v1
+kind: ServiceMonitor
+metadata:
+  name: odh-observability-metrics
+  namespace: completion
+`), 0o600)).To(Succeed())
+
+	g.Expect(cli.Create(ctx, platformWithDAG(0))).To(Succeed())
+	pm := &configApi.PlatformModule{ObjectMeta: metav1.ObjectMeta{Name: handler.GetName()}}
+	g.Expect(cli.Create(ctx, pm)).To(Succeed())
+	trackerKey := client.ObjectKeyFromObject(pm)
+	grantKey := client.ObjectKey{Name: rbacName, Namespace: namespace}
+	type applyState struct {
+		inventory []configApi.ResourceRef
+		lookupErr error
+	}
+	firstMonitorApply := make(chan applyState, 1)
+	var firstApply sync.Once
+	startPlatformModuleController(t, et, manifestsRoot, &atomic.Bool{}, &atomic.Bool{}, false, func(faults *interceptor.Funcs) {
+		faults.Create = func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if review, ok := obj.(*authenticationv1.SelfSubjectReview); ok {
+				review.Status.UserInfo.Username = "system:serviceaccount:operators:platform-operator"
+				return nil
+			}
+			return cl.Create(ctx, obj, opts...)
+		}
+		faults.Apply = func(ctx context.Context, cl client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+			if named, ok := obj.(interface{ GetName() string }); ok && named.GetName() == monitorName {
+				firstApply.Do(func() {
+					current := &configApi.PlatformModule{}
+					err := multierror.Append(nil,
+						cli.Get(ctx, grantKey, &rbacv1.Role{}),
+						cli.Get(ctx, grantKey, &rbacv1.RoleBinding{}),
+						cli.Get(ctx, trackerKey, current),
+					).ErrorOrNil()
+					firstMonitorApply <- applyState{inventory: current.Status.Resources, lookupErr: err}
+				})
+			}
+			return cl.Apply(ctx, obj, opts...)
+		}
+	})
+
+	var state applyState
+	g.Eventually(firstMonitorApply).WithTimeout(15 * time.Second).Should(Receive(&state))
+	g.Expect(state.lookupErr).NotTo(HaveOccurred(), "Role and RoleBinding must exist before the first ServiceMonitor apply")
+	g.Expect(state.inventory).To(ContainElements(
+		configApi.ResourceRef{Group: gvk.Role.Group, Version: gvk.Role.Version, Kind: gvk.Role.Kind, Namespace: namespace, Name: rbacName},
+		configApi.ResourceRef{Group: gvk.RoleBinding.Group, Version: gvk.RoleBinding.Version, Kind: gvk.RoleBinding.Kind, Namespace: namespace, Name: rbacName},
+	))
+	monitor := &unstructured.Unstructured{}
+	monitor.SetGroupVersionKind(gvk.ServiceMonitor)
+	g.Eventually(func() error {
+		return cli.Get(ctx, client.ObjectKey{Name: monitorName, Namespace: namespace}, monitor)
+	}).WithTimeout(15 * time.Second).Should(Succeed())
 }
 
 func TestPlatformModuleRetriesStaleRenderFailureWithoutLosingInventory(t *testing.T) {

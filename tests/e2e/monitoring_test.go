@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -212,7 +213,40 @@ func (tc *MonitoringTestCtx) runBaseConfigurationTests(t *testing.T) {
 		t.Run("Test MonitoringReady condition propagated to DSCI", tc.ValidateMonitoringReadyConditionOnDSCI)
 		t.Run("Test Traces default content", tc.ValidateMonitoringCRDefaultTracesContent)
 		t.Run("Test Korrel8r image env var injection", tc.ValidateKorrel8rImageEnvVarInjection)
+		t.Run("Scope operator metrics COO access to monitoring namespace", tc.ValidateOperatorMetricsCOOAccess)
 	})
+}
+
+func (tc *MonitoringTestCtx) ValidateOperatorMetricsCOOAccess(t *testing.T) {
+	t.Helper()
+
+	tc.EnsureResourceExists(WithMinimalObject(gvk.ServiceMonitor, types.NamespacedName{
+		Namespace: tc.MonitoringNamespace,
+		Name:      "odh-observability-metrics",
+	}))
+
+	deployment := &appsv1.Deployment{}
+	require.NoError(t, tc.Client().Get(tc.Context(), types.NamespacedName{
+		Namespace: tc.OperatorNamespace,
+		Name:      tc.getControllerDeploymentName(),
+	}, deployment))
+	NewWithT(t).Eventually(func(g Gomega) {
+		for _, namespace := range []string{tc.MonitoringNamespace, metav1.NamespaceSystem} {
+			review := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{
+				User:   "system:serviceaccount:" + deployment.Namespace + ":" + deployment.Spec.Template.Spec.ServiceAccountName,
+				Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + deployment.Namespace, "system:authenticated"},
+				ResourceAttributes: &authorizationv1.ResourceAttributes{
+					Group:       "authorization.observability.openshift.io",
+					Resource:    "servicemonitors",
+					Subresource: "bearertokenfile",
+					Verb:        "create",
+					Namespace:   namespace,
+				},
+			}}
+			g.Expect(tc.Client().Create(tc.Context(), review)).To(Succeed())
+			g.Expect(review.Status.Allowed).To(Equal(namespace == tc.MonitoringNamespace), "unexpected COO token-file authorization in %s", namespace)
+		}
+	}, tc.TestTimeouts.defaultEventuallyTimeout, tc.TestTimeouts.defaultEventuallyPollInterval).Should(Succeed())
 }
 
 // ValidateKorrel8rImageEnvVarInjection verifies that the Korrel8r image

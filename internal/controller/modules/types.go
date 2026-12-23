@@ -107,6 +107,12 @@ type ModuleHandler interface {
 	WriteDSCComponentStatus(dsc *dscApi.DataScienceCluster, enabled bool, releases []common.ComponentRelease)
 }
 
+// OperatorResourcesCustomizer is an optional interface for handlers that need
+// to modify rendered operator resources before PlatformModule records and applies them.
+type OperatorResourcesCustomizer interface {
+	CustomizeOperatorResources(ctx context.Context, rr *types.ReconciliationRequest) error
+}
+
 // DSCLegacyStatusFieldsWriter is an optional interface for modules that mirror
 // legacy component status fields (beyond managementState and releases) into
 // dsc.status.components for dashboard and other consumers.

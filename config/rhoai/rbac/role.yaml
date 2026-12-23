@@ -188,6 +188,12 @@ rules:
 - apiGroups:
   - authentication.k8s.io
   resources:
+  - selfsubjectreviews
+  verbs:
+  - create
+- apiGroups:
+  - authentication.k8s.io
+  resources:
   - tokenreviews
   verbs:
   - create
@@ -199,6 +205,15 @@ rules:
   verbs:
   - create
   - get
+- apiGroups:
+  - authorization.observability.openshift.io
+  resources:
+  - servicemonitors
+  - servicemonitors/crossnamespace
+  verbs:
+  - create
+  - delete
+  - update
 - apiGroups:
   - autoscaling
   resources:
