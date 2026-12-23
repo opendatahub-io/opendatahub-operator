@@ -60,12 +60,12 @@ components:
       sourcePath: config
   datasciencepipelines:
     odh:
-      repo: opendatahub-io/data-science-pipelines-operator
-      ref: main@370fa261cf50b1e8401ba26c1a9175db8df08aca
+      repo: grdryn/data-science-pipelines-operator
+      ref: fix/rhai-156137-coo-rbac@6e29d0863d393c18aa341406689125777d170d93
       sourcePath: config
     rhoai:
-      repo: red-hat-data-services/data-science-pipelines-operator
-      ref: rhoai-3.7-ea.1@f67804f1e61a487db7d3f6d0776a9ad58320038d
+      repo: grdryn/data-science-pipelines-operator
+      ref: fix/rhai-156352-coo-rbac@e2c82b7fe4cd836a4d2ec4e821c34c596c4d2a35
       sourcePath: config
   ogx:
     odh:
@@ -300,7 +300,7 @@ imageOverrides:
       # Downstream Konflux tags use rhoai-3.6-ea.2-{SHA}, unlike the ODH tag template above.
       pinned: true
       base: "quay.io/rhoai/odh-data-science-pipelines-operator-controller-rhel9"
-      digest: "sha256:d44af0b928d3bbc4bac529e8b4e90c418ba930776cdc2a379d3064fc512e184c"
+      digest: "sha256:291a5c94ce890e71409731207b742b764e082352e804d64be2b7e90db34eabf5"
   RELATED_IMAGE_ODH_OGX_K8S_OPERATOR_IMAGE:
     component: ogx
     tagTemplate: "{SHA}"
