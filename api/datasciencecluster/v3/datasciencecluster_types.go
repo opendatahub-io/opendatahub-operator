@@ -79,6 +79,9 @@ type Components struct {
 
 	// DatabaseService module configuration.
 	DatabaseService componentApi.DSCDatabaseService `json:"databaseservice,omitempty"`
+
+	// TrainingService module configuration.
+	TrainingService componentApi.DSCTrainingService `json:"trainingservice,omitempty"`
 }
 
 // ComponentsStatus defines the custom status of DataScienceCluster components.
@@ -146,6 +149,10 @@ type ComponentsStatus struct {
 	// DatabaseService module status.
 	// +optional
 	DatabaseService componentApi.DSCDatabaseServiceStatus `json:"databaseservice,omitempty"`
+
+	// TrainingService module status.
+	// +optional
+	TrainingService componentApi.DSCTrainingServiceStatus `json:"trainingservice,omitempty"`
 }
 
 // DataScienceClusterStatus defines the observed state of DataScienceCluster.

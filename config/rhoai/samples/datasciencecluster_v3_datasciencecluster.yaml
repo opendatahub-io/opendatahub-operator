@@ -57,3 +57,5 @@ spec:
       managementState: "Managed"
     databaseservice:
       managementState: "Removed"
+    trainingservice:
+      managementState: "Removed"

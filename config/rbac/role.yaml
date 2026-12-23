@@ -295,6 +295,7 @@ rules:
   - rays
   - sparkoperators
   - trainers
+  - trainingservices
   - trustyais
   - workbenches
   verbs:
@@ -321,6 +322,7 @@ rules:
   - rays/finalizers
   - sparkoperators/finalizers
   - trainers/finalizers
+  - trainingservices/finalizers
   - trustyais/finalizers
   - workbenches/finalizers
   verbs:
@@ -341,6 +343,7 @@ rules:
   - rays/status
   - sparkoperators/status
   - trainers/status
+  - trainingservices/status
   - trustyais/status
   - workbenches/status
   verbs:

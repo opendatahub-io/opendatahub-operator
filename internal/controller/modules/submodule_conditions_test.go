@@ -462,7 +462,7 @@ func TestWriteDSCComponentStatus_FieldResolution(t *testing.T) {
 		"AIPipelines", "Dashboard", "Workbenches", "Kserve", "Kueue", "Ray",
 		"TrustyAI", "AIHub",
 		"OGX", "MLflowOperator", "Trainer", "SparkOperator", "AIGateway",
-		"MCPLifecycleOperator", "DatabaseService",
+		"MCPLifecycleOperator", "DatabaseService", "TrainingService",
 	}
 	for _, retired := range []string{"TrainingOperator", "LlamaStackOperator"} {
 		field := reflect.ValueOf(&dscApi.ComponentsStatus{}).Elem().FieldByName(retired)

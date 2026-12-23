@@ -1005,6 +1005,40 @@ _Appears in:_
 | `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
 
 
+#### DSCTrainingService
+
+
+
+DSCTrainingService is the configuration exposed on DataScienceCluster.
+
+
+
+_Appears in:_
+- [Components](#components)
+- [Components](#components)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
+
+
+#### DSCTrainingServiceStatus
+
+
+
+DSCTrainingServiceStatus is the observed state exposed on DataScienceCluster.
+
+
+
+_Appears in:_
+- [ComponentsStatus](#componentsstatus)
+- [ComponentsStatus](#componentsstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `managementState` _[ManagementState](https://pkg.go.dev/github.com/openshift/api/operator/v1#ManagementState)_ | Set to one of the following values:<br />- "Managed" : the operator is actively managing the component and trying to keep it active.<br />              It will only upgrade the component if it is safe to do so<br />- "Removed" : the operator is actively managing the component and will not install it,<br />              or if it is installed, the operator will try to remove it |  | Enum: [Managed Removed] <br /> |
+
+
 #### DSCTrustyAI
 
 
@@ -1868,6 +1902,34 @@ _Appears in:_
 
 
 
+#### TrainingServiceCommonSpec
+
+
+
+TrainingServiceCommonSpec is the configuration shared between the DSC stanza
+and the TrainingService module CR. It is empty for now: the module CR fields
+(featureGates, service resources, exposure) are not yet exposed on the DSC.
+
+
+
+_Appears in:_
+- [DSCTrainingService](#dsctrainingservice)
+
+
+
+#### TrainingServiceCommonStatus
+
+
+
+TrainingServiceCommonStatus is the shared observed state mirrored onto DSC.
+
+
+
+_Appears in:_
+- [DSCTrainingServiceStatus](#dsctrainingservicestatus)
+
+
+
 #### TrustyAICommonSpec
 
 
@@ -2085,6 +2147,7 @@ _Appears in:_
 | `modelregistry` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | ModelRegistry controls the model-registry (AIHub) module operator lifecycle. |  |  |
 | `trustyai` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | TrustyAI controls the TrustyAI module operator lifecycle. |  |  |
 | `databaseservice` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | DatabaseService controls the shared database module operator lifecycle. |  |  |
+| `trainingservice` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | TrainingService controls the Training Service module operator lifecycle. |  |  |
 
 
 #### PlatformSpec
@@ -2249,6 +2312,7 @@ _Appears in:_
 | `monitoring` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | Monitoring controls the monitoring module operator lifecycle. |  |  |
 | `mcplifecycleoperator` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | MCPLifecycleOperator controls the MCP Lifecycle Operator module lifecycle. |  |  |
 | `databaseservice` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | DatabaseService controls the shared database module operator lifecycle. |  |  |
+| `trainingservice` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | TrainingService controls the Training Service module operator lifecycle. |  |  |
 | `kserve` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | Kserve controls the kserve module operator lifecycle. |  |  |
 | `trainer` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | Trainer controls the Trainer module operator lifecycle. |  |  |
 | `workbenches` _[ManagementSpec](https://pkg.go.dev/github.com/opendatahub-io/opendatahub-operator/v2/api/common#ManagementSpec)_ | Workbenches controls the workbenches module operator lifecycle. |  |  |
@@ -2364,6 +2428,7 @@ _Appears in:_
 | `aigateway` _[DSCAIGateway](#dscaigateway)_ | AIGateway component configuration. |  |  |
 | `mcplifecycleoperator` _[DSCMCPLifecycleOperator](#dscmcplifecycleoperator)_ | MCPLifecycleOperator component configuration. |  |  |
 | `databaseservice` _[DSCDatabaseService](#dscdatabaseservice)_ | DatabaseService module configuration. |  |  |
+| `trainingservice` _[DSCTrainingService](#dsctrainingservice)_ | TrainingService module configuration. |  |  |
 
 
 #### ComponentsStatus
@@ -2402,6 +2467,7 @@ _Appears in:_
 | `aiGrid` _[DSCAIGridStatus](#dscaigridstatus)_ | AIGrid submodule status (submodule of AIGateway). |  |  |
 | `mcplifecycleoperator` _[DSCMCPLifecycleOperatorStatus](#dscmcplifecycleoperatorstatus)_ | MCPLifecycleOperator component status. |  |  |
 | `databaseservice` _[DSCDatabaseServiceStatus](#dscdatabaseservicestatus)_ | DatabaseService module status.<br />Field name must match GVK.Kind so WriteDSCComponentStatus can find it. |  |  |
+| `trainingservice` _[DSCTrainingServiceStatus](#dsctrainingservicestatus)_ | TrainingService module status.<br />Field name must match GVK.Kind so WriteDSCComponentStatus can find it. |  |  |
 
 
 #### DataScienceCluster
@@ -2499,6 +2565,7 @@ _Appears in:_
 | `aigateway` _[DSCAIGateway](#dscaigateway)_ | AIGateway component configuration. |  |  |
 | `mcplifecycleoperator` _[DSCMCPLifecycleOperator](#dscmcplifecycleoperator)_ | MCPLifecycleOperator component configuration. |  |  |
 | `databaseservice` _[DSCDatabaseService](#dscdatabaseservice)_ | DatabaseService module configuration. |  |  |
+| `trainingservice` _[DSCTrainingService](#dsctrainingservice)_ | TrainingService module configuration. |  |  |
 
 
 #### ComponentsStatus (v3)
@@ -2535,6 +2602,7 @@ _Appears in:_
 | `aiGrid` _[DSCAIGridStatus](#dscaigridstatus)_ | AIGrid submodule status (submodule of AIGateway). |  |  |
 | `mcplifecycleoperator` _[DSCMCPLifecycleOperatorStatus](#dscmcplifecycleoperatorstatus)_ | MCPLifecycleOperator component status. |  |  |
 | `databaseservice` _[DSCDatabaseServiceStatus](#dscdatabaseservicestatus)_ | DatabaseService module status. |  |  |
+| `trainingservice` _[DSCTrainingServiceStatus](#dsctrainingservicestatus)_ | TrainingService module status. |  |  |
 
 
 #### DataScienceCluster (v3)

@@ -18,6 +18,7 @@ import (
 	rayModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/ray"
 	sparkoperatorModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/sparkoperator"
 	trainerModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/trainer"
+	trainingserviceModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/trainingservice"
 	trustyaiModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/trustyai"
 	workbenchesModule "github.com/opendatahub-io/opendatahub-operator/v2/internal/controller/modules/workbenches"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/dag"
@@ -96,6 +97,10 @@ var registrations = []ModuleRegistration{
 	},
 	{
 		Handler:  sparkoperatorModule.NewHandler(),
+		Runlevel: dag.RL(32),
+	},
+	{
+		Handler:  trainingserviceModule.NewHandler(),
 		Runlevel: dag.RL(32),
 	},
 	{

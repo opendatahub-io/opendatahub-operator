@@ -27,6 +27,7 @@ var expectedPlatformModuleNames = []string{
 	"ray",
 	"sparkoperator",
 	"trainer",
+	"trainingservice",
 	"workbenches",
 	"trustyai",
 }
@@ -101,6 +102,7 @@ func TestPlatformModulesEnabledModulesAllManaged(t *testing.T) {
 		Monitoring:           common.ManagementSpec{ManagementState: operatorv1.Managed},
 		MCPLifecycleOperator: common.ManagementSpec{ManagementState: operatorv1.Managed},
 		DatabaseService:      common.ManagementSpec{ManagementState: operatorv1.Managed},
+		TrainingService:      common.ManagementSpec{ManagementState: operatorv1.Managed},
 		Kserve:               common.ManagementSpec{ManagementState: operatorv1.Managed},
 		Trainer:              common.ManagementSpec{ManagementState: operatorv1.Managed},
 		Workbenches:          common.ManagementSpec{ManagementState: operatorv1.Managed},

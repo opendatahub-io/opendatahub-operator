@@ -105,6 +105,9 @@ metadata:
             },
             "databaseservice": {
               "managementState": "Removed"
+            },
+            "trainingservice": {
+              "managementState": "Removed"
             }
           }
         }
@@ -231,6 +234,7 @@ spec:
   - mlflow
   - sparkoperator
   - databaseservice
+  - trainingservice
   links:
   - name: Red Hat OpenShift AI
     url: https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.0

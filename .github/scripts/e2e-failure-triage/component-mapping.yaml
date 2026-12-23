@@ -47,6 +47,8 @@ components:
     jira_component: "Training Kubeflow"
   trainingoperator:
     jira_component: "Training Kubeflow"
+  trainingservice:
+    jira_component: "Fine Tuning"
   trustyai:
     jira_component: "AI Safety"
   workbenches:

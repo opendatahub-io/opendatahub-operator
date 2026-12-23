@@ -413,6 +413,12 @@ var (
 		Kind:    componentApi.TrainerKind,
 	}
 
+	TrainingService = schema.GroupVersionKind{
+		Group:   componentApi.GroupVersion.Group,
+		Version: componentApi.GroupVersion.Version,
+		Kind:    componentApi.TrainingServiceKind,
+	}
+
 	Monitoring = schema.GroupVersionKind{
 		Group:   serviceApi.GroupVersion.Group,
 		Version: serviceApi.GroupVersion.Version,
