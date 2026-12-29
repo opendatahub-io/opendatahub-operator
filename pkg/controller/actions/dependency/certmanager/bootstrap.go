@@ -361,9 +361,22 @@ func operatorHealthPreCondition() precondition.PreCondition {
 	)
 }
 
-func preConditions() []precondition.PreCondition {
+// monitorCertificatePreCondition checks the Ready condition cert-manager reports
+// on the root CA Certificate the bootstrap applies. The dependency condition
+// then reports True only when cert-manager itself has processed the CA.
+func monitorCertificatePreCondition(config BootstrapConfig) precondition.PreCondition {
+	return precondition.MonitorCertificate(precondition.CertificateConfig{
+		GVK:       gvk.CertManagerCertificate,
+		Name:      config.CertName,
+		Namespace: config.CertManagerNamespace,
+	})
+}
+
+func preConditions(config BootstrapConfig) []precondition.PreCondition {
 	return []precondition.PreCondition{
 		precondition.MonitorAPIs(requiredAPIList),
+
+		monitorCertificatePreCondition(config),
 
 		operatorHealthPreCondition(),
 	}
@@ -401,7 +414,8 @@ func crdPredicate() predicate.Predicate {
 //     optional OpenShift cert-manager operator, is installed,
 //   - explicit watches for the PKI resource instances (ClusterIssuers, Certificate)
 //     so the controller reconciles when they are modified or deleted,
-//   - pre-conditions that check the three required cert-manager APIs and,
+//   - pre-conditions that check the three required cert-manager APIs, the
+//     root CA Certificate's readiness as reported by cert-manager, and,
 //     on OpenShift only, the cert-manager operator health CR,
 //   - a bootstrap action to deploy the PKI trust chain,
 //   - a non-blocking retry while dependency evidence is incomplete,
@@ -450,7 +464,7 @@ func Bootstrap[T common.PlatformObject](instanceName string, config BootstrapCon
 				reconciler.WithPredicates(resourcespredicates.CreatedOrUpdatedOrDeletedNamed(certManagerOperatorCRName)),
 				reconciler.Dynamic(reconciler.CrdExists(gvk.CertManagerV1Alpha1)),
 			).
-			WithReconcilerOpts(reconciler.WithPreConditions(preConditions())).
+			WithReconcilerOpts(reconciler.WithPreConditions(preConditions(config))).
 			WithActionE(NewBootstrapAction(config)).
 			WithAction(requeueIfDependenciesIndeterminate).
 			WithConditions(reconciler.DependentConditions(status.ConditionDependenciesAvailable)...)

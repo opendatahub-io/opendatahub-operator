@@ -99,7 +99,7 @@ func CheckOperatorHealth(ctx context.Context, cli client.Client, config Operator
 		return CheckResult{}, fmt.Errorf("%s: failed to get operator CR: %w", operatorIdentifier(config), err)
 	}
 
-	conditions, err := readConditions(ctx, cr, config)
+	conditions, err := readConditions(ctx, cr, config.OperatorGVK)
 	if err != nil {
 		// A status block that cannot be parsed is missing information, not proof of
 		// failure. Report it as indeterminate so the caller requeues rather than
@@ -185,14 +185,20 @@ func operatorIdentifier(config OperatorConfig) string {
 }
 
 type crCondition struct {
-	status  string
-	reason  string
-	message string
+	status             string
+	reason             string
+	message            string
+	observedGeneration int64
+
+	// observedGenerationMalformed is set when the field is present but is not an
+	// integer. An unset field and a malformed one both parse as zero, so this
+	// flag is what tells them apart.
+	observedGenerationMalformed bool
 }
 
 // readConditions ignores malformed entries that carry no usable signal. It rejects
 // duplicate types because choosing one conflicting state would be arbitrary.
-func readConditions(ctx context.Context, cr *unstructured.Unstructured, config OperatorConfig) (map[string]crCondition, error) {
+func readConditions(ctx context.Context, cr *unstructured.Unstructured, gvk schema.GroupVersionKind) (map[string]crCondition, error) {
 	conditions, found, err := unstructured.NestedSlice(cr.Object, "status", "conditions")
 	if err != nil {
 		return nil, err
@@ -207,8 +213,8 @@ func readConditions(ctx context.Context, cr *unstructured.Unstructured, config O
 	for _, c := range conditions {
 		condMap, ok := c.(map[string]any)
 		if !ok {
-			l.V(1).Info("Skipping malformed condition entry in operator CR status",
-				"gvk", config.OperatorGVK.String(),
+			l.V(1).Info("Skipping malformed condition entry in resource status",
+				"gvk", gvk.String(),
 				"value", fmt.Sprintf("%v", c))
 
 			continue
@@ -219,7 +225,7 @@ func readConditions(ctx context.Context, cr *unstructured.Unstructured, config O
 
 		if condType == "" || condStatus == "" {
 			l.V(1).Info("Skipping condition with missing type or status",
-				"gvk", config.OperatorGVK.String(),
+				"gvk", gvk.String(),
 				"type", condType,
 				"status", condStatus)
 
@@ -228,11 +234,23 @@ func readConditions(ctx context.Context, cr *unstructured.Unstructured, config O
 
 		reason, _, _ := unstructured.NestedString(condMap, "reason")
 		message, _, _ := unstructured.NestedString(condMap, "message")
+
+		// Garbage in reason or message only degrades the detail string. Garbage in
+		// observedGeneration would silently read as unset, so a stale condition
+		// could pass as current. The parser records the failure instead of
+		// dropping it.
+		observedGeneration, _, genErr := unstructured.NestedInt64(condMap, "observedGeneration")
 		if _, duplicate := parsed[condType]; duplicate {
 			return nil, fmt.Errorf("duplicate condition type %q", condType)
 		}
 
-		parsed[condType] = crCondition{status: condStatus, reason: reason, message: message}
+		parsed[condType] = crCondition{
+			status:                      condStatus,
+			reason:                      reason,
+			message:                     message,
+			observedGeneration:          observedGeneration,
+			observedGenerationMalformed: genErr != nil,
+		}
 	}
 
 	return parsed, nil
@@ -306,7 +324,13 @@ func crPrefix(cr *unstructured.Unstructured, config OperatorConfig) string {
 }
 
 func conditionDetail(cr *unstructured.Unstructured, config OperatorConfig, condType string, cond crCondition) string {
-	detail := fmt.Sprintf("%s: %s=%s", crPrefix(cr, config), condType, cond.status)
+	return formatConditionDetail(crPrefix(cr, config), condType, cond)
+}
+
+// formatConditionDetail renders one condition entry for status messages, so the
+// component's own reason and message reach the status condition.
+func formatConditionDetail(prefix, condType string, cond crCondition) string {
+	detail := fmt.Sprintf("%s: %s=%s", prefix, condType, cond.status)
 	if cond.reason != "" {
 		detail += fmt.Sprintf(" (%s)", cond.reason)
 	}
