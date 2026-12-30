@@ -32,6 +32,15 @@ const (
 	rhoaiOperatorPackage = "rhods-operator"
 )
 
+// uninstallDeletionBackoff matches the pause used while owned custom resources
+// finish their finalizers. The setup controller retries when this wait expires,
+// so a slow finalizer does not cause the operator to delete itself.
+var uninstallDeletionBackoff = wait.Backoff{
+	Duration: 2 * time.Second,
+	Factor:   2.0,
+	Steps:    7,
+}
+
 // OperatorUninstall deletes all the externally generated resources.
 // This includes DSCI, namespaces created by the operator (but not workbench or MR's),
 // Subscription/CSV (OLM v0), and matching Catalog ClusterExtension (OLM v1).
@@ -114,11 +123,16 @@ func removeDSCI(ctx context.Context, cli client.Client) error {
 		return fmt.Errorf("failure deleting DSCI: %w", err)
 	}
 
-	return nil
+	// Foreground deletion keeps DSCInitialization until Platform and Monitoring
+	// are gone. Both set blockOwnerDeletion. Their finalizers run in this
+	// operator and in the observability operator, so namespaces and the
+	// operator CSV must not be removed while DSCInitialization still exists.
+	return waitForDeletion(ctx, cli, func() client.ObjectList {
+		return &dsciv2.DSCInitializationList{}
+	}, "DSCI")
 }
 
 func removeDSC(ctx context.Context, cli client.Client) error {
-	log := logf.FromContext(ctx)
 	instance := &dscApi.DataScienceCluster{}
 
 	// Foreground waits for DSC-owned module CRs, whose finalizers need their
@@ -131,33 +145,64 @@ func removeDSC(ctx context.Context, cli client.Client) error {
 
 	// The DSCI validating webhook denies DSCI deletion while any DSC still exists.
 	// Wait for all DSC objects to be fully removed before returning.
-	backoff := wait.Backoff{
-		Duration: 2 * time.Second,
-		Factor:   2.0,
-		Steps:    7,
-	}
+	return waitForDeletion(ctx, cli, func() client.ObjectList {
+		return &dscApi.DataScienceClusterList{}
+	}, "DSC")
+}
+
+// waitForDeletion polls until list is empty. A missing API is treated as
+// already deleted so uninstall can continue on a cluster that never installed
+// that custom resource.
+func waitForDeletion(ctx context.Context, cli client.Client, newList func() client.ObjectList, kind string) error {
+	log := logf.FromContext(ctx)
 
 	var remainingNames []string
 
-	if err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
-		dscList := &dscApi.DataScienceClusterList{}
-		if err := cli.List(ctx, dscList); err != nil {
+	if err := wait.ExponentialBackoffWithContext(ctx, uninstallDeletionBackoff, func(ctx context.Context) (bool, error) {
+		list := newList()
+		if err := cli.List(ctx, list); err != nil {
+			if meta.IsNoMatchError(err) || k8serr.IsNotFound(err) {
+				remainingNames = nil
+				return true, nil
+			}
 			return false, err
 		}
-		if len(dscList.Items) == 0 {
+
+		names, err := objectNames(list)
+		if err != nil {
+			return false, err
+		}
+		if len(names) == 0 {
+			remainingNames = nil
 			return true, nil
 		}
-		remainingNames = make([]string, len(dscList.Items))
-		for i := range dscList.Items {
-			remainingNames[i] = dscList.Items[i].Name
-		}
-		log.Info("Waiting for DataScienceCluster objects to be deleted", "remaining", remainingNames)
+
+		remainingNames = names
+		log.Info("Waiting for objects to be deleted", "kind", kind, "remaining", remainingNames)
 		return false, nil
 	}); err != nil {
-		return fmt.Errorf("failure waiting for DSC deletion, remaining objects %v: %w", remainingNames, err)
+		return fmt.Errorf("failure waiting for %s deletion, remaining objects %v: %w", kind, remainingNames, err)
 	}
 
 	return nil
+}
+
+func objectNames(list client.ObjectList) ([]string, error) {
+	objs, err := meta.ExtractList(list)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]string, 0, len(objs))
+	for _, obj := range objs {
+		accessor, err := meta.Accessor(obj)
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, accessor.GetName())
+	}
+
+	return names, nil
 }
 
 // HasDeleteConfigMap returns true if delete configMap is added to the operator namespace by managed-tenants repo.

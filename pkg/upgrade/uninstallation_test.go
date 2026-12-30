@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	dscApi "github.com/opendatahub-io/opendatahub-operator/v2/api/datasciencecluster/v3"
 	dsciv2 "github.com/opendatahub-io/opendatahub-operator/v2/api/dscinitialization/v2"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/upgrade"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/utils/test/fakeclient"
 
@@ -343,4 +345,38 @@ func TestUninstallTimeoutIncludesRemainingDSCNames(t *testing.T) {
 	g.Expect(uninstallErr.Error()).To(ContainSubstring("failure waiting for DSC deletion"))
 	g.Expect(dsciDeleteCalled.Load()).To(BeFalse(),
 		"DSCI deletion should not be attempted when DSC deletion times out")
+}
+
+func TestUninstallWaitsForDSCIBeforeDeletingNamespaces(t *testing.T) {
+	g := NewWithT(t)
+
+	dsci := &dsciv2.DSCInitialization{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "default-dsci",
+			Finalizers: []string{"platform.opendatahub.io/finalizer"},
+		},
+	}
+	namespace := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "redhat-ods-applications",
+			Labels: map[string]string{labels.ODH.OwnedNamespace: "true"},
+		},
+	}
+
+	cli, err := fakeclient.New(fakeclient.WithObjects(dsci, namespace))
+	g.Expect(err).ShouldNot(HaveOccurred())
+
+	timeoutCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	uninstallErr := upgrade.OperatorUninstall(timeoutCtx, cli, "")
+
+	g.Expect(uninstallErr).To(HaveOccurred())
+	g.Expect(uninstallErr.Error()).To(ContainSubstring("default-dsci"))
+	g.Expect(uninstallErr.Error()).To(ContainSubstring("failure waiting for DSCI deletion"))
+
+	currentNamespace := &corev1.Namespace{}
+	g.Expect(cli.Get(t.Context(), client.ObjectKey{Name: namespace.Name}, currentNamespace)).To(Succeed())
+	g.Expect(currentNamespace.DeletionTimestamp.IsZero()).To(BeTrue(),
+		"owned namespaces must stay until DSCInitialization and its finalizers are gone")
 }
