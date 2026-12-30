@@ -125,6 +125,10 @@ func TestGoogleKubernetesEngine(t *testing.T) {
 		wtC.Get(gvk.CertManagerClusterIssuer, types.NamespacedName{Name: "opendatahub-ca-issuer"}).
 			Eventually().ShouldNot(BeNil())
 
+		// cert-manager is not running in envtest, so the test reports the root CA
+		// Certificate as issued, which is the signal the dependency check consumes.
+		ccmtest.ReportCACertificate(wtC, metav1.ConditionTrue, "Ready", "Certificate is up to date")
+
 		wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
 			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),
 		)
@@ -309,7 +313,7 @@ func TestGoogleKubernetesEngineWithoutCertManager(t *testing.T) {
 		}
 
 		wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
-			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),
+			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "Unknown"`),
 		)
 		wtC.Get(gvk.CertManagerClusterIssuer, types.NamespacedName{Name: "opendatahub-selfsigned-issuer"}).
 			Eventually().ShouldNot(BeNil())
@@ -317,6 +321,12 @@ func TestGoogleKubernetesEngineWithoutCertManager(t *testing.T) {
 			Eventually().ShouldNot(BeNil())
 		wtC.Get(gvk.CertManagerClusterIssuer, types.NamespacedName{Name: "opendatahub-ca-issuer"}).
 			Eventually().ShouldNot(BeNil())
+
+		ccmtest.ReportCACertificate(wtC, metav1.ConditionTrue, "Ready", "Certificate is up to date")
+
+		wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
+			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),
+		)
 	})
 }
 
@@ -342,6 +352,13 @@ func TestGoogleKubernetesEngineCertManagerOperatorHealth(t *testing.T) {
 	}
 
 	ccmtest.CreateCR(t, wtC, gcloudCfg, ccmcommon.Dependencies{})
+
+	wtC.Get(gvk.CertManagerCertificate, types.NamespacedName{Name: "opendatahub-ca", Namespace: "cert-manager"}).
+		Eventually().ShouldNot(BeNil())
+
+	// cert-manager is not running in envtest, so the test reports the root CA
+	// Certificate as issued before asserting the healthy baseline.
+	ccmtest.ReportCACertificate(wtC, metav1.ConditionTrue, "Ready", "Certificate is up to date")
 
 	wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
 		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),
@@ -381,6 +398,54 @@ func TestGoogleKubernetesEngineCertManagerOperatorHealth(t *testing.T) {
 		{Type: "cert-manager-webhook-deploymentDegraded", Status: metav1.ConditionFalse, Reason: "AsExpected", LastTransitionTime: metav1.Now()},
 	})).NotTo(HaveOccurred())
 	wtC.Expect(et.Client().Status().Update(ctx, healthCR)).NotTo(HaveOccurred())
+
+	wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
+		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),
+	)
+}
+
+// envtest has no cert-manager, so this test writes the Certificate's status
+// by hand. With only the CRDs present, the DependenciesAvailable condition
+// must stay Unknown. When issuance fails, the condition must turn False with
+// cert-manager's own reason. Once the CA is ready again, the Certificate watch
+// must bring the condition back to True.
+func TestGoogleKubernetesEngineCertManagerCertificateReadiness(t *testing.T) {
+	ccmtest.RequireCharts(t)
+
+	logf.SetLogger(zap.New(zap.WriteTo(io.Discard), zap.UseDevMode(true)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	et, wtC := ccmtest.StartIsolatedController(t, ctx, gcloudCfg)
+	t.Cleanup(cancel) // stop the manager before the test environment (registered after et.Stop, so it runs first)
+
+	_, err := et.RegisterCertManagerCRDs(ctx, envt.WithPermissiveSchema())
+	wtC.Expect(err).NotTo(HaveOccurred())
+
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "cert-manager"}}
+	if err := et.Client().Create(ctx, ns); err != nil && !k8serr.IsAlreadyExists(err) {
+		wtC.Expect(err).NotTo(HaveOccurred())
+	}
+
+	nn := types.NamespacedName{Name: ccmv1alpha1.GoogleKubernetesEngineInstanceName}
+	ccmtest.CreateCR(t, wtC, gcloudCfg, ccmcommon.Dependencies{})
+
+	// The deploy action applies the PKI resources even while the condition is
+	// Unknown. They just sit there until cert-manager processes them.
+	wtC.Get(gvk.CertManagerCertificate, types.NamespacedName{Name: "opendatahub-ca", Namespace: "cert-manager"}).
+		Eventually().ShouldNot(BeNil())
+
+	wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
+		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "Unknown"`),
+	)
+
+	ccmtest.ReportCACertificate(wtC, metav1.ConditionFalse, "DoesNotExist", "Expected a secret to be created but none was found")
+
+	wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(And(
+		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "False"`),
+		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .message | contains("DoesNotExist")`),
+	))
+
+	ccmtest.ReportCACertificate(wtC, metav1.ConditionTrue, "Ready", "Certificate is up to date")
 
 	wtC.Get(gvk.GoogleKubernetesEngine, nn).Eventually().Should(
 		jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "True"`),

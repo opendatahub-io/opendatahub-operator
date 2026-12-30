@@ -27,6 +27,7 @@ import (
 
 	ccmcommon "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/common"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
+	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/actions/dependency/certmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/controller/cloudmanager"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/metadata/labels"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/operatorconfig"
@@ -210,6 +211,21 @@ func CreateCR(t *testing.T, wt *testf.WithT, cfg ControllerTestConfig, deps ccmc
 			gomega.MatchError(k8serr.IsNotFound, "IsNotFound"),
 		)
 	})
+}
+
+// ReportCACertificate simulates cert-manager processing the root CA Certificate
+// in envtest, where no cert-manager controller runs. It fetches the applied
+// Certificate from the bootstrap config and writes a Ready condition with the
+// given status, reason, and message into its status. Call it after asserting the
+// Certificate exists.
+func ReportCACertificate(wt *testf.WithT, status metav1.ConditionStatus, reason, message string) {
+	config := certmanager.DefaultBootstrapConfig()
+	cert := testf.NewUnstructuredCR(config.CertName, config.CertManagerNamespace, gvk.CertManagerCertificate)
+	wt.Expect(wt.Client().Get(wt.Context(), client.ObjectKeyFromObject(cert), cert)).Should(gomega.Succeed())
+	wt.Expect(testf.SetTypedConditions(cert, []metav1.Condition{
+		{Type: "Ready", Status: status, Reason: reason, Message: message, LastTransitionTime: metav1.Now()},
+	})).Should(gomega.Succeed())
+	wt.Expect(wt.Client().Status().Update(wt.Context(), cert)).Should(gomega.Succeed())
 }
 
 // StripOperatorCRFinalizers removes finalizers from operator CRs that the

@@ -66,6 +66,14 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	// Remove a deny policy left by an interrupted earlier run before any
+	// other check. It blocks cert-manager's Secret writes, and preflight
+	// exits on the leftover CR first.
+	if err := deleteSecretDenyPolicy(tc); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to remove leftover deny policy: %v\n", err)
+		os.Exit(1)
+	}
+
 	pki, err = discoverPKIConfig(tc, provider.Name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to discover PKI config: %v\n", err)

@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/rs/xid"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -119,7 +121,7 @@ func TestCertManagerConditionFilter(t *testing.T) {
 func TestPreConditions(t *testing.T) {
 	g := NewWithT(t)
 
-	g.Expect(preConditions()).To(HaveLen(2))
+	g.Expect(preConditions(DefaultBootstrapConfig())).To(HaveLen(3))
 }
 
 func TestRequeueIfDependenciesIndeterminate(t *testing.T) {
@@ -381,4 +383,288 @@ func TestOperatorHealthPreConditionWithCRD(t *testing.T) {
 			}
 		})
 	}
+}
+
+// No cert-manager controller runs in these tests, so the Certificate keeps
+// whatever status the test writes. That is how each case simulates cert-manager.
+func TestCertificateReadinessPreCondition(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	envTest, err := envt.New()
+	g.Expect(err).NotTo(HaveOccurred())
+	t.Cleanup(func() { _ = envTest.Stop() })
+
+	cli := envTest.Client()
+
+	crds, err := envTest.RegisterCertManagerCRDs(ctx, envt.WithPermissiveSchema())
+	g.Expect(err).NotTo(HaveOccurred())
+	for _, crd := range crds {
+		envt.CleanupDelete(t, g, ctx, cli, crd)
+	}
+
+	config := DefaultBootstrapConfig()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: config.CertManagerNamespace}}
+	if err := cli.Create(ctx, ns); err != nil && !k8serr.IsAlreadyExists(err) {
+		g.Expect(err).NotTo(HaveOccurred())
+	}
+
+	tests := []struct {
+		name                string
+		conditions          []metav1.Condition
+		rawConditions       []any
+		createCertificate   bool
+		expectedStatus      metav1.ConditionStatus
+		expectedMsgContains []string
+	}{
+		{
+			name: "issued certificate passes",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", Message: "Certificate is up to date and has not expired"},
+			},
+			createCertificate: true,
+			expectedStatus:    metav1.ConditionTrue,
+		},
+		{
+			name: "failed certificate reports cert-manager's reason",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionFalse, Reason: "NotFound", Message: "referenced secret not found"},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionFalse,
+			expectedMsgContains: []string{"Ready=False", "NotFound", "referenced secret not found"},
+		},
+		{
+			name:                "unprocessed certificate is unknown",
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"no Ready condition"},
+		},
+		{
+			name:                "absent certificate is unknown",
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"not applied yet"},
+		},
+		{
+			name: "unknown ready status is indeterminate",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionUnknown, Reason: "Processing"},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"Ready=Unknown", "Processing"},
+		},
+		{
+			name: "duplicate condition types are unknown",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready"},
+				{Type: "Ready", Status: metav1.ConditionFalse, Reason: "Broken"},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"failed to parse status conditions", "duplicate condition type"},
+		},
+		{
+			name:                "malformed condition entries are unknown",
+			rawConditions:       []any{"not-a-condition"},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"no Ready condition"},
+		},
+		{
+			name: "stale condition generation is unknown",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", ObservedGeneration: 99},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"stale Ready condition"},
+		},
+		{
+			name: "current condition generation passes",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", ObservedGeneration: 1},
+			},
+			createCertificate: true,
+			expectedStatus:    metav1.ConditionTrue,
+		},
+		{
+			name: "negative condition generation is stale",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", ObservedGeneration: -1},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"stale Ready condition"},
+		},
+		{
+			name: "malformed condition generation is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "observedGeneration": "2"},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "stale condition generation with ready false is unknown",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionFalse, Reason: "NotFound", ObservedGeneration: 99},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"stale Ready condition"},
+		},
+		{
+			name: "malformed condition generation with ready false is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "False", "reason": "NotFound", "observedGeneration": "2"},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "current condition generation with ready false reports cert-manager's reason",
+			conditions: []metav1.Condition{
+				{Type: "Ready", Status: metav1.ConditionFalse, Reason: "NotFound", Message: "referenced secret not found", ObservedGeneration: 1},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionFalse,
+			expectedMsgContains: []string{"Ready=False", "NotFound", "referenced secret not found"},
+		},
+		{
+			name: "null condition generation is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "observedGeneration": nil},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "float condition generation is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "observedGeneration": 2.5},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "explicit zero condition generation is current",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "observedGeneration": int64(0)},
+			},
+			createCertificate: true,
+			expectedStatus:    metav1.ConditionTrue,
+		},
+		{
+			name: "null condition generation with ready false is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "False", "reason": "NotFound", "observedGeneration": nil},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "float condition generation with ready false is unknown",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "False", "reason": "NotFound", "observedGeneration": 2.5},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionUnknown,
+			expectedMsgContains: []string{"malformed Ready condition", "observedGeneration is not an integer"},
+		},
+		{
+			name: "explicit zero condition generation with ready false reports cert-manager's reason",
+			rawConditions: []any{
+				map[string]any{"type": "Ready", "status": "False", "reason": "NotFound", "message": "referenced secret not found", "observedGeneration": int64(0)},
+			},
+			createCertificate:   true,
+			expectedStatus:      metav1.ConditionFalse,
+			expectedMsgContains: []string{"Ready=False", "NotFound", "referenced secret not found"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			if tt.createCertificate {
+				cert := testf.NewUnstructuredCR(config.CertName, config.CertManagerNamespace, gvk.CertManagerCertificate)
+				if tt.conditions != nil {
+					g.Expect(testf.SetTypedConditions(cert, tt.conditions)).NotTo(HaveOccurred())
+				}
+				if tt.rawConditions != nil {
+					g.Expect(unstructured.SetNestedSlice(cert.Object, tt.rawConditions, "status", "conditions")).NotTo(HaveOccurred())
+				}
+				g.Expect(testf.CreateAndUpdateStatus(ctx, cli, cert)).NotTo(HaveOccurred())
+				envt.CleanupDelete(t, g, ctx, cli, cert)
+			}
+
+			instance := &scheme.TestPlatformObject{ObjectMeta: metav1.ObjectMeta{Name: xid.New().String()}}
+			condManager := conditionstest.NewManager(instance, status.ConditionTypeReady, status.ConditionDependenciesAvailable)
+			rr := &types.ReconciliationRequest{Client: cli, Instance: instance, Conditions: condManager}
+
+			precondition.RunAll(ctx, rr, []precondition.PreCondition{monitorCertificatePreCondition(config)})
+
+			got := condManager.GetCondition(status.ConditionDependenciesAvailable)
+			g.Expect(got).NotTo(BeNil())
+			g.Expect(got.Status).To(Equal(tt.expectedStatus))
+
+			for _, s := range tt.expectedMsgContains {
+				g.Expect(got.Message).To(ContainSubstring(s))
+			}
+		})
+	}
+}
+
+func TestCertificateReadinessPreConditionWithoutCRDs(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	envTest, err := envt.New()
+	g.Expect(err).NotTo(HaveOccurred())
+	t.Cleanup(func() { _ = envTest.Stop() })
+
+	instance := &scheme.TestPlatformObject{ObjectMeta: metav1.ObjectMeta{Name: xid.New().String()}}
+	condManager := conditionstest.NewManager(instance, status.ConditionTypeReady, status.ConditionDependenciesAvailable)
+	rr := &types.ReconciliationRequest{Client: envTest.Client(), Instance: instance, Conditions: condManager}
+
+	precondition.RunAll(ctx, rr, []precondition.PreCondition{monitorCertificatePreCondition(DefaultBootstrapConfig())})
+
+	got := condManager.GetCondition(status.ConditionDependenciesAvailable)
+	g.Expect(got).NotTo(BeNil())
+	g.Expect(got.Status).To(Equal(metav1.ConditionUnknown))
+	g.Expect(got.Message).To(ContainSubstring("not yet available"))
+}
+
+func TestCertificateReadinessPreConditionReadError(t *testing.T) {
+	g := NewWithT(t)
+
+	cli, err := fakeclient.New(
+		fakeclient.WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, reader client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if obj.GetObjectKind().GroupVersionKind() == gvk.CertManagerCertificate {
+					return errors.New("read failure")
+				}
+				return reader.Get(ctx, key, obj, opts...)
+			},
+		}),
+	)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	instance := &scheme.TestPlatformObject{ObjectMeta: metav1.ObjectMeta{Name: "test"}}
+	manager := conditionstest.NewManager(instance, status.ConditionTypeReady, status.ConditionDependenciesAvailable)
+	rr := &types.ReconciliationRequest{Client: cli, Instance: instance, Conditions: manager}
+
+	precondition.RunAll(t.Context(), rr, []precondition.PreCondition{monitorCertificatePreCondition(DefaultBootstrapConfig())})
+
+	got := manager.GetCondition(status.ConditionDependenciesAvailable)
+	g.Expect(got).NotTo(BeNil())
+	g.Expect(got.Status).To(Equal(metav1.ConditionUnknown))
+	g.Expect(got.Message).To(ContainSubstring("failed to get Certificate"))
+	g.Expect(got.Message).To(ContainSubstring("read failure"))
 }

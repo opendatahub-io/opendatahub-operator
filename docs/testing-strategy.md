@@ -20,14 +20,14 @@ Unit and integration tests cover the local implementations and framework adapter
 
 ### Coverage Summary
 
-Coverage tables use the successful local ODH `make unit-test` run from 2026-11-04. Percentages are statement-weighted per package from `cover.out`, rounded to one decimal place. They are a snapshot, not minimum thresholds or RHOAI measurements. Refresh them after relevant source or test changes.
+Coverage tables use the successful local ODH `make unit-test` run from 2026-11-04. Percentages are statement-weighted per package from `cover.out`, rounded to one decimal place. They are a snapshot, not minimum thresholds or RHOAI measurements. Refresh them after relevant source or test changes. The `actions/dependency/certmanager`, `monitor`, and `precondition` rows were refreshed from a targeted `make unit-test-operator` run on 2026-12-23 covering those packages. The `monitor` row reflects only its own suite: the certificate readiness check's reconciliation paths are exercised by the `actions/dependency/certmanager` envtest suite, and per-package coverage does not attribute those statements back to `monitor`.
 
 | Package | Test File(s) | Coverage |
 |---------|-------------|----------|
 | `actions/cacher` | `cacher_test.go` | 100.0% |
 | `actions/cleanup` | `cleanup_test.go` | 94.1% |
 | `actions/deleteresource` | `action_delete_resources_test.go` | 100.0% |
-| `actions/dependency/certmanager` | `bootstrap_test.go`, `monitor_test.go` | 83.1% |
+| `actions/dependency/certmanager` | `bootstrap_test.go`, `monitor_test.go` | 83.3% |
 | `actions/deploy` | `action_deploy*_test.go` | 100.0% |
 | `actions/gc` | `action_gc_test.go` | 50.0% |
 | `actions/render/kustomize` | `action_render_manifests_test.go` | 73.0% |
@@ -45,8 +45,8 @@ Additional tested packages outside the core action/predicate tree:
 | Package | Test File(s) | Coverage |
 |---------|-------------|----------|
 | `cloudmanager` | `action_*_test.go`, `run_hooks_test.go` | 89.8% |
-| `monitor` | `crd_test.go`, `operator_test.go`, `result_test.go` | 96.3% |
-| `precondition` | `custom_test.go`, `monitor_crd_test.go`, `monitor_operator_test.go`, `precondition_test.go`, `runlevel_gate_test.go` | 98.1% |
+| `monitor` | `certificate_test.go`, `crd_test.go`, `operator_test.go`, `result_test.go` | 86.4% |
+| `precondition` | `custom_test.go`, `monitor_certificate_test.go`, `monitor_crd_test.go`, `monitor_operator_test.go`, `precondition_test.go`, `runlevel_gate_test.go` | 97.3% |
 | `provision` | `gates_action_test.go`, `gating_test.go`, `runlevel_tracker_test.go`, `unified_test.go` | 82.5% |
 | `reconciler` | `reconciler_test.go`, `reconciler_finalizer_test.go` | 66.7% |
 | `types` | `types_test.go` | 0.0% |

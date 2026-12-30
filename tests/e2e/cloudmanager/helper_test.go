@@ -6,9 +6,13 @@ import (
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
 
 	ccmapi "github.com/opendatahub-io/opendatahub-operator/v2/api/cloudmanager/common"
 	"github.com/opendatahub-io/opendatahub-operator/v2/pkg/cluster/gvk"
@@ -239,4 +243,93 @@ func discoverPKIConfig(tc *testf.TestContext, providerName string) (pkiNames, er
 	}
 
 	return cfg, nil
+}
+
+const secretDenyPolicyName = "e2e-deny-cert-manager-secret-writes"
+
+// newSecretDenyPolicy returns a ValidatingAdmissionPolicy and its binding that
+// deny writes to the given Secret by the given ServiceAccount. Only requests
+// in the namespace authenticated as that ServiceAccount are denied, so other
+// identities and other Secrets are unaffected.
+func newSecretDenyPolicy(namespace, saName, secretName string) (*unstructured.Unstructured, *unstructured.Unstructured) {
+	policy := &unstructured.Unstructured{}
+	policy.SetGroupVersionKind(gvk.ValidatingAdmissionPolicy)
+	policy.SetName(secretDenyPolicyName)
+	policy.Object["spec"] = map[string]any{
+		"failurePolicy": "Fail",
+		"matchConstraints": map[string]any{
+			"resourceRules": []any{
+				map[string]any{
+					"apiGroups":     []any{""},
+					"apiVersions":   []any{"v1"},
+					"operations":    []any{"CREATE", "UPDATE"},
+					"resources":     []any{"secrets"},
+					"resourceNames": []any{secretName},
+				},
+			},
+		},
+		"matchConditions": []any{
+			map[string]any{
+				"name": "cert-manager-controller-only",
+				"expression": fmt.Sprintf(
+					"request.namespace == %q && request.userInfo.username == %q",
+					namespace, "system:serviceaccount:"+namespace+":"+saName),
+			},
+		},
+		"validations": []any{
+			map[string]any{
+				"expression": "false",
+				"reason":     "Forbidden",
+				"message":    "e2e failure injection: cert-manager secret writes denied",
+			},
+		},
+	}
+
+	binding := &unstructured.Unstructured{}
+	binding.SetGroupVersionKind(gvk.ValidatingAdmissionPolicyBinding)
+	binding.SetName(secretDenyPolicyName)
+	binding.Object["spec"] = map[string]any{
+		"policyName":        secretDenyPolicyName,
+		"validationActions": []any{"Deny"},
+	}
+
+	return policy, binding
+}
+
+// newServiceAccountClient returns a client that impersonates the given
+// ServiceAccount, so admission evaluates the request as that identity.
+func newServiceAccountClient(wt *testf.WithT, namespace, name string) client.Client {
+	wt.THelper()
+
+	cfg, err := ctrlconfig.GetConfig()
+	wt.Expect(err).NotTo(HaveOccurred())
+
+	cfg = rest.CopyConfig(cfg)
+	cfg.Impersonate = rest.ImpersonationConfig{
+		UserName: fmt.Sprintf("system:serviceaccount:%s:%s", namespace, name),
+	}
+
+	c, err := client.New(cfg, client.Options{Scheme: wt.Client().Scheme()})
+	wt.Expect(err).NotTo(HaveOccurred())
+
+	return c
+}
+
+// deleteSecretDenyPolicy removes the policy and binding left by an
+// interrupted run. The names are fixed, so no ServiceAccount or namespace
+// discovery is needed.
+func deleteSecretDenyPolicy(tc *testf.TestContext) error {
+	for _, policyGVK := range []schema.GroupVersionKind{
+		gvk.ValidatingAdmissionPolicy,
+		gvk.ValidatingAdmissionPolicyBinding,
+	} {
+		obj := &unstructured.Unstructured{}
+		obj.SetGroupVersionKind(policyGVK)
+		obj.SetName(secretDenyPolicyName)
+		if err := tc.Client().Delete(tc.Context(), obj); err != nil && !k8serr.IsNotFound(err) {
+			return err
+		}
+	}
+
+	return nil
 }

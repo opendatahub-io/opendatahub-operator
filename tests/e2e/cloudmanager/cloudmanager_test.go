@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -647,7 +649,126 @@ func TestCloudManager(t *testing.T) { //nolint:maintidx // sequential subtests s
 		})
 	})
 
-	// --- 6. CascadeDeletionOnCRDelete ---
+	// --- 6. CertManagerFailureAndRecovery ---
+	// Denies cert-manager's write path to the CA Secret with a
+	// ValidatingAdmissionPolicy. The operator must report the failure on
+	// DependenciesAvailable and return to Ready once the policy is gone.
+	t.Run("CertManagerFailureAndRecovery", func(t *testing.T) {
+		wt := tc.NewWithT(t)
+
+		certNN := types.NamespacedName{Name: pki.CertName, Namespace: pki.CertManagerNamespace}
+		cmNN := types.NamespacedName{Name: "cert-manager", Namespace: pki.CertManagerNamespace}
+
+		// hack/install-cert-manager.sh installs cert-manager and waits for the
+		// cert-manager Deployment, so read the ServiceAccount and the pod
+		// selector from there.
+		cmDeploy := wt.Get(gvk.Deployment, cmNN).Eventually().Should(Not(BeNil()))
+		saName, _, err := unstructured.NestedString(cmDeploy.Object,
+			"spec", "template", "spec", "serviceAccountName")
+		wt.Expect(err).NotTo(HaveOccurred())
+		wt.Expect(saName).NotTo(BeEmpty())
+		podSelector, _, err := unstructured.NestedStringMap(cmDeploy.Object,
+			"spec", "selector", "matchLabels")
+		wt.Expect(err).NotTo(HaveOccurred())
+		wt.Expect(podSelector).NotTo(BeEmpty())
+
+		policy, binding := newSecretDenyPolicy(pki.CertManagerNamespace, saName, pki.CertName)
+
+		// Cleanup runs on failure too. Delete the policy first so cert-manager
+		// can write again, and restart its pods only when the scenario failed.
+		t.Cleanup(func() {
+			wt.Expect(client.IgnoreNotFound(wt.Client().Delete(wt.Context(), policy))).To(Succeed())
+			wt.Expect(client.IgnoreNotFound(wt.Client().Delete(wt.Context(), binding))).To(Succeed())
+			wt.Get(gvk.ValidatingAdmissionPolicy,
+				types.NamespacedName{Name: policy.GetName()}).Eventually().Should(BeNil())
+			wt.Get(gvk.ValidatingAdmissionPolicyBinding,
+				types.NamespacedName{Name: binding.GetName()}).Eventually().Should(BeNil())
+			if t.Failed() {
+				_ = wt.Client().DeleteAllOf(wt.Context(), &corev1.Pod{},
+					client.InNamespace(pki.CertManagerNamespace),
+					client.MatchingLabels(podSelector))
+			}
+		})
+
+		// Remove leftovers from an interrupted earlier run so the fixed
+		// names can be created again.
+		wt.Expect(client.IgnoreNotFound(wt.Client().Delete(wt.Context(), policy))).To(Succeed())
+		wt.Expect(client.IgnoreNotFound(wt.Client().Delete(wt.Context(), binding))).To(Succeed())
+		wt.Get(gvk.ValidatingAdmissionPolicy,
+			types.NamespacedName{Name: policy.GetName()}).Eventually().Should(BeNil())
+		wt.Get(gvk.ValidatingAdmissionPolicyBinding,
+			types.NamespacedName{Name: binding.GetName()}).Eventually().Should(BeNil())
+
+		wt.Expect(wt.Client().Create(wt.Context(), policy)).To(Succeed())
+		wt.Expect(wt.Client().Create(wt.Context(), binding)).To(Succeed())
+
+		// A successful create doesn't mean the policy is enforced yet. Probe a
+		// dry-run write as cert-manager's ServiceAccount until the policy denies
+		// it, so the failure below is caused by the policy.
+		saClient := newServiceAccountClient(wt, pki.CertManagerNamespace, saName)
+		wt.Eventually(func(g Gomega) {
+			probe := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: pki.CertName, Namespace: pki.CertManagerNamespace,
+				},
+			}
+			err := saClient.Patch(wt.Context(), probe,
+				client.RawPatch(types.MergePatchType,
+					[]byte(`{"metadata":{"annotations":{"e2e-probe":"true"}}}`)),
+				client.DryRunAll)
+			g.Expect(k8serr.IsForbidden(err)).To(BeTrue(),
+				"expected a policy denial, got %v", err)
+			g.Expect(err.Error()).To(ContainSubstring("e2e failure injection"))
+		}).Should(Succeed())
+
+		// The CA Secret has exactly one writer: cert-manager. Delete it while
+		// the policy blocks its recreation, and confirm it stays gone.
+		wt.Delete(gvk.Secret, certNN).Eventually().Should(Succeed())
+		wt.Get(gvk.Secret, certNN).Consistently().WithTimeout(10 * time.Second).Should(BeNil())
+
+		// The real writer reports the failure with its own reason.
+		wt.Get(gvk.CertManagerCertificate, certNN).Eventually().Should(And(
+			jq.Match(`.status.conditions[] | select(.type == "Ready") | .status == "False"`),
+			jq.Match(`.status.conditions[] | select(.type == "Ready") | .reason == "DoesNotExist"`),
+		))
+
+		// The operator carries cert-manager's report on DependenciesAvailable.
+		// cert-manager's preconditions don't stop reconciliation, so
+		// ProvisioningSucceeded stays True.
+		wt.Get(provider.GVK, k8sEngineCrNn()).Eventually().Should(And(
+			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .status == "False"`),
+			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .reason == "PreConditionFailed"`),
+			jq.Match(`.status.conditions[] | select(.type == "DependenciesAvailable") | .message | contains("Issuing certificate as Secret does not exist")`),
+			jq.Match(`.status.conditions[] | select(.type == "Ready") | .status == "False"`),
+			jq.Match(`.status.phase == "Not Ready"`),
+			jq.Match(`.status.conditions[] | select(.type == "ProvisioningSucceeded") | .status == "True"`),
+		))
+
+		// Remove the policy and wait until admission stops denying, then
+		// restart cert-manager so the Secret write succeeds on the next sync
+		// instead of waiting out the workqueue backoff.
+		wt.Delete(gvk.ValidatingAdmissionPolicy,
+			types.NamespacedName{Name: policy.GetName()}).Eventually().Should(Succeed())
+		wt.Delete(gvk.ValidatingAdmissionPolicyBinding,
+			types.NamespacedName{Name: binding.GetName()}).Eventually().Should(Succeed())
+		wt.Get(gvk.ValidatingAdmissionPolicy,
+			types.NamespacedName{Name: policy.GetName()}).Eventually().Should(BeNil())
+		wt.Get(gvk.ValidatingAdmissionPolicyBinding,
+			types.NamespacedName{Name: binding.GetName()}).Eventually().Should(BeNil())
+		wt.Expect(wt.Client().DeleteAllOf(wt.Context(), &corev1.Pod{},
+			client.InNamespace(pki.CertManagerNamespace),
+			client.MatchingLabels(podSelector))).To(Succeed())
+
+		// Recovery needs no CR change: cert-manager writes the Secret again and
+		// the operator returns to Ready.
+		wt.Get(gvk.Secret, certNN).Eventually().Should(Not(BeNil()))
+		wt.Get(gvk.CertManagerCertificate, certNN).Eventually().Should(
+			jq.Match(`.status.conditions[] | select(.type == "Ready") | .status == "True"`),
+		)
+		waitForReady(wt)
+	})
+
+	// --- 7. CascadeDeletionOnCRDelete ---
 	// Deletes the CR and verifies Kubernetes cascade-deletes all owned resources
 	// (those with ownerReferences). Namespaces are excluded from ownership and
 	// survive deletion. Must be the last test since it destroys the CR.
