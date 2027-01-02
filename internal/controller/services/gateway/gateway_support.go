@@ -755,7 +755,7 @@ func getKubeAuthProxyImage() string {
 	// by `make resolve-image-digests` (cmd/manifest-tools resolve-digests);
 	// do not update it by hand.
 	// sync-digests: RELATED_IMAGE_ODH_KUBE_AUTH_PROXY_IMAGE
-	return "quay.io/opendatahub/odh-kube-auth-proxy@sha256:cceef48808b1a22f34aa07186c1c4a7adb9a0eb0632332e2c67fbb364f1a1f6b"
+	return "quay.io/opendatahub/odh-kube-auth-proxy@sha256:e241910707dbceb9adf0be9e8ec5a53c44e5c2507741f66efc06d94f259b59c1"
 }
 
 func getAuthProxySecretValues(
